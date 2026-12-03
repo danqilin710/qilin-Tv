@@ -133,7 +133,7 @@ public class JarLoader {
                 }
             }
         }else {
-            if (cache.exists() && !FileUtils.isWeekAgo(cache)) {
+            if (cache.exists()) {
                 if(loadClassLoader(cache.getAbsolutePath(), key)){
                     return classLoaders.get(key);
                 }
