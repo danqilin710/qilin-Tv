@@ -205,7 +205,7 @@ public class JarLoader {
         try {
             Log.i("JarLoader", "echo-getSpider 加载spider: " + key);
             Spider sp = (Spider) classLoader.loadClass("com.github.catvod.spider." + clsKey).newInstance();
-            // sp.init(App.getInstance(), ext);
+            sp.init(App.getInstance(), ext);
             if (false && !jar.isEmpty()) {
                 sp.homeContent(false);
             }
