@@ -27,6 +27,8 @@ public class AboutActivity extends BaseActivity {
         // 版本号从 BuildConfig 取，避免每次发版手改 strings.xml 造成版本漂移
         TextView version = findViewById(R.id.aboutVersion);
         version.setText(getString(R.string.about_version, BuildConfig.VERSION_NAME));
+        TextView aboutContent = findViewById(R.id.aboutContent);
+        aboutContent.setText(getString(R.string.about_content).replace("Summer TV", getString(R.string.app_name)));
         findViewById(R.id.aboutScroll).requestFocus();
 
         View disclaimerBtn = findViewById(R.id.aboutDisclaimer);

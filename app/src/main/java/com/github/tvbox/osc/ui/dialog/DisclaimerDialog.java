@@ -48,6 +48,8 @@ public class DisclaimerDialog extends BaseDialog {
         setCanceledOnTouchOutside(false);
         setCancelable(readOnly);
         TextView body = findViewById(R.id.disclaimerBody);
+        body.setText(activity.getString(R.string.disclaimer_body)
+                .replace("Summer TV", activity.getString(R.string.app_name)));
         body.setMovementMethod(new ScrollingMovementMethod());
         TextView agree = findViewById(R.id.disclaimerAgree);
         TextView exit = findViewById(R.id.disclaimerExit);
