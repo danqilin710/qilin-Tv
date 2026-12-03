@@ -1064,8 +1064,8 @@ public class HomeActivity extends BaseActivity {
     /** 每个进程只播一次；从后台回来、重建首页不再播 */
     private static boolean splashPlayed = false;
     // 第四轮：整体再加长 1/3（1800→2400，兜底 4000→5300）
-    private static final long SPLASH_MIN_MS = 2400;
-    private static final long SPLASH_MAX_MS = 5300;
+    private static final long SPLASH_MIN_MS = 500;
+    private static final long SPLASH_MAX_MS = 2000;
     private View splashOverlay;
     private long splashStartAt = 0;
     private boolean splashContentReady = false;
