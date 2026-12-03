@@ -35,16 +35,48 @@ jobs:
       - name: Create local.properties
         run: echo "sdk.dir=$ANDROID_HOME" > local.properties
 
-      - name: Build universal test APK
+      - name: Restore release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.YIWANTV_RELEASE_KEYSTORE_BASE64 }}
         run: |
+          test -n "$KEYSTORE_BASE64" || {
+            echo "Missing YIWANTV_RELEASE_KEYSTORE_BASE64 secret" >&2
+            exit 1
+          }
+          keystore_path="$RUNNER_TEMP/qilintv-release.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore_path"
+          test -s "$keystore_path" || {
+            echo "Decoded keystore is empty" >&2
+            exit 1
+          }
+          echo "YIWANTV_RELEASE_STORE_FILE=$keystore_path" >> "$GITHUB_ENV"
+
+      - name: Build signed universal APK
+        env:
+          YIWANTV_RELEASE_STORE_PASSWORD: ${{ secrets.YIWANTV_RELEASE_STORE_PASSWORD }}
+          YIWANTV_RELEASE_KEY_ALIAS: ${{ secrets.YIWANTV_RELEASE_KEY_ALIAS }}
+          YIWANTV_RELEASE_KEY_PASSWORD: ${{ secrets.YIWANTV_RELEASE_KEY_PASSWORD }}
+        run: |
+          test -n "$YIWANTV_RELEASE_STORE_PASSWORD" || {
+            echo "Missing YIWANTV_RELEASE_STORE_PASSWORD secret" >&2
+            exit 1
+          }
+          test -n "$YIWANTV_RELEASE_KEY_ALIAS" || {
+            echo "Missing YIWANTV_RELEASE_KEY_ALIAS secret" >&2
+            exit 1
+          }
+          test -n "$YIWANTV_RELEASE_KEY_PASSWORD" || {
+            echo "Missing YIWANTV_RELEASE_KEY_PASSWORD secret" >&2
+            exit 1
+          }
           sed -i 's/\r$//' ./gradlew
           chmod +x ./gradlew
-          ./gradlew :app:assembleUniversalGenericNormalRelease -PallowUnsigned --no-daemon
+          ./gradlew :app:assembleUniversalGenericNormalRelease --no-daemon
 
-      - name: Upload APK
+      - name: Upload signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: 麒麟TV-unsigned-apk
+          name: 麒麟TV-signed-apk
           path: app/build/outputs/apk/**/*.apk
           if-no-files-found: error
           retention-days: 14
