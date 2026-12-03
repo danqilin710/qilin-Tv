@@ -147,7 +147,7 @@ public class SourceViewModel extends ViewModel {
     private ScheduledFuture<?> activeCategoryTimeout;
     // homeContent
     public void getSort(final String sourceKey) {
-        LOG.i("echo--getSort-start");
+        LOG.e("AAA getSort start " + System.currentTimeMillis());
         if (sourceKey == null) {
             sortResult.postValue(null);
             return;
