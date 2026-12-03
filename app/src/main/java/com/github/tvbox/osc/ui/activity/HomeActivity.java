@@ -534,27 +534,29 @@ public class HomeActivity extends BaseActivity {
         mGridView.requestFocus();
 
         if (dataInitOk && jarInitOk) {
-            com.github.tvbox.osc.util.AutoCatalogSourceSelector.selectBestAsync(best -> {
-                if (isFinishing() || isDestroyed()) return;
-                SourceBean target = best != null ? best : ApiConfig.get().getHomeSourceBean();
-                if (target != null && target.getKey() != null) {
-                    sourceViewModel.getSort(target.getKey());
-                } else {
-                    showSuccess();
-                    sortAdapter.setNewData(buildHomeCategories(new ArrayList<>()));
-                    initViewPager(null);
-                }
-            });
-            if (hasPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
-                LOG.e("有");
+
+            SourceBean target = ApiConfig.get().getHomeSourceBean();
+
+            if (target != null && target.getKey() != null) {
+                sourceViewModel.getSort(target.getKey());
             } else {
-                LOG.e("无");
+                showSuccess();
+                sortAdapter.setNewData(buildHomeCategories(new ArrayList<>()));
+                initViewPager(null);
             }
-            if (Hawk.get(HawkConfig.HOME_DEFAULT_SHOW, false)) {
-                jumpActivity(LivePlayActivity.class);
-            }         
-            return;
-        }
+
+    if (hasPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
+        LOG.e("有");
+    } else {
+        LOG.e("无");
+    }
+
+    if (Hawk.get(HawkConfig.HOME_DEFAULT_SHOW, false)) {
+        jumpActivity(LivePlayActivity.class);
+    }
+
+    return;
+}
         tvNameAnimation();
         showSuccess();
         if (dataInitOk && !jarInitOk) {
