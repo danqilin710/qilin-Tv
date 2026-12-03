@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Chinese locale is forced by default; keep the generic build branding consistent. -->
+    <string name="app_name">Qilin TV</string>
+</resources>
