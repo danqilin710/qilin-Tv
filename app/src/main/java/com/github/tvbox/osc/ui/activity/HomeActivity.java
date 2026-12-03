@@ -555,7 +555,7 @@ public class HomeActivity extends BaseActivity {
             return;
         }
         tvNameAnimation();
-        showLoading();
+        showSuccess();
         if (dataInitOk && !jarInitOk) {
             if (!ApiConfig.get().getSpider().isEmpty()) {
                 ApiConfig.get().loadJar(useCacheConfig, ApiConfig.get().getSpider(), new ApiConfig.LoadConfigCallback() {
