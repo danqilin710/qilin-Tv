@@ -209,6 +209,8 @@ public class JarLoader {
             }
 
             spiders.put(key, sp);
+            return sp;
+            
         } catch (Throwable th) {
             th.printStackTrace();
         }
