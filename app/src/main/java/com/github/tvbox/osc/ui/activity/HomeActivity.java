@@ -158,8 +158,9 @@ public class HomeActivity extends BaseActivity {
         startSplash();
 
         EventBus.getDefault().register(this);
-        // 本地代理服务只监听 127.0.0.1，供片源代理 / m3u8 去广告等内部使用，局域网设备连不进来
-        ControlManager.get().startServer();
+
+        new Thread(() -> ControlManager.get().startServer()).start();
+
         initView();
         initViewModel();
         useCacheConfig = false;
