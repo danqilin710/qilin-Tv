@@ -204,11 +204,11 @@ public class JarLoader {
             Log.i("JarLoader", "echo-getSpider 加载spider: " + key);
             Spider sp = (Spider) classLoader.loadClass("com.github.catvod.spider." + clsKey).newInstance();
             sp.init(App.getInstance(), ext);
-            if (!jar.isEmpty()) {
-                sp.homeContent(false); // 增加此行 应该可以解决部分写的有问题源的历史记录问题 但会增加这个源的首次加载时间 不需要可以已删掉
+            if (false && !jar.isEmpty()) {
+                sp.homeContent(false);
             }
+
             spiders.put(key, sp);
-            return sp;
         } catch (Throwable th) {
             th.printStackTrace();
         }
