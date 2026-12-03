@@ -11,7 +11,7 @@ android {
         targetSdkVersion 28
 
         python {
-            buildPython("C:/Users/Administrator/AppData/Local/Programs/Python/Python314/python.exe")
+           buildPython("python")
             pip {
                 install "lxml"
                 install "ujson"
