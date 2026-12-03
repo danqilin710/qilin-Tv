@@ -36,7 +36,8 @@ import okhttp3.ResponseBody;
 public final class AutoCatalogSourceSelector {
 
     private static final int MAX_CANDIDATES = 4;
-    private static final long TIMEOUT_MS = 2500L;
+    // 启动阶段尽快采用首选/回退源，不让失效站点探测长时间挡住首页内容加载。
+    private static final long TIMEOUT_MS = 500L;
     private static final ExecutorService POOL = Executors.newFixedThreadPool(MAX_CANDIDATES);
 
     public interface Callback {
@@ -46,7 +47,7 @@ public final class AutoCatalogSourceSelector {
     private AutoCatalogSourceSelector() {
     }
 
-    /** 并发探测并优选最快的健康综合站点，保证在 TIMEOUT_MS 内回调主线程。 */
+    /** 并发探测健康综合站点；500ms 内未命中则使用最佳候选作为回退。 */
     public static void selectBestAsync(final Callback callback) {
         final Handler main = new Handler(Looper.getMainLooper());
         final List<SourceBean> candidates = pickCandidates();
