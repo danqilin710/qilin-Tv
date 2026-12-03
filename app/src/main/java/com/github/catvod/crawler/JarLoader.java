@@ -77,7 +77,7 @@ public class JarLoader {
                             }
                         });
                         initThread.start();
-                        initThread.join();
+                       
                         Log.i("JarLoader", "echo-自定义爬虫代码加载成功!");
                         success = true;
                         try {
