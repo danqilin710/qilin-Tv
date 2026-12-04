@@ -284,8 +284,18 @@ public class ApiConfig {
         return true;
     }
 
+    private static final String DEFAULT_CONFIG_SYNC_TIME = "default_config_last_sync_time";
+    private static final AtomicBoolean DEFAULT_CONFIG_SYNC_RUNNING = new AtomicBoolean(false);
+
     private void refreshDefaultConfigInBackground(final String apiUrl, final File cache) {
-        if (TextUtils.isEmpty(apiUrl) || !apiUrl.startsWith("http") || cache == null) {
+        if (TextUtils.isEmpty(apiUrl) || !apiUrl.startsWith("http") || cache == null
+                || !DEFAULT_CONFIG_SYNC_RUNNING.compareAndSet(false, true)) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long lastSync = Hawk.get(DEFAULT_CONFIG_SYNC_TIME, 0L);
+        if (now - lastSync < 24L * 60 * 60 * 1000) {
+            DEFAULT_CONFIG_SYNC_RUNNING.set(false);
             return;
         }
         OkGo.<String>get(apiUrl)
@@ -301,23 +311,55 @@ public class ApiConfig {
                     public void onSuccess(Response<String> response) {
                         try {
                             String body = response.body();
-                            if (TextUtils.isEmpty(body)) return;
-                            com.google.gson.JsonObject obj = new Gson().fromJson(body, com.google.gson.JsonObject.class);
-                            if (obj == null || !obj.has("sites") || !obj.get("sites").isJsonArray()
-                                    || obj.getAsJsonArray("sites").size() == 0) {
-                                return;
-                            }
+                            if (!isValidDefaultConfig(body)) return;
                             writeConfigCache(cache, fixContentPath(apiUrl, body));
+                            Hawk.put(DEFAULT_CONFIG_SYNC_TIME, System.currentTimeMillis());
                             LOG.i("Remote default config synced in background");
-                        } catch (Throwable ignored) {
+                        } catch (Throwable error) {
+                            LOG.e("Remote default config sync failed: " + error.getMessage());
+                        } finally {
+                            DEFAULT_CONFIG_SYNC_RUNNING.set(false);
                         }
+                    }
+
+                    @Override
+                    public void onError(Response<String> response) {
+                        DEFAULT_CONFIG_SYNC_RUNNING.set(false);
+                        LOG.e("Remote default config refresh unavailable; keep last-known-good cache");
                     }
                 });
     }
 
+    private boolean isValidDefaultConfig(String body) {
+        if (TextUtils.isEmpty(body)) return false;
+        try {
+            JsonObject root = new Gson().fromJson(body, JsonObject.class);
+            if (root == null || !root.has("sites") || !root.get("sites").isJsonArray()) return false;
+            JsonArray sites = root.getAsJsonArray("sites");
+            if (sites.size() == 0) return false;
+            int validSites = 0;
+            for (JsonElement element : sites) {
+                if (!element.isJsonObject()) continue;
+                JsonObject site = element.getAsJsonObject();
+                if (site.has("key") && !site.get("key").isJsonNull()
+                        && site.has("api") && !site.get("api").isJsonNull()) {
+                    validSites++;
+                }
+            }
+            return validSites > 0;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private boolean isEmbeddedDefaultApi(String apiUrl) {
-        String defaultApiUrl = HomeActivity.getRes().getString(R.string.app_source);
-        return !TextUtils.isEmpty(apiUrl) && apiUrl.trim().equals(defaultApiUrl.trim());
+        if (TextUtils.isEmpty(apiUrl)) return false;
+        String normalized = apiUrl.trim();
+        String resourceUrl = HomeActivity.getRes().getString(R.string.app_source);
+        // App.DEFAULT_API_URL is the runtime default; it intentionally differs from app_source.
+        return normalized.equals(resourceUrl.trim())
+                || (normalized.startsWith("https://tv2.910501.xyz/api/tvbox/config")
+                && normalized.contains("mode=fast"));
     }
 
     private String readRawText(int rawResId) throws IOException {
@@ -410,20 +452,38 @@ public class ApiConfig {
     }
 
     private void writeConfigCache(File cache, String json) {
+        if (cache == null || TextUtils.isEmpty(json)) return;
+        File temp = new File(cache.getAbsolutePath() + ".tmp");
+        File backup = new File(cache.getAbsolutePath() + ".bak");
+        boolean backedUp = false;
         try {
             File cacheDir = cache.getParentFile();
-            if (cacheDir != null && !cacheDir.exists()) {
-                cacheDir.mkdirs();
+            if (cacheDir != null && !cacheDir.exists() && !cacheDir.mkdirs()) {
+                throw new IOException("Unable to create config cache directory");
             }
-            if (cache.exists()) {
-                cache.delete();
-            }
-            try (FileOutputStream fos = new FileOutputStream(cache)) {
+            try (FileOutputStream fos = new FileOutputStream(temp)) {
                 fos.write(json.getBytes("UTF-8"));
                 fos.flush();
+                fos.getFD().sync();
             }
-        } catch (Throwable th) {
-            LOG.e("Embedded default config cache write failed: " + th.getMessage());
+            if (backup.exists() && !backup.delete()) {
+                throw new IOException("Unable to remove stale config backup");
+            }
+            if (cache.exists()) {
+                if (!cache.renameTo(backup)) {
+                    throw new IOException("Unable to preserve previous config cache");
+                }
+                backedUp = true;
+            }
+            if (!temp.renameTo(cache)) {
+                if (backedUp) backup.renameTo(cache);
+                throw new IOException("Unable to replace config cache");
+            }
+            if (backup.exists()) backup.delete();
+        } catch (Throwable error) {
+            temp.delete();
+            if (backedUp && !cache.exists()) backup.renameTo(cache);
+            LOG.e("Default config cache write failed; previous cache preserved: " + error.getMessage());
         }
     }
 
