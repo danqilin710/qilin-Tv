@@ -10,58 +10,76 @@ import com.google.gson.JsonObject;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
-import java.lang.reflect.Type;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.Map;
 
-public class EpgUtil {
+public final class EpgUtil {
+    private static volatile Map<String, JsonObject> epgHashMap = Collections.emptyMap();
+    private static volatile boolean initialized = false;
 
-    private static JsonObject epgDoc = null;
-    private static HashMap<String, JsonObject> epgHashMap = new HashMap<>();
+    private EpgUtil() {
+    }
 
-    public static void init() {
-        if (epgDoc != null)
-            return;
+    /**
+     * Build the EPG index off the UI thread. Readers see either the old empty
+     * snapshot or the complete new snapshot, never a partially-mutated map.
+     */
+    public static synchronized void init() {
+        if (initialized) return;
 
-        //credit by 龍
+        HashMap<String, JsonObject> newIndex = new HashMap<>();
         try {
-            AssetManager assetManager = App.getInstance().getAssets(); //获得assets资源管理器（assets中的文件无法直接访问，可以使用AssetManager访问）
-            InputStreamReader inputStreamReader = new InputStreamReader(assetManager.open("epg_data.json"),"UTF-8"); //使用IO流读取json文件内容
-            BufferedReader br = new BufferedReader(inputStreamReader);//使用字符高效流
-            String line;
+            AssetManager assetManager = App.getInstance().getAssets();
             StringBuilder builder = new StringBuilder();
-            while ((line = br.readLine()) != null) {
-                builder.append(line);
-            }
-            br.close();
-            inputStreamReader.close();
-            if (!builder.toString().isEmpty()) {
-                epgDoc = new Gson().fromJson(builder.toString(), (Type) JsonObject.class);// 从builder中读取了json中的数据。
-                for (JsonElement opt : epgDoc.get("epgs").getAsJsonArray()) {
-                    JsonObject obj = (JsonObject) opt;
-                    String name = obj.get("name").getAsString().trim();
-                    String[] names = name.split(",");
-                    for (String string : names) {
-                        epgHashMap.put(string, obj);
-                    }
+            try (InputStreamReader inputStreamReader =
+                         new InputStreamReader(assetManager.open("epg_data.json"), "UTF-8");
+                 BufferedReader reader = new BufferedReader(inputStreamReader)) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    builder.append(line);
                 }
             }
 
-        } catch (IOException e) {
-            e.printStackTrace();
+            if (builder.length() > 0) {
+                JsonObject document = new Gson().fromJson(builder.toString(), JsonObject.class);
+                if (document != null && document.has("epgs") && document.get("epgs").isJsonArray()) {
+                    for (JsonElement element : document.getAsJsonArray("epgs")) {
+                        if (!element.isJsonObject()) continue;
+                        JsonObject item = element.getAsJsonObject();
+                        if (!item.has("name") || item.get("name").isJsonNull()) continue;
+                        String[] names = item.get("name").getAsString().trim().split(",");
+                        for (String name : names) {
+                            String key = name.trim();
+                            if (!key.isEmpty()) newIndex.put(key, item);
+                        }
+                    }
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            LOG.e("EPG index initialization failed: " + e.getMessage());
         }
+
+        epgHashMap = Collections.unmodifiableMap(newIndex);
+        initialized = true;
+        LOG.i("EPG index ready: " + newIndex.size() + " aliases");
+    }
+
+    public static boolean isReady() {
+        return initialized;
     }
 
     public static String[] getEpgInfo(String channelName) {
         try {
-            if (epgHashMap.containsKey(channelName)) {
-                JsonObject obj = epgHashMap.get(channelName);
+            JsonObject item = epgHashMap.get(channelName);
+            if (item != null && item.has("logo") && item.has("epgid")) {
                 return new String[]{
-                        obj.get("logo").getAsString(),
-                        obj.get("epgid").getAsString()
+                        item.get("logo").getAsString(),
+                        item.get("epgid").getAsString()
                 };
             }
         } catch (Exception ex) {
-            ex.printStackTrace();
+            LOG.e("EPG lookup failed: " + ex.getMessage());
         }
         return null;
     }
