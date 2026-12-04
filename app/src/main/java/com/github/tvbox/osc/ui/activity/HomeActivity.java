@@ -497,6 +497,9 @@ public class HomeActivity extends BaseActivity {
 
     private boolean dataInitOk = false;
     private boolean jarInitOk = false;
+    private boolean jarInitStarted = false;
+    private boolean homeInitialized = false;
+    private boolean sortRequested = false;
     /** 无配置指引每个 Activity 生命周期只弹一次，避免重试时反复打断 */
     private boolean noConfigGuideShown = false;
 
@@ -533,73 +536,64 @@ public class HomeActivity extends BaseActivity {
 
         mGridView.requestFocus();
 
-        if (dataInitOk && jarInitOk) {
-
-            SourceBean target = ApiConfig.get().getHomeSourceBean();
-
-            if (target != null && target.getKey() != null) {
-                sourceViewModel.getSort(target.getKey());
-            } else {
-                showSuccess();
+        if (dataInitOk) {
+            // Show the locally-defined home navigation immediately; source categories are optional.
+            tvNameAnimation();
+            showSuccess();
+            if (!homeInitialized) {
+                homeInitialized = true;
                 sortAdapter.setNewData(buildHomeCategories(new ArrayList<>()));
                 initViewPager(null);
+                FileUtils.schedulePlayerCacheCleanup();
             }
 
-    if (hasPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
-        LOG.e("有");
-    } else {
-        LOG.e("无");
-    }
+            // The JAR is a capability used by crawler-backed actions, not a prerequisite for the home UI.
+            if (!jarInitStarted) {
+                jarInitStarted = true;
+                String spider = ApiConfig.get().getSpider();
+                if (spider == null || spider.isEmpty()) {
+                    jarInitOk = true;
+                } else {
+                    ApiConfig.get().loadJarInBackground(useCacheConfig, spider, new ApiConfig.LoadConfigCallback() {
+                        @Override
+                        public void success() {
+                            jarInitOk = true;
+                            LOG.i("Background JAR initialization completed");
+                        }
 
-    if (Hawk.get(HawkConfig.HOME_DEFAULT_SHOW, false)) {
-        jumpActivity(LivePlayActivity.class);
-    }
+                        @Override
+                        public void retry() {
+                        }
 
-    return;
-}
-        tvNameAnimation();
-        showSuccess();
-        if (dataInitOk && !jarInitOk) {
-            if (!ApiConfig.get().getSpider().isEmpty()) {
-                ApiConfig.get().loadJar(useCacheConfig, ApiConfig.get().getSpider(), new ApiConfig.LoadConfigCallback() {
-                    @Override
-                    public void success() {
-                        jarInitOk = true;
-                        mHandler.postDelayed(new Runnable() {
-                            @Override
-                            public void run() {
-                                if (!useCacheConfig) {
-                                    Toast.makeText(HomeActivity.this, getString(R.string.hm_ok), Toast.LENGTH_SHORT).show();
-                                }
-                                initData();
-                            }
-                        }, 50);
-                    }
+                        @Override
+                        public void error(String msg) {
+                            jarInitOk = true;
+                            LOG.e("Background JAR initialization failed: " + msg);
+                        }
+                    });
+                }
+            }
 
-                    @Override
-                    public void retry() {
+            // Fetch source-specific extras (currently optional short-drama category) after home is visible.
+            SourceBean target = ApiConfig.get().getHomeSourceBean();
+            if (!sortRequested && target != null && target.getKey() != null) {
+                sortRequested = true;
+                sourceViewModel.getSort(target.getKey());
+            }
 
-                    }
+            if (hasPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
+                LOG.e("有");
+            } else {
+                LOG.e("无");
+            }
 
-                    @Override
-                    public void error(String msg) {
-                        jarInitOk = true;
-                        dataInitOk = true;
-                        mHandler.postDelayed(new Runnable() {
-                            @Override
-                            public void run() {
-                                // jar 加载失败（含 md5 校验拒绝）不可由用户在启动时补救，
-                                // 且不影响 JSON 源正常使用——安全闸门照常工作（已删文件拒载
-                                // 并记日志），这里不再弹提示，避免每次冷启动打扰用户
-                                LOG.e("Jar init failed (kept silent): " + msg);
-                                initData();
-                            }
-                        },50);
-                    }
-                });
+            if (Hawk.get(HawkConfig.HOME_DEFAULT_SHOW, false)) {
+                jumpActivity(LivePlayActivity.class);
             }
             return;
         }
+        tvNameAnimation();
+        showSuccess();
         ApiConfig.get().loadConfig(useCacheConfig, new ApiConfig.LoadConfigCallback() {
             TipDialog dialog = null;
 
