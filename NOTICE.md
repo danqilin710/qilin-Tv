@@ -1,6 +1,6 @@
 # NOTICE
 
-Summer TV 是基于开源 TVBox / Android TV 播放器项目的定制版本。
+麒麟TV 是基于开源 TVBox / Android TV 播放器项目进行二次开发的独立定制版本，并非上游项目的官方发行版。
 
 ## 上游与许可证
 
