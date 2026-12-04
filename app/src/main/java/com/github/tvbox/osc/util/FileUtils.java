@@ -348,9 +348,24 @@ public class FileUtils {
     }
 
     public static void cleanPlayerCache() {
-        // These directories are disposable playback caches, not user downloads.
-        recursiveDelete(new File(getCachePath() + File.separator + "thunder"));
-        recursiveDelete(new File(getExternalCachePath() + File.separator + "ijkcaches"));
+        // Only remove stale files; recently-used cache entries may belong to active playback.
+        long cutoff = System.currentTimeMillis() - PLAYER_CACHE_CLEANUP_INTERVAL;
+        deleteStaleCacheFiles(new File(getCachePath() + File.separator + "thunder"), cutoff);
+        deleteStaleCacheFiles(new File(getExternalCachePath() + File.separator + "ijkcaches"), cutoff);
+    }
+
+    private static void deleteStaleCacheFiles(File file, long cutoff) {
+        if (file == null || !file.exists()) return;
+        if (file.isDirectory()) {
+            File[] children = file.listFiles();
+            if (children != null) {
+                for (File child : children) deleteStaleCacheFiles(child, cutoff);
+            }
+            File[] remaining = file.listFiles();
+            if (remaining != null && remaining.length == 0) file.delete();
+        } else if (file.lastModified() > 0 && file.lastModified() < cutoff) {
+            file.delete();
+        }
     }
 
     public static String getFileName(String filePath) {
