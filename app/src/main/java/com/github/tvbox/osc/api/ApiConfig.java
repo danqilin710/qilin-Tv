@@ -55,6 +55,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -87,6 +89,7 @@ public class ApiConfig {
     private final SourceBean emptyHome = new SourceBean();
 
     private final JarLoader jarLoader = new JarLoader();
+    private final ExecutorService jarExecutor = Executors.newSingleThreadExecutor();
     private final JsLoader jsLoader = new JsLoader();
     private final IPyLoader pyLoader =  new pyLoader();
     private final String userAgent = App.DEFAULT_HTTP_UA;
@@ -251,6 +254,12 @@ public class ApiConfig {
         if (!isEmbeddedDefaultApi(apiUrl)) {
             return false;
         }
+        // Recover the last-known-good cache if the process was interrupted during atomic replacement.
+        File backup = cache == null ? null : new File(cache.getAbsolutePath() + ".bak");
+        if (cache != null && !cache.exists() && backup != null && backup.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            backup.renameTo(cache);
+        }
         boolean loaded = false;
         // 优先加载已从 tv2.910501.xyz 拉取并落盘的最新远程配置缓存，实现云端热禁源生效
         if (cache != null && cache.exists() && cache.length() > 100) {
@@ -284,8 +293,18 @@ public class ApiConfig {
         return true;
     }
 
+    private static final String DEFAULT_CONFIG_SYNC_TIME = "default_config_last_sync_time";
+    private static final AtomicBoolean DEFAULT_CONFIG_SYNC_RUNNING = new AtomicBoolean(false);
+
     private void refreshDefaultConfigInBackground(final String apiUrl, final File cache) {
-        if (TextUtils.isEmpty(apiUrl) || !apiUrl.startsWith("http") || cache == null) {
+        if (TextUtils.isEmpty(apiUrl) || !apiUrl.startsWith("http") || cache == null
+                || !DEFAULT_CONFIG_SYNC_RUNNING.compareAndSet(false, true)) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long lastSync = Hawk.get(DEFAULT_CONFIG_SYNC_TIME, 0L);
+        if (now - lastSync < 24L * 60 * 60 * 1000) {
+            DEFAULT_CONFIG_SYNC_RUNNING.set(false);
             return;
         }
         OkGo.<String>get(apiUrl)
@@ -299,25 +318,59 @@ public class ApiConfig {
 
                     @Override
                     public void onSuccess(Response<String> response) {
-                        try {
-                            String body = response.body();
-                            if (TextUtils.isEmpty(body)) return;
-                            com.google.gson.JsonObject obj = new Gson().fromJson(body, com.google.gson.JsonObject.class);
-                            if (obj == null || !obj.has("sites") || !obj.get("sites").isJsonArray()
-                                    || obj.getAsJsonArray("sites").size() == 0) {
-                                return;
+                        final String body = response.body();
+                        new Thread(() -> {
+                            try {
+                                if (!isValidDefaultConfig(body)) return;
+                                writeConfigCache(cache, fixContentPath(apiUrl, body));
+                                Hawk.put(DEFAULT_CONFIG_SYNC_TIME, System.currentTimeMillis());
+                                LOG.i("Remote default config synced in background");
+                            } catch (Throwable error) {
+                                LOG.e("Remote default config sync failed: " + error.getMessage());
+                            } finally {
+                                DEFAULT_CONFIG_SYNC_RUNNING.set(false);
                             }
-                            writeConfigCache(cache, fixContentPath(apiUrl, body));
-                            LOG.i("Remote default config synced in background");
-                        } catch (Throwable ignored) {
-                        }
+                        }, "default-config-cache").start();
+                    }
+
+                    @Override
+                    public void onError(Response<String> response) {
+                        DEFAULT_CONFIG_SYNC_RUNNING.set(false);
+                        LOG.e("Remote default config refresh unavailable; keep last-known-good cache");
                     }
                 });
     }
 
+    private boolean isValidDefaultConfig(String body) {
+        if (TextUtils.isEmpty(body)) return false;
+        try {
+            JsonObject root = new Gson().fromJson(body, JsonObject.class);
+            if (root == null || !root.has("sites") || !root.get("sites").isJsonArray()) return false;
+            JsonArray sites = root.getAsJsonArray("sites");
+            if (sites.size() == 0) return false;
+            int validSites = 0;
+            for (JsonElement element : sites) {
+                if (!element.isJsonObject()) continue;
+                JsonObject site = element.getAsJsonObject();
+                if (site.has("key") && !site.get("key").isJsonNull()
+                        && site.has("api") && !site.get("api").isJsonNull()) {
+                    validSites++;
+                }
+            }
+            return validSites > 0;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private boolean isEmbeddedDefaultApi(String apiUrl) {
-        String defaultApiUrl = HomeActivity.getRes().getString(R.string.app_source);
-        return !TextUtils.isEmpty(apiUrl) && apiUrl.trim().equals(defaultApiUrl.trim());
+        if (TextUtils.isEmpty(apiUrl)) return false;
+        String normalized = apiUrl.trim();
+        String resourceUrl = HomeActivity.getRes().getString(R.string.app_source);
+        // App.DEFAULT_API_URL is the runtime default; it intentionally differs from app_source.
+        return normalized.equals(resourceUrl.trim())
+                || (normalized.startsWith("https://tv2.910501.xyz/api/tvbox/config")
+                && normalized.contains("mode=fast"));
     }
 
     private String readRawText(int rawResId) throws IOException {
@@ -410,21 +463,43 @@ public class ApiConfig {
     }
 
     private void writeConfigCache(File cache, String json) {
+        if (cache == null || TextUtils.isEmpty(json)) return;
+        File temp = new File(cache.getAbsolutePath() + ".tmp");
+        File backup = new File(cache.getAbsolutePath() + ".bak");
+        boolean backedUp = false;
         try {
             File cacheDir = cache.getParentFile();
-            if (cacheDir != null && !cacheDir.exists()) {
-                cacheDir.mkdirs();
+            if (cacheDir != null && !cacheDir.exists() && !cacheDir.mkdirs()) {
+                throw new IOException("Unable to create config cache directory");
             }
-            if (cache.exists()) {
-                cache.delete();
-            }
-            try (FileOutputStream fos = new FileOutputStream(cache)) {
+            try (FileOutputStream fos = new FileOutputStream(temp)) {
                 fos.write(json.getBytes("UTF-8"));
                 fos.flush();
+                fos.getFD().sync();
             }
-        } catch (Throwable th) {
-            LOG.e("Embedded default config cache write failed: " + th.getMessage());
+            if (backup.exists() && !backup.delete()) {
+                throw new IOException("Unable to remove stale config backup");
+            }
+            if (cache.exists()) {
+                if (!cache.renameTo(backup)) {
+                    throw new IOException("Unable to preserve previous config cache");
+                }
+                backedUp = true;
+            }
+            if (!temp.renameTo(cache)) {
+                if (backedUp) backup.renameTo(cache);
+                throw new IOException("Unable to replace config cache");
+            }
+            if (backup.exists()) backup.delete();
+        } catch (Throwable error) {
+            temp.delete();
+            if (backedUp && !cache.exists()) backup.renameTo(cache);
+            LOG.e("Default config cache write failed; previous cache preserved: " + error.getMessage());
         }
+    }
+
+    public void loadJarInBackground(boolean useCache, String spider, LoadConfigCallback callback) {
+        jarExecutor.execute(() -> loadJar(useCache, spider, callback));
     }
 
     public void loadJar(boolean useCache, String spider, LoadConfigCallback callback) {
@@ -433,7 +508,7 @@ public class ApiConfig {
         String md5 = urls.length > 1 ? urls[1].trim() : "";
         File cache = new File(App.getInstance().getFilesDir().getAbsolutePath() + "/csp/"+MD5.string2MD5(jarUrl)+".jar");
         if (!md5.isEmpty() || useCache) {
-            if (cache.exists() && (useCache || MD5.getFileMd5(cache).equalsIgnoreCase(md5))) {
+            if (cache.exists() && (md5.isEmpty() || MD5.getFileMd5(cache).equalsIgnoreCase(md5))) {
                 if (jarLoader.load(cache.getAbsolutePath())) {
                     callback.success();
                     return;
@@ -500,37 +575,36 @@ public class ApiConfig {
                     @Override
                     public void onSuccess(Response<File> response) {
                         File file = response.body();
-                        if (file != null && file.exists()) {
-                            // 配置里声明的 md5 此前只用于判断本地缓存能否复用，
-                            // 新下载的 jar 一律无条件加载——等于把"谁能控制这条响应"
-                            // 直接等同于"谁能在用户电视上执行任意代码"。
-                            // 声明了 md5 就必须匹配，否则删除并放弃加载。
-                            if (!md5.isEmpty()) {
-                                String actual = MD5.getFileMd5(file);
-                                if (!md5.equalsIgnoreCase(actual)) {
-                                    LOG.e("Jar md5 mismatch, refuse to load. expected="
-                                            + md5 + " actual=" + actual);
-                                    //noinspection ResultOfMethodCallIgnored
-                                    file.delete();
-                                    callback.error("jar 校验失败，已拒绝加载");
-                                    return;
+                        jarExecutor.execute(() -> {
+                            if (file != null && file.exists()) {
+                                // A declared MD5 is mandatory for downloaded executable code.
+                                if (!md5.isEmpty()) {
+                                    String actual = MD5.getFileMd5(file);
+                                    if (!md5.equalsIgnoreCase(actual)) {
+                                        LOG.e("Jar md5 mismatch, refuse to load. expected="
+                                                + md5 + " actual=" + actual);
+                                        //noinspection ResultOfMethodCallIgnored
+                                        file.delete();
+                                        callback.error("jar 校验失败，已拒绝加载");
+                                        return;
+                                    }
                                 }
-                            }
-                            try {
-                                if (jarLoader.load(file.getAbsolutePath())) {
-                                    callback.success();
-                                } else {
-                                    LOG.e("echo---jar Loader returned false");
-                                    callback.error("从网络上加载jar写入缓存后加载失败");
+                                try {
+                                    if (jarLoader.load(file.getAbsolutePath())) {
+                                        callback.success();
+                                    } else {
+                                        LOG.e("echo---jar Loader returned false");
+                                        callback.error("从网络上加载jar写入缓存后加载失败");
+                                    }
+                                } catch (Exception e) {
+                                    LOG.e("echo---jar Loader threw exception: " + e.getMessage());
+                                    callback.error("JAR加载异常: " + e.getMessage());
                                 }
-                            } catch (Exception e) {
-                                LOG.e("echo---jar Loader threw exception: " + e.getMessage());
-                                callback.error("JAR加载异常: " + e.getMessage());
+                            } else {
+                                LOG.e("echo---jar File not found");
+                                callback.error("从网络上加载jar地址字节数据为空");
                             }
-                        } else {
-                            LOG.e("echo---jar File not found");
-                            callback.error("从网络上加载jar地址字节数据为空");
-                        }
+                        });
                     }
 
                     @Override
@@ -539,8 +613,17 @@ public class ApiConfig {
                         if (ex != null) {
                             LOG.i("echo---jar Request failed: " + ex.getMessage());
                         }
-                        if(cache.exists())jarLoader.load(cache.getAbsolutePath());
-                        callback.error(ex != null ? "从网络上加载jar失败：" + ex.getMessage() : "未知网络错误");
+                        jarExecutor.execute(() -> {
+                            // Keep the last-known-good JAR fallback, but never bypass its declared MD5.
+                            if (cache.exists() && (md5.isEmpty()
+                                    || md5.equalsIgnoreCase(MD5.getFileMd5(cache)))) {
+                                if (jarLoader.load(cache.getAbsolutePath())) {
+                                    callback.success();
+                                    return;
+                                }
+                            }
+                            callback.error(ex != null ? "从网络上加载jar失败：" + ex.getMessage() : "未知网络错误");
+                        });
                     }
                 });
     }
