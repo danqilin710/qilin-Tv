@@ -55,6 +55,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -87,6 +89,7 @@ public class ApiConfig {
     private final SourceBean emptyHome = new SourceBean();
 
     private final JarLoader jarLoader = new JarLoader();
+    private final ExecutorService jarExecutor = Executors.newSingleThreadExecutor();
     private final JsLoader jsLoader = new JsLoader();
     private final IPyLoader pyLoader =  new pyLoader();
     private final String userAgent = App.DEFAULT_HTTP_UA;
@@ -487,6 +490,10 @@ public class ApiConfig {
         }
     }
 
+    public void loadJarInBackground(boolean useCache, String spider, LoadConfigCallback callback) {
+        jarExecutor.execute(() -> loadJar(useCache, spider, callback));
+    }
+
     public void loadJar(boolean useCache, String spider, LoadConfigCallback callback) {
         String[] urls = spider.split(";md5;");
         String jarUrl = urls[0];
@@ -560,37 +567,36 @@ public class ApiConfig {
                     @Override
                     public void onSuccess(Response<File> response) {
                         File file = response.body();
-                        if (file != null && file.exists()) {
-                            // 配置里声明的 md5 此前只用于判断本地缓存能否复用，
-                            // 新下载的 jar 一律无条件加载——等于把"谁能控制这条响应"
-                            // 直接等同于"谁能在用户电视上执行任意代码"。
-                            // 声明了 md5 就必须匹配，否则删除并放弃加载。
-                            if (!md5.isEmpty()) {
-                                String actual = MD5.getFileMd5(file);
-                                if (!md5.equalsIgnoreCase(actual)) {
-                                    LOG.e("Jar md5 mismatch, refuse to load. expected="
-                                            + md5 + " actual=" + actual);
-                                    //noinspection ResultOfMethodCallIgnored
-                                    file.delete();
-                                    callback.error("jar 校验失败，已拒绝加载");
-                                    return;
+                        jarExecutor.execute(() -> {
+                            if (file != null && file.exists()) {
+                                // A declared MD5 is mandatory for downloaded executable code.
+                                if (!md5.isEmpty()) {
+                                    String actual = MD5.getFileMd5(file);
+                                    if (!md5.equalsIgnoreCase(actual)) {
+                                        LOG.e("Jar md5 mismatch, refuse to load. expected="
+                                                + md5 + " actual=" + actual);
+                                        //noinspection ResultOfMethodCallIgnored
+                                        file.delete();
+                                        callback.error("jar 校验失败，已拒绝加载");
+                                        return;
+                                    }
                                 }
-                            }
-                            try {
-                                if (jarLoader.load(file.getAbsolutePath())) {
-                                    callback.success();
-                                } else {
-                                    LOG.e("echo---jar Loader returned false");
-                                    callback.error("从网络上加载jar写入缓存后加载失败");
+                                try {
+                                    if (jarLoader.load(file.getAbsolutePath())) {
+                                        callback.success();
+                                    } else {
+                                        LOG.e("echo---jar Loader returned false");
+                                        callback.error("从网络上加载jar写入缓存后加载失败");
+                                    }
+                                } catch (Exception e) {
+                                    LOG.e("echo---jar Loader threw exception: " + e.getMessage());
+                                    callback.error("JAR加载异常: " + e.getMessage());
                                 }
-                            } catch (Exception e) {
-                                LOG.e("echo---jar Loader threw exception: " + e.getMessage());
-                                callback.error("JAR加载异常: " + e.getMessage());
+                            } else {
+                                LOG.e("echo---jar File not found");
+                                callback.error("从网络上加载jar地址字节数据为空");
                             }
-                        } else {
-                            LOG.e("echo---jar File not found");
-                            callback.error("从网络上加载jar地址字节数据为空");
-                        }
+                        });
                     }
 
                     @Override
@@ -599,8 +605,17 @@ public class ApiConfig {
                         if (ex != null) {
                             LOG.i("echo---jar Request failed: " + ex.getMessage());
                         }
-                        if(cache.exists())jarLoader.load(cache.getAbsolutePath());
-                        callback.error(ex != null ? "从网络上加载jar失败：" + ex.getMessage() : "未知网络错误");
+                        jarExecutor.execute(() -> {
+                            // Keep the last-known-good JAR fallback, but never bypass its declared MD5.
+                            if (cache.exists() && (md5.isEmpty()
+                                    || md5.equalsIgnoreCase(MD5.getFileMd5(cache)))) {
+                                if (jarLoader.load(cache.getAbsolutePath())) {
+                                    callback.success();
+                                    return;
+                                }
+                            }
+                            callback.error(ex != null ? "从网络上加载jar失败：" + ex.getMessage() : "未知网络错误");
+                        });
                     }
                 });
     }
