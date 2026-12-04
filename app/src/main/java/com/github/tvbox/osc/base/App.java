@@ -97,7 +97,8 @@ public class App extends MultiDexApplication {
         // 闭关检查模式
         XXPermissions.setCheckMode(false);
         // Get EPG Info
-        EpgUtil.init();
+        // EPG indexing is independent of playback startup; publish when the background build completes.
+        new Thread(EpgUtil::init, "epg-index-init").start();
         // 初始化Web服务器
         ControlManager.init(this);
         //初始化数据库
@@ -126,7 +127,7 @@ public class App extends MultiDexApplication {
         dir = getExternalCacheDir();
         FileUtils.recursiveDelete(dir);*/
 
-        FileUtils.cleanPlayerCache();
+        // Player-cache maintenance is scheduled after the home screen becomes available.
 
         // Public build keeps startup native-free to avoid Android 16 KB page-size compatibility dialogs.
 
