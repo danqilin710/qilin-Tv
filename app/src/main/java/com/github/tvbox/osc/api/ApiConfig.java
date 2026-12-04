@@ -254,6 +254,12 @@ public class ApiConfig {
         if (!isEmbeddedDefaultApi(apiUrl)) {
             return false;
         }
+        // Recover the last-known-good cache if the process was interrupted during atomic replacement.
+        File backup = cache == null ? null : new File(cache.getAbsolutePath() + ".bak");
+        if (cache != null && !cache.exists() && backup != null && backup.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            backup.renameTo(cache);
+        }
         boolean loaded = false;
         // 优先加载已从 tv2.910501.xyz 拉取并落盘的最新远程配置缓存，实现云端热禁源生效
         if (cache != null && cache.exists() && cache.length() > 100) {
