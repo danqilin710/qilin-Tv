@@ -312,17 +312,19 @@ public class ApiConfig {
 
                     @Override
                     public void onSuccess(Response<String> response) {
-                        try {
-                            String body = response.body();
-                            if (!isValidDefaultConfig(body)) return;
-                            writeConfigCache(cache, fixContentPath(apiUrl, body));
-                            Hawk.put(DEFAULT_CONFIG_SYNC_TIME, System.currentTimeMillis());
-                            LOG.i("Remote default config synced in background");
-                        } catch (Throwable error) {
-                            LOG.e("Remote default config sync failed: " + error.getMessage());
-                        } finally {
-                            DEFAULT_CONFIG_SYNC_RUNNING.set(false);
-                        }
+                        final String body = response.body();
+                        new Thread(() -> {
+                            try {
+                                if (!isValidDefaultConfig(body)) return;
+                                writeConfigCache(cache, fixContentPath(apiUrl, body));
+                                Hawk.put(DEFAULT_CONFIG_SYNC_TIME, System.currentTimeMillis());
+                                LOG.i("Remote default config synced in background");
+                            } catch (Throwable error) {
+                                LOG.e("Remote default config sync failed: " + error.getMessage());
+                            } finally {
+                                DEFAULT_CONFIG_SYNC_RUNNING.set(false);
+                            }
+                        }, "default-config-cache").start();
                     }
 
                     @Override
@@ -500,7 +502,7 @@ public class ApiConfig {
         String md5 = urls.length > 1 ? urls[1].trim() : "";
         File cache = new File(App.getInstance().getFilesDir().getAbsolutePath() + "/csp/"+MD5.string2MD5(jarUrl)+".jar");
         if (!md5.isEmpty() || useCache) {
-            if (cache.exists() && (useCache || MD5.getFileMd5(cache).equalsIgnoreCase(md5))) {
+            if (cache.exists() && (md5.isEmpty() || MD5.getFileMd5(cache).equalsIgnoreCase(md5))) {
                 if (jarLoader.load(cache.getAbsolutePath())) {
                     callback.success();
                     return;
