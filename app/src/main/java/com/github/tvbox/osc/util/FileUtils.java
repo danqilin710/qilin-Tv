@@ -318,10 +318,39 @@ public class FileUtils {
         return getCacheDir().getAbsolutePath();
     }
 
+    private static final String PLAYER_CACHE_CLEANUP_TIME = "player_cache_cleanup_last_time";
+    private static final long PLAYER_CACHE_CLEANUP_INTERVAL = 7L * 24 * 60 * 60 * 1000;
+    private static final java.util.concurrent.atomic.AtomicBoolean PLAYER_CACHE_CLEANUP_RUNNING =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    /**
+     * Schedule low-priority maintenance after the home UI is ready.
+     * Keep user/download-managed files intact; only remove disposable player caches.
+     */
+    public static void schedulePlayerCacheCleanup() {
+        long now = System.currentTimeMillis();
+        long lastRun = Hawk.get(PLAYER_CACHE_CLEANUP_TIME, 0L);
+        if (now - lastRun < PLAYER_CACHE_CLEANUP_INTERVAL
+                || !PLAYER_CACHE_CLEANUP_RUNNING.compareAndSet(false, true)) {
+            return;
+        }
+        new Thread(() -> {
+            try {
+                cleanPlayerCache();
+                Hawk.put(PLAYER_CACHE_CLEANUP_TIME, now);
+                LOG.i("Periodic player cache cleanup completed");
+            } catch (Throwable error) {
+                LOG.e("Periodic player cache cleanup failed: " + error.getMessage());
+            } finally {
+                PLAYER_CACHE_CLEANUP_RUNNING.set(false);
+            }
+        }, "player-cache-maintenance").start();
+    }
+
     public static void cleanPlayerCache() {
+        // These directories are disposable playback caches, not user downloads.
         recursiveDelete(new File(getCachePath() + File.separator + "thunder"));
         recursiveDelete(new File(getExternalCachePath() + File.separator + "ijkcaches"));
-        recursiveDelete(new File(getExternalCachePath() + File.separator + "jpali" + File.separator + "Downloads"));
     }
 
     public static String getFileName(String filePath) {
