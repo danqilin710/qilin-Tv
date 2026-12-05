@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.ui.adapter;
 
+import android.util.Log;
 import android.view.ViewGroup;
 
 import androidx.fragment.app.Fragment;
@@ -18,6 +19,20 @@ import java.util.List;
 public class HomePageAdapter extends FragmentPagerAdapter {
     public FragmentManager fragmentManager;
     public List<BaseLazyFragment> list;
+
+    private static final String LIFECYCLE_TAG = "QILIN_LIFECYCLE";
+
+    private void logFragmentEvent(String event, Fragment fragment, int position) {
+        Log.d(LIFECYCLE_TAG,
+                "time=" + System.currentTimeMillis()
+                        + " event=" + event
+                        + " position=" + position
+                        + " fragmentClass=" + fragment.getClass().getName()
+                        + " fragmentHash=" + fragment.hashCode()
+                        + " fragmentIdentity@" + Integer.toHexString(System.identityHashCode(fragment))
+                        + " isAdded=" + fragment.isAdded()
+                        + " isRemoving=" + fragment.isRemoving());
+    }
 
     public HomePageAdapter(FragmentManager fm) {
         super(fm);
@@ -52,12 +67,36 @@ public class HomePageAdapter extends FragmentPagerAdapter {
     @Override
     public Fragment instantiateItem(ViewGroup container, int position) {
         Fragment fragment = (Fragment) super.instantiateItem(container, position);
-        fragmentManager.beginTransaction().show(fragment).commitAllowingStateLoss();
+        logFragmentEvent("instantiateItem() after super", fragment, position);
+
+        long submittedAt = System.currentTimeMillis();
+        Log.d(LIFECYCLE_TAG, "time=" + submittedAt + " event=show() submitted position=" + position
+                + " fragmentIdentity@" + Integer.toHexString(System.identityHashCode(fragment)));
+        fragmentManager.beginTransaction()
+                .show(fragment)
+                .runOnCommit(() -> {
+                    Log.d(LIFECYCLE_TAG, "time=" + System.currentTimeMillis()
+                            + " event=show() transaction executed; submittedAt=" + submittedAt);
+                    logFragmentEvent("show() transaction complete", fragment, position);
+                })
+                .commitAllowingStateLoss();
         return fragment;
     }
 
     @Override
     public void destroyItem(ViewGroup container, int position, Object object) {
-        fragmentManager.beginTransaction().remove((Fragment) object).commitAllowingStateLoss();
+        Fragment fragment = (Fragment) object;
+        logFragmentEvent("destroyItem() before remove submit", fragment, position);
+        long submittedAt = System.currentTimeMillis();
+        Log.d(LIFECYCLE_TAG, "time=" + submittedAt + " event=remove() submitted position=" + position
+                + " fragmentIdentity@" + Integer.toHexString(System.identityHashCode(fragment)));
+        fragmentManager.beginTransaction()
+                .remove(fragment)
+                .runOnCommit(() -> {
+                    Log.d(LIFECYCLE_TAG, "time=" + System.currentTimeMillis()
+                            + " event=remove() transaction executed; submittedAt=" + submittedAt);
+                    logFragmentEvent("remove() transaction complete", fragment, position);
+                })
+                .commitAllowingStateLoss();
     }
 }
