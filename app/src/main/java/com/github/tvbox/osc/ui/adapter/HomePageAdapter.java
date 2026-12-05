@@ -15,7 +15,6 @@ import java.util.List;
  * @user acer
  * @date 2018/12/4
  */
-
 public class HomePageAdapter extends FragmentPagerAdapter {
     public FragmentManager fragmentManager;
     public List<BaseLazyFragment> list;
@@ -36,6 +35,7 @@ public class HomePageAdapter extends FragmentPagerAdapter {
 
     public HomePageAdapter(FragmentManager fm) {
         super(fm);
+        this.fragmentManager = fm;
     }
 
     public HomePageAdapter(FragmentManager fm, List<BaseLazyFragment> list) {
@@ -67,36 +67,18 @@ public class HomePageAdapter extends FragmentPagerAdapter {
     @Override
     public Fragment instantiateItem(ViewGroup container, int position) {
         Fragment fragment = (Fragment) super.instantiateItem(container, position);
+        // FragmentPagerAdapter owns attach/show state. Do not enqueue a second show transaction.
         logFragmentEvent("instantiateItem() after super", fragment, position);
-
-        long submittedAt = System.currentTimeMillis();
-        Log.d(LIFECYCLE_TAG, "time=" + submittedAt + " event=show() submitted position=" + position
-                + " fragmentIdentity@" + Integer.toHexString(System.identityHashCode(fragment)));
-        fragmentManager.beginTransaction()
-                .show(fragment)
-                .runOnCommit(() -> {
-                    Log.d(LIFECYCLE_TAG, "time=" + System.currentTimeMillis()
-                            + " event=show() transaction executed; submittedAt=" + submittedAt);
-                    logFragmentEvent("show() transaction complete", fragment, position);
-                })
-                .commitAllowingStateLoss();
         return fragment;
     }
 
     @Override
     public void destroyItem(ViewGroup container, int position, Object object) {
         Fragment fragment = (Fragment) object;
-        logFragmentEvent("destroyItem() before remove submit", fragment, position);
-        long submittedAt = System.currentTimeMillis();
-        Log.d(LIFECYCLE_TAG, "time=" + submittedAt + " event=remove() submitted position=" + position
-                + " fragmentIdentity@" + Integer.toHexString(System.identityHashCode(fragment)));
-        fragmentManager.beginTransaction()
-                .remove(fragment)
-                .runOnCommit(() -> {
-                    Log.d(LIFECYCLE_TAG, "time=" + System.currentTimeMillis()
-                            + " event=remove() transaction executed; submittedAt=" + submittedAt);
-                    logFragmentEvent("remove() transaction complete", fragment, position);
-                })
-                .commitAllowingStateLoss();
+        // Delegate to FragmentPagerAdapter so it detaches the page through its own transaction.
+        // Removing the Fragment here races with a later instantiateItem() when the page is reused.
+        logFragmentEvent("destroyItem() before super", fragment, position);
+        super.destroyItem(container, position, object);
+        logFragmentEvent("destroyItem() after super", fragment, position);
     }
 }
