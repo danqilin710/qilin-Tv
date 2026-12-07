@@ -840,6 +840,14 @@ public class HomeActivity extends BaseActivity {
 
     @Override
     protected void onResume() {
+        android.util.Log.d("QILIN_TOPBAR", "HomeActivity.onResume ENTER"
+                + " topLayout=" + topLayout
+                + " visibility=" + (topLayout == null ? "null" : topLayout.getVisibility())
+                + " alpha=" + (topLayout == null ? "null" : topLayout.getAlpha())
+                + " translationY=" + (topLayout == null ? "null" : topLayout.getTranslationY())
+                + " topBarProgress=" + topBarProgress
+                + " currentSelected=" + currentSelected
+                + " posterBrowseMode=" + posterBrowseMode);
         super.onResume();
 
         // takagen99 : Switch to show / hide source title
@@ -866,6 +874,12 @@ public class HomeActivity extends BaseActivity {
             if (ad != null) ad.setVisibility(View.GONE);
         }
         UpdateManager.checkOnHome(this);
+        android.util.Log.d("QILIN_TOPBAR", "HomeActivity.onResume EXIT"
+                + " visibility=" + (topLayout == null ? "null" : topLayout.getVisibility())
+                + " alpha=" + (topLayout == null ? "null" : topLayout.getAlpha())
+                + " translationY=" + (topLayout == null ? "null" : topLayout.getTranslationY())
+                + " topBarProgress=" + topBarProgress
+                + " currentSelected=" + currentSelected);
     }
 
     @Override
@@ -1122,8 +1136,11 @@ public class HomeActivity extends BaseActivity {
     /** @return 实际生效的收起程度（焦点在顶栏时会被强制为 0） */
     public float setTopBarProgress(float progress) {
         if (topLayout == null) {
+            android.util.Log.w("QILIN_TOPBAR", "HomeActivity.setTopBarProgress topLayout=null requested=" + progress);
             return 0f;
         }
+        int visibilityBefore = topLayout.getVisibility();
+        float alphaBefore = topLayout.getAlpha();
         float p = Math.max(0f, Math.min(1f, progress));
         // 遥控器焦点在顶栏 Tab 上时必须保持可见；触摸模式下 Tab 会一直“持有”焦点，不能据此强制显示
         if (topLayout.hasFocus() && !topLayout.isInTouchMode()) {
@@ -1137,6 +1154,22 @@ public class HomeActivity extends BaseActivity {
             v.setTranslationY(dy);
             v.setAlpha(alpha);
             v.setVisibility(p >= 1f ? View.INVISIBLE : View.VISIBLE);
+        }
+        if (p >= 0.99f || visibilityBefore != topLayout.getVisibility()) {
+            StackTraceElement[] trace = Thread.currentThread().getStackTrace();
+            String caller = trace.length > 4 ? trace[4].toString() : "unknown";
+            android.util.Log.w("QILIN_TOPBAR", "HomeActivity.setTopBarProgress"
+                    + " requested=" + progress
+                    + " applied=" + p
+                    + " caller=" + caller
+                    + " visibilityBefore=" + visibilityBefore
+                    + " visibilityAfter=" + topLayout.getVisibility()
+                    + " alphaBefore=" + alphaBefore
+                    + " alphaAfter=" + topLayout.getAlpha()
+                    + " translationY=" + topLayout.getTranslationY()
+                    + " topBottom=" + topLayout.getBottom()
+                    + " currentSelected=" + currentSelected
+                    + " topBarProgress=" + topBarProgress);
         }
         return p;
     }
