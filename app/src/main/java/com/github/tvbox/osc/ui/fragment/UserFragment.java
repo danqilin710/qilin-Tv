@@ -108,6 +108,13 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
 
     @Override
     public void onFragmentResume() {
+        android.util.Log.d("QILIN_TOPBAR", "UserFragment.onFragmentResume"
+                + " added=" + isAdded()
+                + " viewCreated=" + isViewCreated
+                + " userVisible=" + getUserVisibleHint()
+                + " hidden=" + isHidden()
+                + " rootView=" + rootView
+                + " heroVod=" + (heroVod != null));
         super.onFragmentResume();
         if (heroVod != null) {
             loadHeroPoster(heroVod.pic);
@@ -422,22 +429,41 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
 
     /** 按 Hero 的滚动位置换算首页顶栏的收起程度，交给 HomeActivity 做平移和淡出 */
     public void syncTopBar() {
-        if (!isAdded() || !(getActivity() instanceof HomeActivity)) {
+        boolean added = isAdded();
+        android.util.Log.d("QILIN_TOPBAR", "UserFragment.syncTopBar enter"
+                + " added=" + added
+                + " activity=" + getActivity()
+                + " fragmentVisible=" + getUserVisibleHint()
+                + " hidden=" + isHidden());
+        if (!added || !(getActivity() instanceof HomeActivity)) {
+            android.util.Log.d("QILIN_TOPBAR", "UserFragment.syncTopBar skip: not added or activity mismatch");
             return;
         }
         HomeActivity home = (HomeActivity) getActivity();
         if (!home.isCurrentPage(this)) {
+            android.util.Log.d("QILIN_TOPBAR", "UserFragment.syncTopBar skip: not current page");
             return;
         }
         RecyclerView list = currentHotList();
         RecyclerView.LayoutManager lm = list == null ? null : list.getLayoutManager();
         View heroRow = lm == null ? null : lm.findViewByPosition(0);
+        boolean canScrollUp = list != null && list.canScrollVertically(-1);
         float progress;
         if (heroRow == null) {
-            progress = list == null || !list.canScrollVertically(-1) ? 0f : 1f;
+            progress = !canScrollUp ? 0f : 1f;
         } else {
             int range = getResources().getDimensionPixelSize(R.dimen.st_top_bar_offset);
             progress = range <= 0 ? 0f : -heroRow.getTop() / (float) range;
+        }
+        if (heroRow == null || progress >= 0.99f) {
+            android.util.Log.w("QILIN_TOPBAR", "UserFragment.syncTopBar calculated"
+                    + " list=" + list
+                    + " listVisibility=" + (list == null ? "null" : list.getVisibility())
+                    + " layoutManager=" + lm
+                    + " heroRow=" + heroRow
+                    + " canScrollUp=" + canScrollUp
+                    + " progress=" + progress
+                    + " currentPage=" + home.isCurrentPage(this));
         }
         home.setTopBarProgress(progress);
     }
