@@ -1155,7 +1155,7 @@ public class HomeActivity extends BaseActivity {
             v.setAlpha(alpha);
             v.setVisibility(p >= 1f ? View.INVISIBLE : View.VISIBLE);
         }
-        if (p >= 0.99f || visibilityBefore != topLayout.getVisibility()) {
+        if (visibilityBefore != topLayout.getVisibility()) {
             StackTraceElement[] trace = Thread.currentThread().getStackTrace();
             String caller = trace.length > 4 ? trace[4].toString() : "unknown";
             android.util.Log.w("QILIN_TOPBAR", "HomeActivity.setTopBarProgress"
