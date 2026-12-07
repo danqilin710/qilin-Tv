@@ -430,11 +430,6 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
     /** 按 Hero 的滚动位置换算首页顶栏的收起程度，交给 HomeActivity 做平移和淡出 */
     public void syncTopBar() {
         boolean added = isAdded();
-        android.util.Log.d("QILIN_TOPBAR", "UserFragment.syncTopBar enter"
-                + " added=" + added
-                + " activity=" + getActivity()
-                + " fragmentVisible=" + getUserVisibleHint()
-                + " hidden=" + isHidden());
         if (!added || !(getActivity() instanceof HomeActivity)) {
             android.util.Log.d("QILIN_TOPBAR", "UserFragment.syncTopBar skip: not added or activity mismatch");
             return;
@@ -455,7 +450,7 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
             int range = getResources().getDimensionPixelSize(R.dimen.st_top_bar_offset);
             progress = range <= 0 ? 0f : -heroRow.getTop() / (float) range;
         }
-        if (heroRow == null || progress >= 0.99f) {
+        if (heroRow == null) {
             android.util.Log.w("QILIN_TOPBAR", "UserFragment.syncTopBar calculated"
                     + " list=" + list
                     + " listVisibility=" + (list == null ? "null" : list.getVisibility())
