@@ -1119,25 +1119,36 @@ public class HomeActivity extends BaseActivity {
                 () -> UpdateManager.checkOnHome(this));
     }
 
-    /** @return 实际生效的收起程度（焦点在顶栏时会被强制为 0） */
+    /**
+     * 主分类栏始终固定在顶部。
+     * 返回滚动进度供 GridFragment 调整子分类栏和内容区的位置；
+     * 该进度不再用于移动或隐藏主分类栏。
+     */
     public float setTopBarProgress(float progress) {
         if (topLayout == null) {
             return 0f;
         }
         float p = Math.max(0f, Math.min(1f, progress));
-        // 遥控器焦点在顶栏 Tab 上时必须保持可见；触摸模式下 Tab 会一直“持有”焦点，不能据此强制显示
+        // 保留原有焦点保护规则；返回值仍供页面内部滚动布局使用
         if (topLayout.hasFocus() && !topLayout.isInTouchMode()) {
             p = 0f;
         }
         topBarProgress = p;
+
+        // 主分类栏固定：不随首页、电影或剧集列表滚动而位移、淡出或隐藏
+        topLayout.setTranslationY(0f);
+        topLayout.setAlpha(1f);
+        topLayout.setVisibility(View.VISIBLE);
+
+        // 顶部遮罩仍按原有进度变化，不影响主分类栏本身
         float dy = -p * topLayout.getBottom();
         float alpha = 1f - p;
-        for (View v : new View[]{topLayout, topScrim}) {
-            if (v == null) continue;
-            v.setTranslationY(dy);
-            v.setAlpha(alpha);
-            v.setVisibility(p >= 1f ? View.INVISIBLE : View.VISIBLE);
+        if (topScrim != null) {
+            topScrim.setTranslationY(dy);
+            topScrim.setAlpha(alpha);
+            topScrim.setVisibility(p >= 1f ? View.INVISIBLE : View.VISIBLE);
         }
+        // 不要返回 0：GridFragment 仍依赖此值计算子分类栏与内容区的滚动位移
         return p;
     }
 

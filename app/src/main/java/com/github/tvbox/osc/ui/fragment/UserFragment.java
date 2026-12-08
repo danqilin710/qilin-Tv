@@ -420,9 +420,10 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
         }
     }
 
-    /** 按 Hero 的滚动位置换算首页顶栏的收起程度，交给 HomeActivity 做平移和淡出 */
+    /** 按 Hero 的滚动位置计算进度，供 HomeActivity 保持主分类栏固定并调整内容区 */
     public void syncTopBar() {
-        if (!isAdded() || !(getActivity() instanceof HomeActivity)) {
+        boolean added = isAdded();
+        if (!added || !(getActivity() instanceof HomeActivity)) {
             return;
         }
         HomeActivity home = (HomeActivity) getActivity();
@@ -432,9 +433,10 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
         RecyclerView list = currentHotList();
         RecyclerView.LayoutManager lm = list == null ? null : list.getLayoutManager();
         View heroRow = lm == null ? null : lm.findViewByPosition(0);
+        boolean canScrollUp = list != null && list.canScrollVertically(-1);
         float progress;
         if (heroRow == null) {
-            progress = list == null || !list.canScrollVertically(-1) ? 0f : 1f;
+            progress = !canScrollUp ? 0f : 1f;
         } else {
             int range = getResources().getDimensionPixelSize(R.dimen.st_top_bar_offset);
             progress = range <= 0 ? 0f : -heroRow.getTop() / (float) range;

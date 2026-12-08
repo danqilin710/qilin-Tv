@@ -14,13 +14,14 @@ import java.util.List;
  * @user acer
  * @date 2018/12/4
  */
-
 public class HomePageAdapter extends FragmentPagerAdapter {
     public FragmentManager fragmentManager;
     public List<BaseLazyFragment> list;
 
+
     public HomePageAdapter(FragmentManager fm) {
         super(fm);
+        this.fragmentManager = fm;
     }
 
     public HomePageAdapter(FragmentManager fm, List<BaseLazyFragment> list) {
@@ -52,12 +53,15 @@ public class HomePageAdapter extends FragmentPagerAdapter {
     @Override
     public Fragment instantiateItem(ViewGroup container, int position) {
         Fragment fragment = (Fragment) super.instantiateItem(container, position);
-        fragmentManager.beginTransaction().show(fragment).commitAllowingStateLoss();
+        // FragmentPagerAdapter owns attach/show state. Do not enqueue a second show transaction.
         return fragment;
     }
 
     @Override
     public void destroyItem(ViewGroup container, int position, Object object) {
-        fragmentManager.beginTransaction().remove((Fragment) object).commitAllowingStateLoss();
+        Fragment fragment = (Fragment) object;
+        // Delegate to FragmentPagerAdapter so it detaches the page through its own transaction.
+        // Removing the Fragment here races with a later instantiateItem() when the page is reused.
+        super.destroyItem(container, position, object);
     }
 }
