@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.ui.fragment;
 
+import com.github.tvbox.osc.util.PlaybackPerfLog;
+
 import android.annotation.SuppressLint;
 import android.annotation.TargetApi;
 import android.app.Activity;
@@ -1442,6 +1444,7 @@ public class PlayFragment extends BaseLazyFragment {
     private boolean playSwitched = false;
     private volatile PlaybackCandidates.Candidate failoverCandidate = null;
     private long playRequestAt = 0;
+    private long playerStartAt = 0;
     private boolean firstFrameRecorded = false;
 
     private void onFirstFrame() {
