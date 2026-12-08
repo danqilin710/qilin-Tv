@@ -840,14 +840,6 @@ public class HomeActivity extends BaseActivity {
 
     @Override
     protected void onResume() {
-        android.util.Log.d("QILIN_TOPBAR", "HomeActivity.onResume ENTER"
-                + " topLayout=" + topLayout
-                + " visibility=" + (topLayout == null ? "null" : topLayout.getVisibility())
-                + " alpha=" + (topLayout == null ? "null" : topLayout.getAlpha())
-                + " translationY=" + (topLayout == null ? "null" : topLayout.getTranslationY())
-                + " topBarProgress=" + topBarProgress
-                + " currentSelected=" + currentSelected
-                + " posterBrowseMode=" + posterBrowseMode);
         super.onResume();
 
         // takagen99 : Switch to show / hide source title
@@ -874,12 +866,6 @@ public class HomeActivity extends BaseActivity {
             if (ad != null) ad.setVisibility(View.GONE);
         }
         UpdateManager.checkOnHome(this);
-        android.util.Log.d("QILIN_TOPBAR", "HomeActivity.onResume EXIT"
-                + " visibility=" + (topLayout == null ? "null" : topLayout.getVisibility())
-                + " alpha=" + (topLayout == null ? "null" : topLayout.getAlpha())
-                + " translationY=" + (topLayout == null ? "null" : topLayout.getTranslationY())
-                + " topBarProgress=" + topBarProgress
-                + " currentSelected=" + currentSelected);
     }
 
     @Override
@@ -1140,12 +1126,8 @@ public class HomeActivity extends BaseActivity {
      */
     public float setTopBarProgress(float progress) {
         if (topLayout == null) {
-            android.util.Log.w("QILIN_TOPBAR", "HomeActivity.setTopBarProgress topLayout=null requested=" + progress);
             return 0f;
         }
-        int visibilityBefore = topLayout.getVisibility();
-        float alphaBefore = topLayout.getAlpha();
-        float translationBefore = topLayout.getTranslationY();
         float p = Math.max(0f, Math.min(1f, progress));
         // 保留原有焦点保护规则；返回值仍供页面内部滚动布局使用
         if (topLayout.hasFocus() && !topLayout.isInTouchMode()) {
@@ -1165,25 +1147,6 @@ public class HomeActivity extends BaseActivity {
             topScrim.setTranslationY(dy);
             topScrim.setAlpha(alpha);
             topScrim.setVisibility(p >= 1f ? View.INVISIBLE : View.VISIBLE);
-        }
-        if (visibilityBefore != topLayout.getVisibility()
-                || alphaBefore != topLayout.getAlpha()
-                || translationBefore != topLayout.getTranslationY()) {
-            StackTraceElement[] trace = Thread.currentThread().getStackTrace();
-            String caller = trace.length > 4 ? trace[4].toString() : "unknown";
-            android.util.Log.w("QILIN_TOPBAR", "HomeActivity.setTopBarProgress"
-                    + " requested=" + progress
-                    + " applied=" + p
-                    + " caller=" + caller
-                    + " visibilityBefore=" + visibilityBefore
-                    + " visibilityAfter=" + topLayout.getVisibility()
-                    + " alphaBefore=" + alphaBefore
-                    + " alphaAfter=" + topLayout.getAlpha()
-                    + " translationBefore=" + translationBefore
-                    + " translationY=" + topLayout.getTranslationY()
-                    + " topBottom=" + topLayout.getBottom()
-                    + " currentSelected=" + currentSelected
-                    + " topBarProgress=" + topBarProgress);
         }
         // 不要返回 0：GridFragment 仍依赖此值计算子分类栏与内容区的滚动位移
         return p;
