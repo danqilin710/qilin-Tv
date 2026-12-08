@@ -187,15 +187,15 @@ public class ApiConfig {
             TempKey = a[1];
             if (requestApiUrl.startsWith("clan")) {
                 configUrl = clanToAddress(a[0]);
-            } else if (apiUrl.startsWith("http")) {
+            } else if (requestApiUrl.startsWith("http")) {
                 configUrl = a[0];
             } else {
                 configUrl = "http://" + a[0];
             }
         } else if (requestApiUrl.startsWith("clan")) {
-            configUrl = clanToAddress(apiUrl);
+            configUrl = clanToAddress(requestApiUrl);
         } else if (!requestApiUrl.startsWith("http")) {
-            configUrl = "http://" + apiUrl;
+            configUrl = "http://" + requestApiUrl;
         } else {
             configUrl = requestApiUrl;
         }
