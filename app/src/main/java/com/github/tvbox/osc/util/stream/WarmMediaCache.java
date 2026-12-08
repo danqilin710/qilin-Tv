@@ -10,6 +10,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import okhttp3.Call;
 
+import com.github.tvbox.osc.util.PlaybackPerfLog;
+
 /**
  * 进程内探源预热媒体缓存与活跃首片流注册表。
  *
@@ -157,6 +159,7 @@ public final class WarmMediaCache {
             warmed.remove(url);
             currentBytes -= entry.bytes.length;
         }
+        PlaybackPerfLog.event("warm_cache_hit", "bytes=" + entry.bytes.length);
         return entry;
     }
 
@@ -169,6 +172,7 @@ public final class WarmMediaCache {
         if (url == null || url.isEmpty() || stream == null) return;
         ActiveFlow flow = new ActiveFlow(url, probeGroupId, stream, call, clock.nowMs());
         ActiveFlow old = activeFlows.put(url, flow);
+        PlaybackPerfLog.event("shared_stream_registered", "active=true");
         if (old != null && old.stream != stream) {
             abortFlow(old);
         }
