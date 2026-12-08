@@ -108,13 +108,6 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
 
     @Override
     public void onFragmentResume() {
-        android.util.Log.d("QILIN_TOPBAR", "UserFragment.onFragmentResume"
-                + " added=" + isAdded()
-                + " viewCreated=" + isViewCreated
-                + " userVisible=" + getUserVisibleHint()
-                + " hidden=" + isHidden()
-                + " rootView=" + rootView
-                + " heroVod=" + (heroVod != null));
         super.onFragmentResume();
         if (heroVod != null) {
             loadHeroPoster(heroVod.pic);
@@ -427,16 +420,14 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
         }
     }
 
-    /** 按 Hero 的滚动位置换算首页顶栏的收起程度，交给 HomeActivity 做平移和淡出 */
+    /** 按 Hero 的滚动位置计算进度，供 HomeActivity 保持主分类栏固定并调整内容区 */
     public void syncTopBar() {
         boolean added = isAdded();
         if (!added || !(getActivity() instanceof HomeActivity)) {
-            android.util.Log.d("QILIN_TOPBAR", "UserFragment.syncTopBar skip: not added or activity mismatch");
             return;
         }
         HomeActivity home = (HomeActivity) getActivity();
         if (!home.isCurrentPage(this)) {
-            android.util.Log.d("QILIN_TOPBAR", "UserFragment.syncTopBar skip: not current page");
             return;
         }
         RecyclerView list = currentHotList();
@@ -451,14 +442,6 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
             progress = range <= 0 ? 0f : -heroRow.getTop() / (float) range;
         }
         if (heroRow == null) {
-            android.util.Log.w("QILIN_TOPBAR", "UserFragment.syncTopBar calculated"
-                    + " list=" + list
-                    + " listVisibility=" + (list == null ? "null" : list.getVisibility())
-                    + " layoutManager=" + lm
-                    + " heroRow=" + heroRow
-                    + " canScrollUp=" + canScrollUp
-                    + " progress=" + progress
-                    + " currentPage=" + home.isCurrentPage(this));
         }
         home.setTopBarProgress(progress);
     }
