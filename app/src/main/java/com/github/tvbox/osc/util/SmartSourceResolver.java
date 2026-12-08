@@ -20,6 +20,7 @@ import com.github.tvbox.osc.ui.activity.FastSearchActivity;
 import com.github.tvbox.osc.ui.activity.PlayActivity;
 import com.github.tvbox.osc.ui.dialog.BaseDialog;
 import com.github.tvbox.osc.util.media.VideoQuality;
+import com.github.tvbox.osc.util.PlaybackPerfLog;
 import com.github.tvbox.osc.util.stream.WarmMediaCache;
 
 import java.util.ArrayList;
@@ -242,7 +243,10 @@ public final class SmartSourceResolver {
                     checkIfAllDone.run();
                     return;
                 }
+                long searchStartedAt = PlaybackPerfLog.start();
                 List<Movie.Video> found = SourceFetcher.searchSite(site, title, cancelled);
+                PlaybackPerfLog.log("site_search", searchStartedAt,
+                        "results=" + (found == null ? 0 : found.size()));
                 long elapsed = SystemClock.elapsedRealtime() - startAt;
                 if (found != null && !found.isEmpty() && !cancelled.get() && !finished.get()) {
                     siteElapsed.put(site.getKey(), elapsed);
@@ -260,11 +264,17 @@ public final class SmartSourceResolver {
                             probePool.execute(() -> {
                                 try {
                                     if (cancelled.get() || finished.get()) return;
+                                    long detailStartedAt = PlaybackPerfLog.start();
                                     VodInfo vodInfo = SourceFetcher.ensureDetail(bestFromSite, cancelled);
+                                    PlaybackPerfLog.log("detail_fetch", detailStartedAt,
+                                            vodInfo == null ? "miss" : "ready");
                                     if (vodInfo == null || cancelled.get() || finished.get()) return;
+                                    long probeStartedAt = PlaybackPerfLog.start();
                                     StreamProbe.Result probe = StreamProbe.probeVod(
                                             vodInfo, bestFromSite.sourceKey, 2,
                                             StreamProbe.ProbeMode.WARM_SHARE, probeGroupId, cancelled);
+                                    PlaybackPerfLog.log("vod_probe", probeStartedAt,
+                                            "status=" + probe.status + ",quality=" + probe.quality.tier);
                                     if (probe.isPlayable() && !cancelled.get() && !finished.get()) {
                                         ResolvedHit hit = new ResolvedHit(
                                                 bestFromSite, vodInfo, probe.matchedFlag, match,
