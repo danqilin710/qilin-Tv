@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.util.stream;
 
+import com.github.tvbox.osc.util.PlaybackPerfLog;
+
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -198,6 +200,7 @@ public final class SharedSegmentStream {
                 return null;
             }
             activeReaders++;
+            PlaybackPerfLog.event("shared_stream_reader_open", "readers=" + activeReaders + ",bytesReady=" + totalWritten);
             return new Reader();
         } finally {
             lock.unlock();
