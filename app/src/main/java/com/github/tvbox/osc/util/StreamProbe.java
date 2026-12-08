@@ -6,6 +6,7 @@ import com.github.tvbox.osc.util.hls.PlaylistFilter;
 import com.github.tvbox.osc.util.media.PictureSizeParser;
 import com.github.tvbox.osc.util.media.VideoQuality;
 import com.github.tvbox.osc.util.net.SharedHttpClients;
+import com.github.tvbox.osc.util.PlaybackPerfLog;
 import com.github.tvbox.osc.util.stream.SharedSegmentStream;
 import com.github.tvbox.osc.util.stream.WarmMediaCache;
 
@@ -179,11 +180,16 @@ public final class StreamProbe {
         CacheEntry cached = CACHE.get(trimmed);
         if (cached != null && cached.expireAt > now) {
             if (mode == ProbeMode.LIGHT || !cached.result.isPlayable()) {
+                PlaybackPerfLog.event("probe_cache", "hit");
                 return cached.result;
             }
             if (WarmMediaCache.get().getWarmed(trimmed, false) != null) {
+                PlaybackPerfLog.event("probe_cache", "hit_warmed");
                 return cached.result;
             }
+            PlaybackPerfLog.event("probe_cache", "hit_without_warm_reprobe");
+        } else {
+            PlaybackPerfLog.event("probe_cache", "miss");
         }
 
         long start = System.currentTimeMillis();
@@ -263,7 +269,7 @@ public final class StreamProbe {
     private static Result probeHls(String url, Map<String, String> headers, String sourceKey,
                                    ProbeMode mode, String probeGroupId, AtomicBoolean cancelled, long startMs) {
         try {
-            FetchResult manifest = fetchBytes(url, headers, MAX_MANIFEST_BYTES, false, cancelled);
+            FetchResult manifest = fetchBytes(url, headers, MAX_MANIFEST_BYTES, false, cancelled, "hls_master_playlist");
             if (manifest == null) {
                 return new Result(Status.FAILED, System.currentTimeMillis() - startMs, "manifest unreachable", null);
             }
@@ -291,7 +297,7 @@ public final class StreamProbe {
                 if (subUri == null) {
                     return new Result(Status.FAILED, System.currentTimeMillis() - startMs, "empty master playlist", null);
                 }
-                FetchResult sub = fetchBytes(subUri, headers, MAX_MANIFEST_BYTES, false, cancelled);
+                FetchResult sub = fetchBytes(subUri, headers, MAX_MANIFEST_BYTES, false, cancelled, "hls_media_playlist");
                 if (sub == null) {
                     return new Result(Status.FAILED, System.currentTimeMillis() - startMs, "sub-playlist unreachable", null);
                 }
@@ -332,7 +338,7 @@ public final class StreamProbe {
             // 若首片是 AES-128 加密，拉取 16B Key 供 SPS 解密并预热进缓存
             byte[] aesKeyBytes = null;
             if (!firstSeg.sealed && firstSeg.aesKeyUrl != null) {
-                FetchResult keyRes = fetchBytes(firstSeg.aesKeyUrl, headers, 64, false, cancelled);
+                FetchResult keyRes = fetchBytes(firstSeg.aesKeyUrl, headers, 64, false, cancelled, "hls_aes_key");
                 if (keyRes != null && keyRes.bytes.length == 16) {
                     aesKeyBytes = keyRes.bytes;
                     if (mode == ProbeMode.WARM_SHARE) {
@@ -346,7 +352,7 @@ public final class StreamProbe {
             }
 
             // LIGHT 模式：仅 Range 拉前 64KB 校验非 HTML 并解析 SPS
-            FetchResult seg = fetchBytes(firstSeg.url, headers, LIGHT_PROBE_SEGMENT_BYTES, true, cancelled);
+            FetchResult seg = fetchBytes(firstSeg.url, headers, LIGHT_PROBE_SEGMENT_BYTES, true, cancelled, "hls_first_segment_light");
             if (seg == null || seg.bytes.length == 0) {
                 return new Result(Status.FAILED, System.currentTimeMillis() - startMs, "segment unreachable", null);
             }
@@ -373,7 +379,9 @@ public final class StreamProbe {
         }
         Request req = buildRequest(firstSeg.url, headers, -1);
         final Call call = httpClient().newCall(req);
+        long requestStartedAt = PlaybackPerfLog.start();
         final Response resp = call.execute();
+        PlaybackPerfLog.log("hls_first_segment_headers", requestStartedAt, "http=" + resp.code());
         boolean handoffToBackground = false;
         try {
             if (cancelled != null && cancelled.get()) {
@@ -403,6 +411,8 @@ public final class StreamProbe {
             boolean eof = false;
             boolean sharedStopped = false;
 
+            long firstByteStartedAt = PlaybackPerfLog.start();
+            boolean firstByteLogged = false;
             while (headBuf.size() < SPS_PROBE_MAX_BYTES) {
                 if (cancelled != null && cancelled.get()) {
                     shared.abort();
@@ -415,6 +425,10 @@ public final class StreamProbe {
                     break;
                 }
                 if (n == 0) continue;
+                if (!firstByteLogged) {
+                    PlaybackPerfLog.log("hls_first_segment_first_bytes", firstByteStartedAt, "bytes=" + n);
+                    firstByteLogged = true;
+                }
 
                 // 首包检查 HTML 错误页
                 if (headBuf.size() == 0 && looksLikeHtmlPage(contentType, slice(chunk, n))) {
@@ -515,7 +529,7 @@ public final class StreamProbe {
 
     private static Result probeDirectBinary(String url, Map<String, String> headers, AtomicBoolean cancelled, long startMs) {
         try {
-            FetchResult data = fetchBytes(url, headers, LIGHT_PROBE_SEGMENT_BYTES, true, cancelled);
+            FetchResult data = fetchBytes(url, headers, LIGHT_PROBE_SEGMENT_BYTES, true, cancelled, "direct_stream_probe");
             if (data == null || data.bytes.length == 0) {
                 return new Result(Status.FAILED, System.currentTimeMillis() - startMs, "stream unreachable", null);
             }
@@ -572,19 +586,30 @@ public final class StreamProbe {
     }
 
     private static FetchResult fetchBytes(String url, Map<String, String> headers, int maxBytes,
-                                          boolean useRange, AtomicBoolean cancelled) throws IOException {
+                                          boolean useRange, AtomicBoolean cancelled, String stage) throws IOException {
         if (cancelled != null && cancelled.get()) return null;
         Request req = buildRequest(url, headers, useRange ? maxBytes : -1);
         Call call = httpClient().newCall(req);
+        long startedAt = PlaybackPerfLog.start();
         try (Response resp = call.execute()) {
-            if (cancelled != null && cancelled.get()) return null;
+            if (cancelled != null && cancelled.get()) {
+                PlaybackPerfLog.log(stage, startedAt, "cancelled");
+                return null;
+            }
             int code = resp.code();
-            if (code < 200 || code >= 300) return null;
+            if (code < 200 || code >= 300) {
+                PlaybackPerfLog.log(stage, startedAt, "http=" + code);
+                return null;
+            }
             ResponseBody body = resp.body();
-            if (body == null) return null;
+            if (body == null) {
+                PlaybackPerfLog.log(stage, startedAt, "empty_body");
+                return null;
+            }
             byte[] bytes = readUpTo(body.byteStream(), maxBytes, cancelled);
             String finalUrl = resp.request().url().toString();
             String ct = resp.header("Content-Type", "");
+            PlaybackPerfLog.log(stage, startedAt, "http=" + code + ",bytes=" + bytes.length);
             return new FetchResult(finalUrl, ct, bytes);
         }
     }
