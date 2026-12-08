@@ -165,13 +165,16 @@ public class ApiConfig {
             callback.error("-1");
             return;
         }
-        File cache = new File(App.getInstance().getFilesDir().getAbsolutePath() + "/" + MD5.encode(apiUrl));
-        if (tryLoadEmbeddedDefaultConfig(apiUrl, cache, callback)) {
+        // Capture the normalized URL before creating the asynchronous callback.
+        // The migration block above may reassign apiUrl, so it is not effectively final.
+        final String requestApiUrl = apiUrl;
+        File cache = new File(App.getInstance().getFilesDir().getAbsolutePath() + "/" + MD5.encode(requestApiUrl));
+        if (tryLoadEmbeddedDefaultConfig(requestApiUrl, cache, callback)) {
             return;
         }
         if (useCache && cache.exists()) {
             try {
-                parseJson(apiUrl, cache);
+                parseJson(requestApiUrl, cache);
                 callback.success();
                 return;
             } catch (Throwable th) {
@@ -179,22 +182,22 @@ public class ApiConfig {
             }
         }
         String TempKey = null, configUrl = "", pk = ";pk;";
-        if (apiUrl.contains(pk)) {
-            String[] a = apiUrl.split(pk);
+        if (requestApiUrl.contains(pk)) {
+            String[] a = requestApiUrl.split(pk);
             TempKey = a[1];
-            if (apiUrl.startsWith("clan")) {
+            if (requestApiUrl.startsWith("clan")) {
                 configUrl = clanToAddress(a[0]);
             } else if (apiUrl.startsWith("http")) {
                 configUrl = a[0];
             } else {
                 configUrl = "http://" + a[0];
             }
-        } else if (apiUrl.startsWith("clan")) {
+        } else if (requestApiUrl.startsWith("clan")) {
             configUrl = clanToAddress(apiUrl);
-        } else if (!apiUrl.startsWith("http")) {
+        } else if (!requestApiUrl.startsWith("http")) {
             configUrl = "http://" + apiUrl;
         } else {
-            configUrl = apiUrl;
+            configUrl = requestApiUrl;
         }
         LOG.i("API URL : " + configUrl);
         String configKey = TempKey;
@@ -206,7 +209,7 @@ public class ApiConfig {
                     public void onSuccess(Response<String> response) {
                         try {
                             String json = response.body();
-                            parseJson(apiUrl, json);
+                            parseJson(requestApiUrl, json);
                             try {
                                 File cacheDir = cache.getParentFile();
                                 if (!cacheDir.exists())
@@ -232,7 +235,7 @@ public class ApiConfig {
                         super.onError(response);
                         if (cache.exists()) {
                             try {
-                                parseJson(apiUrl, cache);
+                                parseJson(requestApiUrl, cache);
                                 callback.success();
                                 return;
                             } catch (Throwable th) {
@@ -243,17 +246,12 @@ public class ApiConfig {
                     }
 
                     public String convertResponse(okhttp3.Response response) throws Throwable {
-                        String result = "";
-                        if (response.body() == null) {
-                            result = "";
-                        } else {
-                            result = FindResult(response.body().string(), configKey);
-                        }
-                        if (apiUrl.startsWith("clan")) {
-                            result = clanContentFix(clanToAddress(apiUrl), result);
-                        }
-                        result = fixContentPath(apiUrl, result);
-                        return result;
+                        final String decodedContent = response.body() == null
+                                ? "" : FindResult(response.body().string(), configKey);
+                        final String clanFixedContent = requestApiUrl.startsWith("clan")
+                                ? clanContentFix(clanToAddress(requestApiUrl), decodedContent)
+                                : decodedContent;
+                        return fixContentPath(requestApiUrl, clanFixedContent);
                     }
                 });
     }
