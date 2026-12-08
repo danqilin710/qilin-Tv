@@ -70,7 +70,6 @@ public abstract class BaseLazyFragment extends Fragment implements CustomAdapt {
         AutoSize.autoConvertDensity(getActivity(), getSizeInDp(), isBaseOnWidth());
         if (null == rootView) {
             rootView = inflater.inflate(getLayoutResID(), container, false);
-        } else {
         }
         isViewCreated = true;
         return rootView;
