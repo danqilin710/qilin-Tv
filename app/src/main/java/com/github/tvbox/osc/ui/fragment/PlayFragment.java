@@ -1452,6 +1452,8 @@ public class PlayFragment extends BaseLazyFragment {
         firstFrameRecorded = true;
         mHandler.removeMessages(MSG_START_WATCHDOG);
         long cost = SystemClock.elapsedRealtime() - playRequestAt;
+        if (playerStartAt > 0) PlaybackPerfLog.log("player_start_to_first_frame", playerStartAt, "");
+        if (playRequestAt > 0) PlaybackPerfLog.log("play_request_to_first_frame", playRequestAt, "");
         SiteQualityStore.recordSuccess(sourceKey, cost);
         SiteQualityStore.recordSuccess(SiteQualityStore.lineKey(sourceKey, mVodInfo.playFlag), cost);
         mHandler.removeMessages(MSG_BLACK_SCREEN_CHECK);
