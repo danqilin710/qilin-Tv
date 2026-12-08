@@ -949,6 +949,8 @@ public class PlayFragment extends BaseLazyFragment {
                         } else {
                             mVideoView.setUrl(url);
                         }
+                        playerStartAt = SystemClock.elapsedRealtime();
+                        if (playRequestAt > 0) PlaybackPerfLog.log("player_start_after_request", playRequestAt, "");
                         mVideoView.start();
                         mController.resetSpeed();
                         // 起播看门狗：一直缓冲却不报错时（Exo 常见）按失败处理，进入换线 / 换源
