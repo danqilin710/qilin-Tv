@@ -188,6 +188,7 @@ public final class WarmMediaCache {
             abortFlow(flow);
             return null;
         }
+        PlaybackPerfLog.event("shared_stream_lookup", "hit=true");
         return flow.stream;
     }
 
