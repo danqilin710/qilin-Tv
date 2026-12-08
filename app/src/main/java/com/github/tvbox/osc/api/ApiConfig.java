@@ -158,6 +158,8 @@ public class ApiConfig {
         if (isLegacyProjectDefaultApi(apiUrl)) {
             apiUrl = defaultApiUrl;
             Hawk.put(HawkConfig.API_URL, apiUrl);
+            // The old endpoint's sync timestamp must not delay the first QilinTV-owned sync.
+            Hawk.put(DEFAULT_CONFIG_SYNC_TIME, 0L);
         }
         if (apiUrl.isEmpty()) {
             callback.error("-1");
