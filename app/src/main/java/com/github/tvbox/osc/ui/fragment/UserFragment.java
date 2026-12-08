@@ -441,8 +441,6 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
             int range = getResources().getDimensionPixelSize(R.dimen.st_top_bar_offset);
             progress = range <= 0 ? 0f : -heroRow.getTop() / (float) range;
         }
-        if (heroRow == null) {
-        }
         home.setTopBarProgress(progress);
     }
 
