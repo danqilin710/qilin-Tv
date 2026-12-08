@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
-import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -57,23 +56,6 @@ public abstract class BaseLazyFragment extends Fragment implements CustomAdapt {
     protected Activity mActivity;
     private LoadService mLoadService;
 
-    private static final String LIFECYCLE_TAG = "QILIN_LIFECYCLE";
-
-    private void logLifecycle(String event) {
-        String rootInfo = rootView == null
-                ? "rootView=null"
-                : "rootView@" + Integer.toHexString(System.identityHashCode(rootView))
-                + ", rootHash=" + rootView.hashCode();
-        Log.d(LIFECYCLE_TAG,
-                "time=" + System.currentTimeMillis()
-                        + " event=" + event
-                        + " fragment=" + getClass().getSimpleName()
-                        + " this@" + Integer.toHexString(System.identityHashCode(this))
-                        + " " + rootInfo
-                        + " isViewCreated=" + isViewCreated
-                        + " mIsFirstVisible=" + mIsFirstVisible
-                        + " currentVisibleState=" + currentVisibleState);
-    }
 
     @Override
     public void onAttach(@NonNull Context context) {
@@ -85,23 +67,18 @@ public abstract class BaseLazyFragment extends Fragment implements CustomAdapt {
     @Nullable
     @Override
     public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
-        logLifecycle("onCreateView() enter");
         AutoSize.autoConvertDensity(getActivity(), getSizeInDp(), isBaseOnWidth());
         if (null == rootView) {
             rootView = inflater.inflate(getLayoutResID(), container, false);
-            logLifecycle("onCreateView() inflated new rootView");
         } else {
-            logLifecycle("onCreateView() reusing existing rootView");
         }
         isViewCreated = true;
-        logLifecycle("onCreateView() return");
         return rootView;
     }
 
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
-        logLifecycle("onViewCreated()");
         if (!isHidden() && getUserVisibleHint()) {
             // 可见状态,进行事件分发
             dispatchUserVisibleHint(true);
@@ -165,10 +142,8 @@ public abstract class BaseLazyFragment extends Fragment implements CustomAdapt {
             if (mIsFirstVisible) {
                 mIsFirstVisible = false;
                 // 第一次可见,进行全局初始化
-                logLifecycle("init() dispatch");
                 init();
             }
-            logLifecycle("onFragmentResume() dispatch");
             onFragmentResume();
             // 分发事件给内嵌的Fragment
             dispatchChildVisibleState(true);
@@ -253,10 +228,8 @@ public abstract class BaseLazyFragment extends Fragment implements CustomAdapt {
 
     @Override
     public void onDestroyView() {
-        logLifecycle("onDestroyView() before super");
         super.onDestroyView();
         isViewCreated = false;
-        logLifecycle("onDestroyView() after super");
     }
 
     @SuppressWarnings("unchecked")
