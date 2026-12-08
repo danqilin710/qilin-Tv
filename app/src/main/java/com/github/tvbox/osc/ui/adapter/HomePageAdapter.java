@@ -1,6 +1,5 @@
 package com.github.tvbox.osc.ui.adapter;
 
-import android.util.Log;
 import android.view.ViewGroup;
 
 import androidx.fragment.app.Fragment;
@@ -19,19 +18,6 @@ public class HomePageAdapter extends FragmentPagerAdapter {
     public FragmentManager fragmentManager;
     public List<BaseLazyFragment> list;
 
-    private static final String LIFECYCLE_TAG = "QILIN_LIFECYCLE";
-
-    private void logFragmentEvent(String event, Fragment fragment, int position) {
-        Log.d(LIFECYCLE_TAG,
-                "time=" + System.currentTimeMillis()
-                        + " event=" + event
-                        + " position=" + position
-                        + " fragmentClass=" + fragment.getClass().getName()
-                        + " fragmentHash=" + fragment.hashCode()
-                        + " fragmentIdentity@" + Integer.toHexString(System.identityHashCode(fragment))
-                        + " isAdded=" + fragment.isAdded()
-                        + " isRemoving=" + fragment.isRemoving());
-    }
 
     public HomePageAdapter(FragmentManager fm) {
         super(fm);
@@ -68,7 +54,6 @@ public class HomePageAdapter extends FragmentPagerAdapter {
     public Fragment instantiateItem(ViewGroup container, int position) {
         Fragment fragment = (Fragment) super.instantiateItem(container, position);
         // FragmentPagerAdapter owns attach/show state. Do not enqueue a second show transaction.
-        logFragmentEvent("instantiateItem() after super", fragment, position);
         return fragment;
     }
 
@@ -77,8 +62,6 @@ public class HomePageAdapter extends FragmentPagerAdapter {
         Fragment fragment = (Fragment) object;
         // Delegate to FragmentPagerAdapter so it detaches the page through its own transaction.
         // Removing the Fragment here races with a later instantiateItem() when the page is reused.
-        logFragmentEvent("destroyItem() before super", fragment, position);
         super.destroyItem(container, position, object);
-        logFragmentEvent("destroyItem() after super", fragment, position);
     }
 }
