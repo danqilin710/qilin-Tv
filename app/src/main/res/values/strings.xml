@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">麒麟TV</string>
     <string name="app_home">Home</string>
-    <string name="app_source">https://raw.githubusercontent.com/danqilin710/Summer-Tv/main/app/src/main/res/raw/default_config_fast.json</string>
+    <string name="app_source">https://cdn.jsdelivr.net/gh/danqilin710/tvbox-config@main/qilintv.json</string>
     <string name="commercial_config_url">https://tv2.910501.xyz/api/yiwantv/commercial/config</string>
     <string name="commercial_config_pin_primary" translatable="false"></string>
     <string name="commercial_config_pin_backup" translatable="false"></string>
