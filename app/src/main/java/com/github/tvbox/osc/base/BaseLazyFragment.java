@@ -56,7 +56,6 @@ public abstract class BaseLazyFragment extends Fragment implements CustomAdapt {
     protected Activity mActivity;
     private LoadService mLoadService;
 
-
     @Override
     public void onAttach(@NonNull Context context) {
         super.onAttach(context);
