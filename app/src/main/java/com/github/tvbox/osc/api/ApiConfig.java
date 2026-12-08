@@ -152,18 +152,29 @@ public class ApiConfig {
 
     public void loadConfig(boolean useCache, LoadConfigCallback callback, Activity activity) {
         // Embedded Source : Update in Strings.xml if required
-        String apiUrl = Hawk.get(HawkConfig.API_URL, HomeActivity.getRes().getString(R.string.app_source));
+        String defaultApiUrl = HomeActivity.getRes().getString(R.string.app_source);
+        String apiUrl = Hawk.get(HawkConfig.API_URL, defaultApiUrl);
+        // 仅迁移项目此前内置的默认地址；任何用户自定义地址均保持原样。
+        if (isLegacyProjectDefaultApi(apiUrl)) {
+            apiUrl = defaultApiUrl;
+            Hawk.put(HawkConfig.API_URL, apiUrl);
+            // The old endpoint's sync timestamp must not delay the first QilinTV-owned sync.
+            Hawk.put(DEFAULT_CONFIG_SYNC_TIME, 0L);
+        }
         if (apiUrl.isEmpty()) {
             callback.error("-1");
             return;
         }
-        File cache = new File(App.getInstance().getFilesDir().getAbsolutePath() + "/" + MD5.encode(apiUrl));
-        if (tryLoadEmbeddedDefaultConfig(apiUrl, cache, callback)) {
+        // Capture the normalized URL before creating the asynchronous callback.
+        // The migration block above may reassign apiUrl, so it is not effectively final.
+        final String requestApiUrl = apiUrl;
+        File cache = new File(App.getInstance().getFilesDir().getAbsolutePath() + "/" + MD5.encode(requestApiUrl));
+        if (tryLoadEmbeddedDefaultConfig(requestApiUrl, cache, callback)) {
             return;
         }
         if (useCache && cache.exists()) {
             try {
-                parseJson(apiUrl, cache);
+                parseJson(requestApiUrl, cache);
                 callback.success();
                 return;
             } catch (Throwable th) {
@@ -171,22 +182,22 @@ public class ApiConfig {
             }
         }
         String TempKey = null, configUrl = "", pk = ";pk;";
-        if (apiUrl.contains(pk)) {
-            String[] a = apiUrl.split(pk);
+        if (requestApiUrl.contains(pk)) {
+            String[] a = requestApiUrl.split(pk);
             TempKey = a[1];
-            if (apiUrl.startsWith("clan")) {
+            if (requestApiUrl.startsWith("clan")) {
                 configUrl = clanToAddress(a[0]);
-            } else if (apiUrl.startsWith("http")) {
+            } else if (requestApiUrl.startsWith("http")) {
                 configUrl = a[0];
             } else {
                 configUrl = "http://" + a[0];
             }
-        } else if (apiUrl.startsWith("clan")) {
-            configUrl = clanToAddress(apiUrl);
-        } else if (!apiUrl.startsWith("http")) {
-            configUrl = "http://" + apiUrl;
+        } else if (requestApiUrl.startsWith("clan")) {
+            configUrl = clanToAddress(requestApiUrl);
+        } else if (!requestApiUrl.startsWith("http")) {
+            configUrl = "http://" + requestApiUrl;
         } else {
-            configUrl = apiUrl;
+            configUrl = requestApiUrl;
         }
         LOG.i("API URL : " + configUrl);
         String configKey = TempKey;
@@ -198,7 +209,7 @@ public class ApiConfig {
                     public void onSuccess(Response<String> response) {
                         try {
                             String json = response.body();
-                            parseJson(apiUrl, json);
+                            parseJson(requestApiUrl, json);
                             try {
                                 File cacheDir = cache.getParentFile();
                                 if (!cacheDir.exists())
@@ -224,7 +235,7 @@ public class ApiConfig {
                         super.onError(response);
                         if (cache.exists()) {
                             try {
-                                parseJson(apiUrl, cache);
+                                parseJson(requestApiUrl, cache);
                                 callback.success();
                                 return;
                             } catch (Throwable th) {
@@ -235,17 +246,12 @@ public class ApiConfig {
                     }
 
                     public String convertResponse(okhttp3.Response response) throws Throwable {
-                        String result = "";
-                        if (response.body() == null) {
-                            result = "";
-                        } else {
-                            result = FindResult(response.body().string(), configKey);
-                        }
-                        if (apiUrl.startsWith("clan")) {
-                            result = clanContentFix(clanToAddress(apiUrl), result);
-                        }
-                        result = fixContentPath(apiUrl, result);
-                        return result;
+                        final String decodedContent = response.body() == null
+                                ? "" : FindResult(response.body().string(), configKey);
+                        final String clanFixedContent = requestApiUrl.startsWith("clan")
+                                ? clanContentFix(clanToAddress(requestApiUrl), decodedContent)
+                                : decodedContent;
+                        return fixContentPath(requestApiUrl, clanFixedContent);
                     }
                 });
     }
@@ -296,6 +302,20 @@ public class ApiConfig {
     private static final String DEFAULT_CONFIG_SYNC_TIME = "default_config_last_sync_time";
     private static final AtomicBoolean DEFAULT_CONFIG_SYNC_RUNNING = new AtomicBoolean(false);
 
+    private static final String[] DEFAULT_CONFIG_SYNC_URLS = {
+            "https://cdn.jsdelivr.net/gh/danqilin710/tvbox-config@main/qilintv.json",
+            "https://fastly.jsdelivr.net/gh/danqilin710/tvbox-config@main/qilintv.json",
+            "https://raw.githubusercontent.com/danqilin710/tvbox-config/main/qilintv.json"
+    };
+
+    private boolean isLegacyProjectDefaultApi(String apiUrl) {
+        if (TextUtils.isEmpty(apiUrl)) return false;
+        String normalized = apiUrl.trim();
+        return normalized.equals("https://raw.githubusercontent.com/danqilin710/Summer-Tv/main/app/src/main/res/raw/default_config_fast.json")
+                || (normalized.startsWith("https://tv2.910501.xyz/api/tvbox/config")
+                && normalized.contains("mode=fast"));
+    }
+
     private void refreshDefaultConfigInBackground(final String apiUrl, final File cache) {
         if (TextUtils.isEmpty(apiUrl) || !apiUrl.startsWith("http") || cache == null
                 || !DEFAULT_CONFIG_SYNC_RUNNING.compareAndSet(false, true)) {
@@ -307,7 +327,17 @@ public class ApiConfig {
             DEFAULT_CONFIG_SYNC_RUNNING.set(false);
             return;
         }
-        OkGo.<String>get(apiUrl)
+        requestDefaultConfigMirror(0, apiUrl, cache);
+    }
+
+    private void requestDefaultConfigMirror(final int index, final String apiUrl, final File cache) {
+        if (index >= DEFAULT_CONFIG_SYNC_URLS.length) {
+            DEFAULT_CONFIG_SYNC_RUNNING.set(false);
+            LOG.e("All QilinTV config mirrors unavailable; keep last-known-good cache");
+            return;
+        }
+        final String mirrorUrl = DEFAULT_CONFIG_SYNC_URLS[index];
+        OkGo.<String>get(mirrorUrl)
                 .tag("default_config_sync")
                 .headers("User-Agent", "Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36")
                 .execute(new AbsCallback<String>() {
@@ -321,22 +351,26 @@ public class ApiConfig {
                         final String body = response.body();
                         new Thread(() -> {
                             try {
-                                if (!isValidDefaultConfig(body)) return;
+                                if (!isValidDefaultConfig(body)) {
+                                    LOG.e("Invalid QilinTV config from mirror " + (index + 1));
+                                    requestDefaultConfigMirror(index + 1, apiUrl, cache);
+                                    return;
+                                }
                                 writeConfigCache(cache, fixContentPath(apiUrl, body));
                                 Hawk.put(DEFAULT_CONFIG_SYNC_TIME, System.currentTimeMillis());
-                                LOG.i("Remote default config synced in background");
-                            } catch (Throwable error) {
-                                LOG.e("Remote default config sync failed: " + error.getMessage());
-                            } finally {
+                                LOG.i("QilinTV config synced from mirror " + (index + 1));
                                 DEFAULT_CONFIG_SYNC_RUNNING.set(false);
+                            } catch (Throwable error) {
+                                LOG.e("QilinTV config sync failed: " + error.getMessage());
+                                requestDefaultConfigMirror(index + 1, apiUrl, cache);
                             }
-                        }, "default-config-cache").start();
+                        }, "qilin-config-cache").start();
                     }
 
                     @Override
                     public void onError(Response<String> response) {
-                        DEFAULT_CONFIG_SYNC_RUNNING.set(false);
-                        LOG.e("Remote default config refresh unavailable; keep last-known-good cache");
+                        LOG.e("QilinTV config mirror " + (index + 1) + " unavailable");
+                        requestDefaultConfigMirror(index + 1, apiUrl, cache);
                     }
                 });
     }
@@ -369,8 +403,7 @@ public class ApiConfig {
         String resourceUrl = HomeActivity.getRes().getString(R.string.app_source);
         // App.DEFAULT_API_URL is the runtime default; it intentionally differs from app_source.
         return normalized.equals(resourceUrl.trim())
-                || (normalized.startsWith("https://tv2.910501.xyz/api/tvbox/config")
-                && normalized.contains("mode=fast"));
+                || isLegacyProjectDefaultApi(normalized);
     }
 
     private String readRawText(int rawResId) throws IOException {
