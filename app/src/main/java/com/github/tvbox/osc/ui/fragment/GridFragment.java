@@ -9,6 +9,7 @@ import androidx.core.content.ContextCompat;
 import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.lifecycle.LifecycleOwner;
 import androidx.lifecycle.Observer;
 import androidx.lifecycle.ViewModelProvider;
 import com.blankj.utilcode.util.GsonUtils;
@@ -69,6 +70,9 @@ public class GridFragment extends BaseLazyFragment {
     private TextView categoryState;
     private SubCategoryAdapter subCategoryAdapter;
     private SourceViewModel sourceViewModel;
+    private Observer<AbsXml> listResultObserver;
+    private Observer<Integer> listErrorObserver;
+    private LifecycleOwner observedViewLifecycleOwner;
     private GridFilterDialog gridFilterDialog;
     private GridAdapter gridAdapter;
     private int page = 1;
@@ -149,6 +153,7 @@ public class GridFragment extends BaseLazyFragment {
     protected void onFragmentViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onFragmentViewCreated(view, savedInstanceState);
         view.getViewTreeObserver().addOnGlobalFocusChangeListener(topBarFocusSync);
+        initViewModel();
     }
 
     @Override
@@ -159,6 +164,9 @@ public class GridFragment extends BaseLazyFragment {
                 observer.removeOnGlobalFocusChangeListener(topBarFocusSync);
             }
         }
+        // ViewLifecycleOwner 会随 Fragment View 销毁而自动移除观察者。
+        // 清除 owner 引用，允许下一次 View 创建时重新绑定同一组观察者。
+        observedViewLifecycleOwner = null;
         super.onFragmentViewDestroyed(view);
     }
 
@@ -759,76 +767,92 @@ public class GridFragment extends BaseLazyFragment {
     }
 
     private void initViewModel() {
-        if (sourceViewModel != null) {
+        if (sourceViewModel == null) {
+            sourceViewModel = new ViewModelProvider(this).get(SourceViewModel.class);
+        }
+
+        // 观察者属于当前 View，而不是整个 Fragment。
+        // 同一 View 生命周期内避免重复注册；View 重建后使用新的 owner 重新绑定。
+        LifecycleOwner viewLifecycleOwner = getViewLifecycleOwner();
+        if (observedViewLifecycleOwner == viewLifecycleOwner) {
             return;
         }
-        sourceViewModel = new ViewModelProvider(this).get(SourceViewModel.class);
-        sourceViewModel.listResult.observe(this, new Observer<AbsXml>() {
-            @Override
-            public void onChanged(AbsXml absXml) {
-                isLoadingMore = false;
-                if (absXml != null && absXml.movie != null && absXml.movie.videoList != null && absXml.movie.videoList.size() > 0) {
-                    List<Movie.Video> unique = new ArrayList<>();
-                    if (page == 1) {
-                        seenVideoKeys.clear();
-                    }
-                    for (Movie.Video v : absXml.movie.videoList) {
-                        if (v == null) continue;
-                        String k = (v.doubanId != null && !v.doubanId.isEmpty()) ? v.doubanId
-                                : ((v.id != null && !v.id.isEmpty()) ? v.id : v.name);
-                        if (k == null || k.isEmpty() || seenVideoKeys.add(k)) {
-                            unique.add(v);
+        observedViewLifecycleOwner = viewLifecycleOwner;
+
+        if (listResultObserver == null) {
+            listResultObserver = new Observer<AbsXml>() {
+                @Override
+                public void onChanged(AbsXml absXml) {
+                    isLoadingMore = false;
+                    if (absXml != null && absXml.movie != null && absXml.movie.videoList != null && absXml.movie.videoList.size() > 0) {
+                        List<Movie.Video> unique = new ArrayList<>();
+                        if (page == 1) {
+                            seenVideoKeys.clear();
                         }
-                    }
-                    if (page == 1) {
-                        showSuccess();
-                        hideCategoryState();
-                        isLoad = true;
-                        gridAdapter.setNewData(unique);
-                    } else if (!unique.isEmpty()) {
-                        gridAdapter.addData(unique);
-                    }
-                    page++;
-                    maxPage = absXml.movie.pagecount;
-                    if (page > maxPage && maxPage != 0) {
-                        gridAdapter.loadMoreEnd();
+                        for (Movie.Video v : absXml.movie.videoList) {
+                            if (v == null) continue;
+                            String k = (v.doubanId != null && !v.doubanId.isEmpty()) ? v.doubanId
+                                    : ((v.id != null && !v.id.isEmpty()) ? v.id : v.name);
+                            if (k == null || k.isEmpty() || seenVideoKeys.add(k)) {
+                                unique.add(v);
+                            }
+                        }
+                        if (page == 1) {
+                            showSuccess();
+                            hideCategoryState();
+                            isLoad = true;
+                            gridAdapter.setNewData(unique);
+                        } else if (!unique.isEmpty()) {
+                            gridAdapter.addData(unique);
+                        }
+                        page++;
+                        maxPage = absXml.movie.pagecount;
+                        if (page > maxPage && maxPage != 0) {
+                            gridAdapter.loadMoreEnd();
+                            gridAdapter.setEnableLoadMore(false);
+                        } else {
+                            gridAdapter.loadMoreComplete();
+                            gridAdapter.setEnableLoadMore(true);
+                            if (unique.isEmpty() && page > 2) {
+                                requestNextPage();
+                            }
+                        }
+                    } else {
+                        if (page == 1) {
+                            showSuccess();
+                            showCategoryState("暂无内容，按确定重试");
+                        }
+                        if (page > maxPage && maxPage != 0) {
+                            Toast.makeText(getContext(), "没有更多了", Toast.LENGTH_SHORT).show();
+                            gridAdapter.loadMoreEnd();
+                        } else {
+                            gridAdapter.loadMoreComplete();
+                        }
                         gridAdapter.setEnableLoadMore(false);
-                    } else {
-                        gridAdapter.loadMoreComplete();
-                        gridAdapter.setEnableLoadMore(true);
-                        if (unique.isEmpty() && page > 2) {
-                            requestNextPage();
-                        }
                     }
-                } else {
-                    if (page == 1) {
-                        showSuccess();
-                        showCategoryState("暂无内容，按确定重试");
-                    }
-                    if (page > maxPage && maxPage != 0) {
-                        Toast.makeText(getContext(), "没有更多了", Toast.LENGTH_SHORT).show();
-                        gridAdapter.loadMoreEnd();
-                    } else {
-                        gridAdapter.loadMoreComplete();
-                    }
-                    gridAdapter.setEnableLoadMore(false);
                 }
-            }
-        });
-        sourceViewModel.listError.observe(this, error -> {
-            isLoadingMore = false;
-            if (error == null) return;
-            String message = error == 2
-                    ? "请求超时，按确定重试"
-                    : "加载失败，按确定重试";
-            if (page == 1) {
-                showSuccess();
-                showCategoryState(message);
-            } else {
-                Toast.makeText(getContext(), message, Toast.LENGTH_SHORT).show();
-                gridAdapter.loadMoreFail();
-            }
-        });
+            };
+        }
+
+        if (listErrorObserver == null) {
+            listErrorObserver = error -> {
+                isLoadingMore = false;
+                if (error == null) return;
+                String message = error == 2
+                        ? "请求超时，按确定重试"
+                        : "加载失败，按确定重试";
+                if (page == 1) {
+                    showSuccess();
+                    showCategoryState(message);
+                } else {
+                    Toast.makeText(getContext(), message, Toast.LENGTH_SHORT).show();
+                    gridAdapter.loadMoreFail();
+                }
+            };
+        }
+
+        sourceViewModel.listResult.observe(viewLifecycleOwner, listResultObserver);
+        sourceViewModel.listError.observe(viewLifecycleOwner, listErrorObserver);
     }
 
     private void preloadNextPageIfNeeded(int position) {
