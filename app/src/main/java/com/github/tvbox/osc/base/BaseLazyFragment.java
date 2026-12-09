@@ -77,10 +77,38 @@ public abstract class BaseLazyFragment extends Fragment implements CustomAdapt {
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
+
+        // View 生命周期与 Fragment 的首次业务初始化、可见性分发分离。
+        // 每次 View 创建都会调用，适合绑定当前 View 实例及其监听器。
+        onFragmentViewCreated(view, savedInstanceState);
+
         if (!isHidden() && getUserVisibleHint()) {
-            // 可见状态,进行事件分发
+            // 保持原有可见状态分发时机与行为
             dispatchUserVisibleHint(true);
         }
+    }
+
+    /**
+     * 当前 Fragment 的 View 实例创建完成后调用。
+     *
+     * 该回调每次 onViewCreated 都会执行；与只在首次可见时执行的 init() 不同，
+     * 可用于绑定当前 View 实例、注册 View 级监听器等操作。
+     *
+     * 默认不执行任何操作，以保持现有子类行为兼容。
+     */
+    protected void onFragmentViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
+    }
+
+    /**
+     * 当前 Fragment 的 View 实例销毁前调用。
+     *
+     * 该回调每次 onDestroyView 都会执行；可用于解除 View 级监听器、
+     * 清理仅依附于当前 View 实例的引用。此处不清空 rootView，
+     * 也不重置首次业务初始化或可见性状态。
+     *
+     * 默认不执行任何操作，以保持现有子类行为兼容。
+     */
+    protected void onFragmentViewDestroyed(@Nullable View view) {
     }
 
     /**
@@ -226,8 +254,11 @@ public abstract class BaseLazyFragment extends Fragment implements CustomAdapt {
 
     @Override
     public void onDestroyView() {
-        super.onDestroyView();
+        // 在 Fragment 完成 View 销毁前提供独立的 View 清理入口。
+        // rootView 按现有设计保留复用；可见性状态及 init() 标志不在此处改动。
+        onFragmentViewDestroyed(getView());
         isViewCreated = false;
+        super.onDestroyView();
     }
 
     @SuppressWarnings("unchecked")
