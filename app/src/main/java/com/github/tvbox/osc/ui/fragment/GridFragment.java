@@ -146,10 +146,24 @@ public class GridFragment extends BaseLazyFragment {
             (oldFocus, newFocus) -> syncTopBar();
 
     @Override
-    protected void init() {
-        if (rootView != null) {
-            rootView.getViewTreeObserver().addOnGlobalFocusChangeListener(topBarFocusSync);
+    protected void onFragmentViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
+        super.onFragmentViewCreated(view, savedInstanceState);
+        view.getViewTreeObserver().addOnGlobalFocusChangeListener(topBarFocusSync);
+    }
+
+    @Override
+    protected void onFragmentViewDestroyed(@Nullable View view) {
+        if (view != null) {
+            android.view.ViewTreeObserver observer = view.getViewTreeObserver();
+            if (observer.isAlive()) {
+                observer.removeOnGlobalFocusChangeListener(topBarFocusSync);
+            }
         }
+        super.onFragmentViewDestroyed(view);
+    }
+
+    @Override
+    protected void init() {
         initSubCategories();
         initView();
         initViewModel();
@@ -987,9 +1001,6 @@ public class GridFragment extends BaseLazyFragment {
 
     @Override
     public void onDestroyView() {
-        if (rootView != null) {
-            rootView.getViewTreeObserver().removeOnGlobalFocusChangeListener(topBarFocusSync);
-        }
         if (mSubCategoryView != null && subCategoryRunnable != null) {
             mSubCategoryView.removeCallbacks(subCategoryRunnable);
         }
