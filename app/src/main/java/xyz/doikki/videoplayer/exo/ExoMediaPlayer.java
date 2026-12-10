@@ -16,6 +16,9 @@ import androidx.media3.common.Player;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
+import androidx.media3.exoplayer.source.LoadEventInfo;
+import androidx.media3.exoplayer.source.MediaLoadData;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.LoadControl;
@@ -31,13 +34,14 @@ import com.github.tvbox.osc.util.PlaybackCompatProfile;
 import com.github.tvbox.osc.util.PlayerHelper;
 import com.orhanobut.hawk.Hawk;
 
+import java.io.IOException;
 import java.util.Locale;
 import java.util.Map;
 
 import xyz.doikki.videoplayer.player.AbstractPlayer;
 import xyz.doikki.videoplayer.util.PlayerUtils;
 
-public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
+public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener, AnalyticsListener {
 
     protected Context mAppContext;
     protected ExoPlayer mMediaPlayer;
@@ -140,6 +144,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         setOptions();
 
         mMediaPlayer.addListener(this);
+        mMediaPlayer.addAnalyticsListener(this);
         mMediaSourceHelper.clearSocksProxy();
     }
 
@@ -238,6 +243,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     public void release() {
         if (mMediaPlayer != null) {
             mMediaPlayer.removeListener(this);
+            mMediaPlayer.removeAnalyticsListener(this);
             mMediaPlayer.release();
             mMediaPlayer = null;
         }
@@ -346,10 +352,16 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     @Override
     public void onRenderedFirstFrame() {
         videoFrameRendered = true;
+        PlaybackPerfLog.event("media3_first_frame_rendered", "");
     }
 
     @Override
     public void onPlaybackStateChanged(int playbackState) {
+        String stateName = playbackState == Player.STATE_BUFFERING ? "BUFFERING"
+                : playbackState == Player.STATE_READY ? "READY"
+                : playbackState == Player.STATE_ENDED ? "ENDED" : "IDLE";
+        PlaybackPerfLog.event("media3_playback_state",
+                "state=" + stateName + ",bufferedPct=" + getBufferedPercentage());
         if (mPlayerEventListener == null) return;
         if (mIsPreparing) {
             if (playbackState == Player.STATE_READY) {
@@ -372,6 +384,51 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
             case Player.STATE_IDLE:
                 break;
         }
+    }
+
+    @Override
+    public void onLoadStarted(AnalyticsListener.EventTime eventTime,
+                              LoadEventInfo loadEventInfo, MediaLoadData mediaLoadData) {
+        PlaybackPerfLog.event("media3_load_started",
+                "dataType=" + mediaLoadData.dataType + ",trackType=" + mediaLoadData.trackType);
+    }
+
+    @Override
+    public void onLoadCompleted(AnalyticsListener.EventTime eventTime,
+                                LoadEventInfo loadEventInfo, MediaLoadData mediaLoadData) {
+        PlaybackPerfLog.event("media3_load_completed",
+                "dataType=" + mediaLoadData.dataType
+                        + ",trackType=" + mediaLoadData.trackType
+                        + ",durationMs=" + loadEventInfo.loadDurationMs
+                        + ",bytes=" + loadEventInfo.bytesLoaded);
+    }
+
+    @Override
+    public void onLoadCanceled(AnalyticsListener.EventTime eventTime,
+                               LoadEventInfo loadEventInfo, MediaLoadData mediaLoadData) {
+        PlaybackPerfLog.event("media3_load_cancelled",
+                "dataType=" + mediaLoadData.dataType + ",bytes=" + loadEventInfo.bytesLoaded);
+    }
+
+    @Override
+    public void onLoadError(AnalyticsListener.EventTime eventTime,
+                            LoadEventInfo loadEventInfo, MediaLoadData mediaLoadData,
+                            IOException error, boolean wasCanceled) {
+        PlaybackPerfLog.event("media3_load_error",
+                "dataType=" + mediaLoadData.dataType
+                        + ",trackType=" + mediaLoadData.trackType
+                        + ",bytes=" + loadEventInfo.bytesLoaded
+                        + ",cancelled=" + wasCanceled
+                        + ",error=" + error.getClass().getSimpleName());
+    }
+
+    @Override
+    public void onBandwidthEstimate(AnalyticsListener.EventTime eventTime, int totalLoadTimeMs,
+                                   long totalBytesLoaded, long bitrateEstimate) {
+        PlaybackPerfLog.event("media3_bandwidth_estimate",
+                "loadMs=" + totalLoadTimeMs
+                        + ",bytes=" + totalBytesLoaded
+                        + ",bitrateBps=" + bitrateEstimate);
     }
 
     @Override
