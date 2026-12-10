@@ -484,7 +484,10 @@ public final class StreamProbe {
             } else {
                 // 后台继续补完该首片，播放器可立即通过 SharedSegmentStream 接管
                 handoffToBackground = true;
-                DRAIN_POOL.execute(() -> drainSharedStream(firstSeg.url, finalUrl, contentType, resp, is, shared));
+                final long drainEnqueuedAt = PlaybackPerfLog.start();
+                PlaybackPerfLog.event("drain_task_enqueued", "pool=warm-seg-drain");
+                DRAIN_POOL.execute(() -> drainSharedStream(
+                        firstSeg.url, finalUrl, contentType, resp, is, shared, call, drainEnqueuedAt));
             }
 
             return new Result(Status.PLAYABLE, System.currentTimeMillis() - startMs, "ok", null,
@@ -500,30 +503,71 @@ public final class StreamProbe {
     }
 
     private static void drainSharedStream(String url, String finalUrl, String contentType,
-                                          Response resp, InputStream is, SharedSegmentStream shared) {
+                                          Response resp, InputStream is, SharedSegmentStream shared,
+                                          Call call, long enqueuedAt) {
+        final long taskStartedAt = PlaybackPerfLog.start();
+        final long taskStartedNanos = System.nanoTime();
+        long firstByteMs = -1L;
+        long totalReadMs = 0L;
+        long maxReadMs = 0L;
+        long totalBytes = 0L;
+        int readCalls = 0;
+        int slowReads = 0;
+        String endReason = "unknown";
+        PlaybackPerfLog.log("drain_task_queue_wait", enqueuedAt, "pool=warm-seg-drain");
+        PlaybackPerfLog.event("drain_task_start", "bufferBytes=" + shared.getTotalWritten());
         try {
             byte[] buf = new byte[16384];
             while (true) {
+                long readStartedNanos = System.nanoTime();
                 int n = is.read(buf);
+                long readElapsedMs = Math.max(0L, (System.nanoTime() - readStartedNanos) / 1000000L);
+                readCalls++;
+                totalReadMs += readElapsedMs;
+                if (readElapsedMs > maxReadMs) maxReadMs = readElapsedMs;
+                if (readElapsedMs >= 250L) slowReads++;
+
                 if (n < 0) {
+                    endReason = "eof";
                     byte[] completed = shared.end();
                     if (completed != null && completed.length > 0) {
                         WarmMediaCache.get().putWarmed(url, finalUrl, contentType, completed, false);
                     }
                     break;
                 }
-                if (n > 0 && !shared.write(buf, 0, n)) {
+                if (n == 0) continue;
+                if (firstByteMs < 0L) {
+                    firstByteMs = Math.max(0L, (System.nanoTime() - taskStartedNanos) / 1000000L);
+                    PlaybackPerfLog.event("drain_first_byte", "elapsedMs=" + firstByteMs + ",bytes=" + n);
+                }
+                totalBytes += n;
+                if (!shared.write(buf, 0, n)) {
+                    endReason = "shared_write_stopped";
                     break;
                 }
             }
         } catch (Throwable t) {
+            endReason = call != null && call.isCanceled() ? "cancelled" : "read_error";
             shared.fail(t);
         } finally {
             WarmMediaCache.get().unregisterShared(url, shared);
+            PlaybackPerfLog.event("drain_read_summary",
+                    "bytes=" + totalBytes
+                            + ",calls=" + readCalls
+                            + ",readMs=" + totalReadMs
+                            + ",maxReadMs=" + maxReadMs
+                            + ",slowReads250ms=" + slowReads
+                            + ",firstByteMs=" + firstByteMs
+                            + ",end=" + endReason);
+            long closeStartedAt = PlaybackPerfLog.start();
             try {
                 resp.close();
             } catch (Throwable ignored) {
+            } finally {
+                PlaybackPerfLog.log("drain_response_close", closeStartedAt, "end=" + endReason);
             }
+            PlaybackPerfLog.log("drain_task_finish", taskStartedAt,
+                    "end=" + endReason + ",bytes=" + totalBytes);
         }
     }
 
