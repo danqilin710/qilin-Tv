@@ -25,6 +25,7 @@ import androidx.media3.exoplayer.trackselection.TrackSelectionArray;
 import androidx.media3.ui.PlayerView;
 
 import com.github.tvbox.osc.base.App;
+import com.github.tvbox.osc.player.DecoderOutputProbe;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.HawkUtils;
 import com.github.tvbox.osc.util.PlaybackCompatProfile;
@@ -66,6 +67,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     private boolean fastStart = false;
     /** 兼容软解模式：优先使用内置 FFmpeg 扩展解码器，规避老芯片硬解花屏或黑屏 */
     private boolean preferSoftwareDecoder = false;
+    private DecoderOutputProbe decoderOutputProbe;
 
     public void setFastStart(boolean fastStart) {
         this.fastStart = fastStart;
