@@ -49,9 +49,7 @@ public class LivePlayerManager {
 
     public void init(VideoView videoView) {
         try {
-            // 新安装默认使用 Media3 Exo：系统 NuPlayer 对部分直播音频编码（如 MPEG-L2）可能无法创建解码器。
-            // 若用户已保存 LIVE_PLAYER_TYPE，Hawk.get 会保留其明确选择（包括系统播放器）。
-            int playerType = sanitizePlayerType(Hawk.get(HawkConfig.LIVE_PLAYER_TYPE, PLAYER_EXO));
+            int playerType = sanitizePlayerType(Hawk.get(HawkConfig.LIVE_PLAYER_TYPE, PLAYER_SYSTEM));
             defaultPlayerConfig.put("pl", playerType);
             defaultPlayerConfig.put("ijk", "软解码");
             defaultPlayerConfig.put("pr", Hawk.get(HawkConfig.PLAY_RENDER, PlaybackCompatProfile.RENDER_SURFACE));
