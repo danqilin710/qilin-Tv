@@ -53,6 +53,7 @@ import okhttp3.Call;
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
+import okhttp3.Protocol;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
@@ -158,6 +159,12 @@ public class OkHttpDataSource extends BaseDataSource implements HttpDataSource {
     @Override
     public int getResponseCode() {
         return response == null ? -1 : response.code();
+    }
+
+    /** Returns the negotiated protocol for the final HTTP response, or null before a response exists. */
+    @Nullable
+    public Protocol getResponseProtocol() {
+        return response == null ? null : response.protocol();
     }
 
     @Override
