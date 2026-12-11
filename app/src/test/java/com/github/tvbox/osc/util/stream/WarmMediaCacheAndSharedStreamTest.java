@@ -84,6 +84,63 @@ public class WarmMediaCacheAndSharedStreamTest {
     }
 
     @Test
+    public void closingReaderWakesBlockedRead() throws Exception {
+        SharedSegmentStream stream = new SharedSegmentStream(
+                "https://a.com/close.ts", null, "video/mp2t", -1);
+        SharedSegmentStream.Reader reader = stream.openReader();
+        CountDownLatch readStarted = new CountDownLatch(1);
+        CountDownLatch readFinished = new CountDownLatch(1);
+        AtomicInteger readResult = new AtomicInteger(Integer.MIN_VALUE);
+
+        Thread consumer = new Thread(() -> {
+            byte[] buffer = new byte[16];
+            readStarted.countDown();
+            try {
+                readResult.set(reader.read(buffer, 0, buffer.length));
+            } catch (IOException e) {
+                readResult.set(-2);
+            } finally {
+                readFinished.countDown();
+            }
+        });
+        consumer.start();
+
+        assertTrue(readStarted.await(2, TimeUnit.SECONDS));
+        reader.close();
+        assertTrue("close must wake a blocked consumer", readFinished.await(2, TimeUnit.SECONDS));
+        assertEquals(-1, readResult.get());
+    }
+
+    @Test
+    public void producerFailureWakesBlockedRead() throws Exception {
+        SharedSegmentStream stream = new SharedSegmentStream(
+                "https://a.com/fail.ts", null, "video/mp2t", -1);
+        SharedSegmentStream.Reader reader = stream.openReader();
+        CountDownLatch readStarted = new CountDownLatch(1);
+        CountDownLatch readFinished = new CountDownLatch(1);
+        AtomicBoolean readFailed = new AtomicBoolean(false);
+
+        Thread consumer = new Thread(() -> {
+            byte[] buffer = new byte[16];
+            readStarted.countDown();
+            try {
+                reader.read(buffer, 0, buffer.length);
+            } catch (IOException expected) {
+                readFailed.set(true);
+            } finally {
+                reader.close();
+                readFinished.countDown();
+            }
+        });
+        consumer.start();
+
+        assertTrue(readStarted.await(2, TimeUnit.SECONDS));
+        stream.fail(new IOException("test upstream failure"));
+        assertTrue("failure must wake a blocked consumer", readFinished.await(2, TimeUnit.SECONDS));
+        assertTrue(readFailed.get());
+    }
+
+    @Test
     public void idleLimitStopsEarlyWhileActiveReaderAllowsStreamingBeyondIdleLimit() throws Exception {
         // 无 Reader 时超过 idleLimit(64KB) 返回 false 早停
         SharedSegmentStream idleStream = new SharedSegmentStream("https://a.com/big.ts", null, "video/mp2t", -1,
