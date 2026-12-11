@@ -227,7 +227,8 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
             result = readInternal(buffer, offset, length);
             return result;
         } catch (HttpDataSourceException e) {
-            error = e.getClass().getSimpleName();
+            error = e.getCause() == null ? e.getClass().getSimpleName()
+                    : e.getCause().getClass().getSimpleName();
             throw e;
         } catch (RuntimeException e) {
             error = e.getClass().getSimpleName();
