@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - test/playback-buffer-optimization
+      - test/vod-probe-contention-guard
     paths:
       - '.github/workflows/playback-buffer-optimization.yml'
       - 'app/**'
