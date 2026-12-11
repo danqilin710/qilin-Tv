@@ -102,11 +102,6 @@ public class MyBundledHlsMediaChunkExtractor implements HlsMediaChunkExtractor {
         }
 
         @Override
-        public void durationUs(long durationUs) {
-            delegate.durationUs(durationUs);
-        }
-
-        @Override
         public int sampleData(DataReader input, int length, boolean allowEndOfInput, int sampleDataPart)
                 throws IOException {
             return delegate.sampleData(input, length, allowEndOfInput, sampleDataPart);
