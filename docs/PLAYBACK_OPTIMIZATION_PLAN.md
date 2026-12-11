@@ -41,6 +41,13 @@ This is outside Media3's consumer/read path, but it can affect the source-probe 
 
 Do not implement speculative timeout, buffer-size, cache-size, connection-pool, or concurrency tuning.
 
+### P2 — Medium-risk smart-resolve contention reduction (implemented on this branch)
+
+- Reduce per-resolve site-search workers from 6 to 4 and VOD probe workers from 4 to 2.
+- Emit pool configuration and active probe task start/end counts; retain the existing per-stage site-search and VOD-probe duration logs.
+- This bounds concurrency within one SmartSourceResolver invocation only. It is not a process-wide cap and does not yet pause probes during active playback.
+- The change reduces burst concurrency without changing URLs, headers, HTTP semantics, timeouts, connection pools, probe result rules, or playback reads. Validate source-selection latency and VOD continuity together; revert if the 5.5-second resolver completion rate regresses materially.
+
 ## Explicitly excluded — high risk / frozen playback chain
 
 - Any edits to `xv0` / `uk0` read, wait, wakeup, cancellation, or fallback behavior.
