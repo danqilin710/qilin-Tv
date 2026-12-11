@@ -14,6 +14,7 @@ import androidx.media3.datasource.TransferListener;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.PlaybackPerfLog;
+import com.github.tvbox.osc.util.PlaybackTraceLog;
 import com.github.tvbox.osc.util.hls.HlsAdRules;
 import com.github.tvbox.osc.util.hls.PlaylistFilter;
 import com.github.tvbox.osc.util.stream.SharedSegmentStream;
@@ -82,6 +83,7 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
     private SharedSegmentStream.Reader sharedReader;
     private long sharedBytesDelivered = 0;
     private long requestId;
+    private long readSequence;
     private long memoryBytesDelivered = 0;
     private long delegateBytesDelivered = 0;
     private boolean sharedFallback = false;
@@ -116,6 +118,7 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
 
     private long openInternal(String url, boolean isFullRequest, @Nullable DataSpec dataSpec) throws HttpDataSourceException {
         this.requestId = REQUEST_IDS.incrementAndGet();
+        this.readSequence = 0;
         this.memoryBytesDelivered = 0;
         this.delegateBytesDelivered = 0;
         this.sharedFallback = false;
@@ -216,6 +219,33 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
 
     @Override
     public int read(byte[] buffer, int offset, int length) throws HttpDataSourceException {
+        long startedNs = PlaybackTraceLog.nowNs();
+        long sequence = ++readSequence;
+        int result = Integer.MIN_VALUE;
+        String error = "";
+        try {
+            result = readInternal(buffer, offset, length);
+            return result;
+        } catch (HttpDataSourceException e) {
+            error = e.getClass().getSimpleName();
+            throw e;
+        } catch (RuntimeException e) {
+            error = e.getClass().getSimpleName();
+            throw e;
+        } finally {
+            long elapsedNs = Math.max(0L, PlaybackTraceLog.nowNs() - startedNs);
+            PlaybackTraceLog.event("data_read",
+                    "request=" + requestId
+                            + " seq=" + sequence
+                            + " mode=" + mode
+                            + " requested=" + length
+                            + " returned=" + result
+                            + " elapsedNs=" + elapsedNs
+                            + " error=" + (error.isEmpty() ? "none" : error));
+        }
+    }
+
+    private int readInternal(byte[] buffer, int offset, int length) throws HttpDataSourceException {
         if (length == 0) return 0;
         if (mode == Mode.MEMORY) {
             if (memoryBytes == null || memoryPos >= memoryBytes.length) {
