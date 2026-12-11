@@ -204,12 +204,8 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
 
     private void logHttpProtocol(long startedNs) {
         if (!(delegate instanceof OkHttpDataSource)) return;
-        Uri responseUri = delegate.getUri();
-        String host = responseUri != null && responseUri.getHost() != null
-                ? responseUri.getHost() : "unknown";
         String protocol = String.valueOf(((OkHttpDataSource) delegate).getResponseProtocol());
         PlaybackPerfLog.event("http_protocol", "request=" + requestId
-                + ",host=" + host
                 + ",protocol=" + protocol
                 + ",code=" + delegate.getResponseCode()
                 + ",elapsedNs=" + (System.nanoTime() - startedNs));
