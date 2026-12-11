@@ -19,9 +19,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -113,16 +114,29 @@ public final class StreamProbe {
 
     private static final ConcurrentHashMap<String, CacheEntry> CACHE = new ConcurrentHashMap<>();
 
-    private static final ExecutorService DRAIN_POOL = Executors.newFixedThreadPool(4, new ThreadFactory() {
-        private int seq = 0;
+    // Bound queued drain work: a burst of concurrent source probes must not create
+    // an unbounded backlog of open segment responses. CallerRunsPolicy applies
+    // backpressure to the submitting probe thread when all workers and queue slots
+    // are occupied, while preserving the in-flight shared stream until it drains.
+    private static final int DRAIN_WORKER_COUNT = 4;
+    private static final int DRAIN_QUEUE_CAPACITY = 8;
+    private static final ThreadPoolExecutor DRAIN_POOL = new ThreadPoolExecutor(
+            DRAIN_WORKER_COUNT,
+            DRAIN_WORKER_COUNT,
+            0L,
+            TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(DRAIN_QUEUE_CAPACITY),
+            new ThreadFactory() {
+                private int seq = 0;
 
-        @Override
-        public Thread newThread(Runnable r) {
-            Thread t = new Thread(r, "warm-seg-drain-" + (++seq));
-            t.setDaemon(true);
-            return t;
-        }
-    });
+                @Override
+                public Thread newThread(Runnable r) {
+                    Thread t = new Thread(r, "warm-seg-drain-" + (++seq));
+                    t.setDaemon(true);
+                    return t;
+                }
+            },
+            new ThreadPoolExecutor.CallerRunsPolicy());
 
     private StreamProbe() {
     }
@@ -483,8 +497,21 @@ public final class StreamProbe {
                 WarmMediaCache.get().unregisterShared(firstSeg.url, shared);
             } else {
                 // 后台继续补完该首片，播放器可立即通过 SharedSegmentStream 接管
+                long drainSubmittedAt = System.currentTimeMillis();
+                DRAIN_POOL.execute(() -> {
+                    long queueWaitMs = Math.max(0L, System.currentTimeMillis() - drainSubmittedAt);
+                    PlaybackPerfLog.event("shared_drain_start",
+                            "queueWaitMs=" + queueWaitMs
+                                    + ",active=" + DRAIN_POOL.getActiveCount()
+                                    + ",queued=" + DRAIN_POOL.getQueue().size());
+                    drainSharedStream(firstSeg.url, finalUrl, contentType, resp, is, shared);
+                });
+                // Set only after execute returns: if CallerRunsPolicy applies, the
+                // response has already been drained/closed on this caller thread.
                 handoffToBackground = true;
-                DRAIN_POOL.execute(() -> drainSharedStream(firstSeg.url, finalUrl, contentType, resp, is, shared));
+                PlaybackPerfLog.event("shared_drain_submitted",
+                        "active=" + DRAIN_POOL.getActiveCount()
+                                + ",queued=" + DRAIN_POOL.getQueue().size());
             }
 
             return new Result(Status.PLAYABLE, System.currentTimeMillis() - startMs, "ok", null,
