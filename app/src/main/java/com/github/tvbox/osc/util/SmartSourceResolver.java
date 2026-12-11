@@ -54,8 +54,8 @@ public final class SmartSourceResolver {
     private static final long TOTAL_TIMEOUT_MS = 5500L;
     private static final long PARTIAL_MATCH_ACCEPT_MS = 3200L;
     private static final long SD_FALLBACK_WINDOW_MS = 1500L;
-    private static final int SEARCH_THREADS = 6;
-    private static final int PROBE_THREADS = 4;
+    private static final int SEARCH_THREADS = 4;
+    private static final int PROBE_THREADS = 2;
     private static final int MAX_CANDIDATES_TO_PROBE = 14;
 
     private static final ConcurrentHashMap<String, VodInfo> PRELOADED_CACHE = new ConcurrentHashMap<>();
@@ -161,6 +161,9 @@ public final class SmartSourceResolver {
         final AtomicBoolean sdWindowScheduled = new AtomicBoolean(false);
         final ExecutorService searchPool = Executors.newFixedThreadPool(SEARCH_THREADS);
         final ExecutorService probePool = Executors.newFixedThreadPool(PROBE_THREADS);
+        PlaybackPerfLog.event("smart_resolve_pool",
+                "searchThreads=" + SEARCH_THREADS + ",probeThreads=" + PROBE_THREADS
+                        + ",maxCandidates=" + MAX_CANDIDATES_TO_PROBE);
 
         final BaseDialog dialog = new BaseDialog(activity);
         dialog.setContentView(R.layout.dialog_smart_resolve);
@@ -196,6 +199,7 @@ public final class SmartSourceResolver {
         final Map<String, Long> siteElapsed = new ConcurrentHashMap<>();
         final AtomicInteger pendingSearches = new AtomicInteger(sites.size());
         final AtomicInteger activeProbes = new AtomicInteger(0);
+        final AtomicInteger runningProbes = new AtomicInteger(0);
         final AtomicInteger submittedProbes = new AtomicInteger(0);
         final ResolvedHit[] bestFallback = new ResolvedHit[1];
 
@@ -262,6 +266,9 @@ public final class SmartSourceResolver {
                                 }
                             });
                             probePool.execute(() -> {
+                                int running = runningProbes.incrementAndGet();
+                                PlaybackPerfLog.event("vod_probe_task_start",
+                                        "active=" + running + ",limit=" + PROBE_THREADS);
                                 try {
                                     if (cancelled.get() || finished.get()) return;
                                     long detailStartedAt = PlaybackPerfLog.start();
@@ -307,6 +314,9 @@ public final class SmartSourceResolver {
                                         }
                                     }
                                 } finally {
+                                    int remaining = runningProbes.decrementAndGet();
+                                    PlaybackPerfLog.event("vod_probe_task_end",
+                                            "active=" + remaining + ",limit=" + PROBE_THREADS);
                                     activeProbes.decrementAndGet();
                                     checkIfAllDone.run();
                                 }
