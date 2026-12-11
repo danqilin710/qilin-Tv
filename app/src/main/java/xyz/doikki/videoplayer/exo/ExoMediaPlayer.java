@@ -15,6 +15,7 @@ import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -29,6 +30,7 @@ import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.HawkUtils;
 import com.github.tvbox.osc.util.PlaybackCompatProfile;
 import com.github.tvbox.osc.util.PlayerHelper;
+import com.github.tvbox.osc.util.PlaybackTraceLog;
 import com.orhanobut.hawk.Hawk;
 
 import java.util.Locale;
@@ -51,6 +53,36 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     private LoadControl mLoadControl;
     private DefaultRenderersFactory mRenderersFactory;
     private DefaultTrackSelector mTrackSelector;
+
+    private final AnalyticsListener playbackAnalyticsListener = new AnalyticsListener() {
+        @Override
+        public void onDroppedVideoFrames(EventTime eventTime, int droppedFrames, long elapsedMs) {
+            PlaybackTraceLog.event("renderer_video_dropped",
+                    "droppedFrames=" + droppedFrames + " intervalMs=" + elapsedMs);
+        }
+
+        @Override
+        public void onVideoFrameProcessingOffset(EventTime eventTime,
+                                                 long totalProcessingOffsetUs, int frameCount) {
+            PlaybackTraceLog.event("renderer_video_processing",
+                    "frames=" + frameCount + " totalOffsetUs=" + totalProcessingOffsetUs);
+        }
+
+        @Override
+        public void onAudioUnderrun(EventTime eventTime, int bufferSize,
+                                    long bufferSizeMs, long elapsedSinceLastFeedMs) {
+            PlaybackTraceLog.event("renderer_audio_underrun",
+                    "bufferSize=" + bufferSize
+                            + " bufferMs=" + bufferSizeMs
+                            + " elapsedSinceLastFeedMs=" + elapsedSinceLastFeedMs);
+        }
+
+        @Override
+        public void onAudioPositionAdvancing(EventTime eventTime, long playoutStartSystemTimeMs) {
+            PlaybackTraceLog.event("renderer_audio_advancing",
+                    "playoutStartSystemTimeMs=" + playoutStartSystemTimeMs);
+        }
+    };
 
     private volatile int errorCode = 0;
     private volatile String lastErrorMessage = "";
@@ -140,6 +172,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         setOptions();
 
         mMediaPlayer.addListener(this);
+        mMediaPlayer.addAnalyticsListener(playbackAnalyticsListener);
         mMediaSourceHelper.clearSocksProxy();
     }
 
@@ -149,6 +182,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
 
     @Override
     public void setDataSource(String path, Map<String, String> headers) {
+        PlaybackTraceLog.beginSession();
         this.path = path;
         this.headers = headers;
         mMediaSource = mMediaSourceHelper.getMediaSource(path, headers);
@@ -238,6 +272,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     public void release() {
         if (mMediaPlayer != null) {
             mMediaPlayer.removeListener(this);
+            mMediaPlayer.removeAnalyticsListener(playbackAnalyticsListener);
             mMediaPlayer.release();
             mMediaPlayer = null;
         }
@@ -346,6 +381,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     @Override
     public void onRenderedFirstFrame() {
         videoFrameRendered = true;
+        PlaybackTraceLog.event("renderer_first_video_frame", "");
     }
 
     @Override
