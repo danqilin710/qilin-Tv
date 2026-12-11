@@ -202,9 +202,24 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
         return delegateLen;
     }
 
+    private void logHttpProtocol(long startedNs) {
+        if (!(delegate instanceof OkHttpDataSource)) return;
+        Uri responseUri = delegate.getUri();
+        String host = responseUri != null && responseUri.getHost() != null
+                ? responseUri.getHost() : "unknown";
+        String protocol = String.valueOf(((OkHttpDataSource) delegate).getResponseProtocol());
+        PlaybackPerfLog.event("http_protocol", "request=" + requestId
+                + ",host=" + host
+                + ",protocol=" + protocol
+                + ",code=" + delegate.getResponseCode()
+                + ",elapsedNs=" + (System.nanoTime() - startedNs));
+    }
+
     private long openDelegate(@Nullable DataSpec dataSpec) throws HttpDataSourceException {
         if (dataSpec != null) transferInitializing(dataSpec);
+        long protocolStartNs = System.nanoTime();
         long len = delegate.open(dataSpec);
+        logHttpProtocol(protocolStartNs);
         this.mode = Mode.DELEGATE;
         this.resolvedUri = delegate.getUri() != null ? delegate.getUri() : (dataSpec == null ? null : dataSpec.uri);
         this.responseCode = delegate.getResponseCode();
@@ -244,7 +259,9 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
                     sharedFallback = true;
                     PlaybackPerfLog.event("shared_fallback", "request=" + requestId + ",reason=" + e.getClass().getSimpleName() + ",sharedBytes=0");
                     closeSharedReaderQuietly();
+                    long protocolStartNs = System.nanoTime();
                     delegate.open(openedSpec);
+                    logHttpProtocol(protocolStartNs);
                     this.mode = Mode.DELEGATE;
                     PlaybackPerfLog.event("data_source_mode", "request=" + requestId + ",mode=DELEGATE,origin=shared_fallback");
                     this.resolvedUri = delegate.getUri() != null ? delegate.getUri() : (openedSpec == null ? null : openedSpec.uri);
