@@ -136,7 +136,18 @@ public final class StreamProbe {
                     return t;
                 }
             },
-            new ThreadPoolExecutor.CallerRunsPolicy());
+            new ThreadPoolExecutor.CallerRunsPolicy() {
+                @Override
+                public void rejectedExecution(Runnable task, ThreadPoolExecutor executor) {
+                    // Observe bounded-queue backpressure without changing CallerRunsPolicy semantics.
+                    PlaybackPerfLog.event("shared_drain_backpressure",
+                            "active=" + executor.getActiveCount()
+                                    + ",queued=" + executor.getQueue().size()
+                                    + ",queueCapacity=" + DRAIN_QUEUE_CAPACITY
+                                    + ",shutdown=" + executor.isShutdown());
+                    super.rejectedExecution(task, executor);
+                }
+            });
 
     private StreamProbe() {
     }
