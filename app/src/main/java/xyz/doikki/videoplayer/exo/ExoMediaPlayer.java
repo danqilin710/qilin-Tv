@@ -9,15 +9,20 @@ import android.view.Surface;
 import android.view.SurfaceHolder;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.OptIn;
 import androidx.media3.common.C;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.LoadEventInfo;
+import androidx.media3.exoplayer.source.MediaLoadData;
 import androidx.media3.exoplayer.LoadControl;
 import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
@@ -29,14 +34,17 @@ import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.HawkUtils;
 import com.github.tvbox.osc.util.PlaybackCompatProfile;
 import com.github.tvbox.osc.util.PlayerHelper;
+import com.github.tvbox.osc.util.PlaybackTraceLog;
 import com.orhanobut.hawk.Hawk;
 
+import java.io.IOException;
 import java.util.Locale;
 import java.util.Map;
 
 import xyz.doikki.videoplayer.player.AbstractPlayer;
 import xyz.doikki.videoplayer.util.PlayerUtils;
 
+@OptIn(markerClass = UnstableApi.class)
 public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
 
     protected Context mAppContext;
@@ -51,6 +59,120 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     private LoadControl mLoadControl;
     private DefaultRenderersFactory mRenderersFactory;
     private DefaultTrackSelector mTrackSelector;
+
+    private final AnalyticsListener playbackAnalyticsListener = new AnalyticsListener() {
+        @Override
+        public void onDroppedVideoFrames(EventTime eventTime, int droppedFrames, long elapsedMs) {
+            PlaybackTraceLog.event("renderer_video_dropped",
+                    "droppedFrames=" + droppedFrames + " intervalMs=" + elapsedMs);
+        }
+
+        @Override
+        public void onVideoFrameProcessingOffset(EventTime eventTime,
+                                                 long totalProcessingOffsetUs, int frameCount) {
+            PlaybackTraceLog.event("renderer_video_processing",
+                    "frames=" + frameCount + " totalOffsetUs=" + totalProcessingOffsetUs);
+        }
+
+        @Override
+        public void onAudioUnderrun(EventTime eventTime, int bufferSize,
+                                    long bufferSizeMs, long elapsedSinceLastFeedMs) {
+            PlaybackTraceLog.event("renderer_audio_underrun",
+                    "bufferSize=" + bufferSize
+                            + " bufferMs=" + bufferSizeMs
+                            + " elapsedSinceLastFeedMs=" + elapsedSinceLastFeedMs);
+        }
+
+        @Override
+        public void onBandwidthEstimate(EventTime eventTime, int totalLoadTimeMs,
+                                        long totalBytesLoaded, long bitrateEstimate) {
+            PlaybackTraceLog.event("bandwidth_estimate",
+                    "totalLoadTimeMs=" + totalLoadTimeMs
+                            + " totalBytesLoaded=" + totalBytesLoaded
+                            + " bitrateEstimate=" + bitrateEstimate);
+        }
+
+        @Override
+        public void onUpstreamDiscarded(EventTime eventTime, MediaLoadData mediaLoadData) {
+            PlaybackTraceLog.event("upstream_discarded",
+                    "dataType=" + mediaLoadData.dataType
+                            + " trackType=" + mediaLoadData.trackType
+                            + " mediaStartMs=" + mediaLoadData.mediaStartTimeMs
+                            + " mediaEndMs=" + mediaLoadData.mediaEndTimeMs);
+        }
+
+        @Override
+        public void onVideoDecoderReleased(EventTime eventTime, String decoderName) {
+            PlaybackTraceLog.event("video_decoder_released", "decoder=" + decoderName);
+        }
+
+        @Override
+        public void onAudioDecoderReleased(EventTime eventTime, String decoderName) {
+            PlaybackTraceLog.event("audio_decoder_released", "decoder=" + decoderName);
+        }
+
+        @Override
+        public void onAudioPositionAdvancing(EventTime eventTime, long playoutStartSystemTimeMs) {
+            PlaybackTraceLog.event("renderer_audio_advancing",
+                    "playoutStartSystemTimeMs=" + playoutStartSystemTimeMs);
+        }
+
+        @Override
+        public void onLoadStarted(EventTime eventTime, LoadEventInfo info, MediaLoadData data) {
+            traceLoadEvent("load_started", info, data, "error=none");
+        }
+
+        @Override
+        public void onLoadCompleted(EventTime eventTime, LoadEventInfo info, MediaLoadData data) {
+            traceLoadEvent("load_completed", info, data, "error=none");
+        }
+
+        @Override
+        public void onLoadCanceled(EventTime eventTime, LoadEventInfo info, MediaLoadData data) {
+            traceLoadEvent("load_canceled", info, data, "error=none");
+        }
+
+        @Override
+        public void onLoadError(EventTime eventTime, LoadEventInfo info, MediaLoadData data,
+                                IOException exception, boolean wasCanceled) {
+            traceLoadEvent("load_error", info, data,
+                    "error=" + exception.getClass().getSimpleName() + " wasCanceled=" + wasCanceled);
+        }
+
+        @Override
+        public void onVideoDecoderInitialized(EventTime eventTime, String decoderName,
+                                              long initializedTimestampMs, long initializationDurationMs) {
+            PlaybackTraceLog.event("video_decoder_initialized",
+                    "decoder=" + decoderName
+                            + " initializedTimestampMs=" + initializedTimestampMs
+                            + " initializationDurationMs=" + initializationDurationMs);
+        }
+
+        @Override
+        public void onAudioDecoderInitialized(EventTime eventTime, String decoderName,
+                                              long initializedTimestampMs, long initializationDurationMs) {
+            PlaybackTraceLog.event("audio_decoder_initialized",
+                    "decoder=" + decoderName
+                            + " initializedTimestampMs=" + initializedTimestampMs
+                            + " initializationDurationMs=" + initializationDurationMs);
+        }
+    };
+
+    private void traceLoadEvent(String event, LoadEventInfo info, MediaLoadData data, String extra) {
+        int uriHash = info.uri == null ? 0 : info.uri.toString().hashCode();
+        PlaybackTraceLog.event(event,
+                "loadTaskId=" + info.loadTaskId
+                        + " uriHash=" + Integer.toHexString(uriHash)
+                        + " position=" + info.dataSpec.position
+                        + " length=" + info.dataSpec.length
+                        + " bytesLoaded=" + info.bytesLoaded
+                        + " durationMs=" + info.loadDurationMs
+                        + " dataType=" + data.dataType
+                        + " trackType=" + data.trackType
+                        + " mediaStartMs=" + data.mediaStartTimeMs
+                        + " mediaEndMs=" + data.mediaEndTimeMs
+                        + " " + extra);
+    }
 
     private volatile int errorCode = 0;
     private volatile String lastErrorMessage = "";
@@ -140,6 +262,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         setOptions();
 
         mMediaPlayer.addListener(this);
+        mMediaPlayer.addAnalyticsListener(playbackAnalyticsListener);
         mMediaSourceHelper.clearSocksProxy();
     }
 
@@ -149,6 +272,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
 
     @Override
     public void setDataSource(String path, Map<String, String> headers) {
+        PlaybackTraceLog.beginSession();
         this.path = path;
         this.headers = headers;
         mMediaSource = mMediaSourceHelper.getMediaSource(path, headers);
@@ -238,6 +362,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     public void release() {
         if (mMediaPlayer != null) {
             mMediaPlayer.removeListener(this);
+            mMediaPlayer.removeAnalyticsListener(playbackAnalyticsListener);
             mMediaPlayer.release();
             mMediaPlayer = null;
         }
@@ -346,10 +471,17 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     @Override
     public void onRenderedFirstFrame() {
         videoFrameRendered = true;
+        PlaybackTraceLog.event("renderer_first_video_frame", "");
     }
 
     @Override
     public void onPlaybackStateChanged(int playbackState) {
+        PlaybackTraceLog.event("player_state",
+                "state=" + playbackState
+                        + " playWhenReady=" + (mMediaPlayer != null && mMediaPlayer.getPlayWhenReady())
+                        + " positionMs=" + (mMediaPlayer == null ? -1 : mMediaPlayer.getCurrentPosition())
+                        + " bufferedPositionMs=" + (mMediaPlayer == null ? -1 : mMediaPlayer.getBufferedPosition())
+                        + " bufferedDurationMs=" + (mMediaPlayer == null ? -1 : mMediaPlayer.getTotalBufferedDuration()));
         if (mPlayerEventListener == null) return;
         if (mIsPreparing) {
             if (playbackState == Player.STATE_READY) {
@@ -375,7 +507,25 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     }
 
     @Override
+    public void onIsLoadingChanged(boolean isLoading) {
+        PlaybackTraceLog.event("player_loading",
+                "isLoading=" + isLoading
+                        + " positionMs=" + (mMediaPlayer == null ? -1 : mMediaPlayer.getCurrentPosition())
+                        + " bufferedPositionMs=" + (mMediaPlayer == null ? -1 : mMediaPlayer.getBufferedPosition()));
+    }
+
+    @Override
+    public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
+        PlaybackTraceLog.event("player_play_when_ready",
+                "playWhenReady=" + playWhenReady + " reason=" + reason);
+    }
+
+    @Override
     public void onPlayerError(@NonNull PlaybackException error) {
+        PlaybackTraceLog.event("player_error",
+                "errorCode=" + error.errorCode
+                        + " errorName=" + error.getClass().getSimpleName()
+                        + " cause=" + (error.getCause() == null ? "none" : error.getCause().getClass().getSimpleName()));
         errorCode = error.errorCode;
         String rootMsg = PlayerHelper.getRootCauseMessage(error);
         lastErrorMessage = rootMsg != null ? rootMsg : String.valueOf(error.getMessage());
