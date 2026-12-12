@@ -89,6 +89,8 @@ public class MyBundledHlsMediaChunkExtractor implements HlsMediaChunkExtractor {
         private final int trackType;
         private final long outputId;
         private long sampleSequence;
+        private long sampleDataBytes;
+        private long sampleDataCalls;
 
         TracingTrackOutput(TrackOutput delegate, int trackId, int trackType, long outputId) {
             this.delegate = delegate;
@@ -100,17 +102,35 @@ public class MyBundledHlsMediaChunkExtractor implements HlsMediaChunkExtractor {
         @Override
         public void format(Format format) {
             delegate.format(format);
+            PlaybackTraceLog.event("sample_format",
+                    "trackId=" + trackId
+                            + " trackType=" + trackType
+                            + " outputId=" + outputId
+                            + " sampleMimeType=" + format.sampleMimeType
+                            + " width=" + format.width
+                            + " height=" + format.height
+                            + " channelCount=" + format.channelCount
+                            + " sampleRate=" + format.sampleRate);
         }
 
         @Override
         public int sampleData(DataReader input, int length, boolean allowEndOfInput, int sampleDataPart)
                 throws IOException {
-            return delegate.sampleData(input, length, allowEndOfInput, sampleDataPart);
+            int result = delegate.sampleData(input, length, allowEndOfInput, sampleDataPart);
+            if (result > 0) {
+                sampleDataBytes += result;
+                sampleDataCalls++;
+            }
+            return result;
         }
 
         @Override
         public void sampleData(ParsableByteArray data, int length, int sampleDataPart) {
             delegate.sampleData(data, length, sampleDataPart);
+            if (length > 0) {
+                sampleDataBytes += length;
+                sampleDataCalls++;
+            }
         }
 
         @Override
@@ -118,6 +138,10 @@ public class MyBundledHlsMediaChunkExtractor implements HlsMediaChunkExtractor {
                                    @Nullable TrackOutput.CryptoData cryptoData) {
             delegate.sampleMetadata(timeUs, flags, size, offset, cryptoData);
             long sequence = ++sampleSequence;
+            long forwardedDataBytes = sampleDataBytes;
+            long forwardedDataCalls = sampleDataCalls;
+            sampleDataBytes = 0;
+            sampleDataCalls = 0;
             PlaybackTraceLog.event("sample_metadata_forwarded",
                     "trackId=" + trackId
                             + " trackType=" + trackType
@@ -126,6 +150,8 @@ public class MyBundledHlsMediaChunkExtractor implements HlsMediaChunkExtractor {
                             + " timeUs=" + timeUs
                             + " size=" + size
                             + " offset=" + offset
+                            + " sampleDataBytes=" + forwardedDataBytes
+                            + " sampleDataCalls=" + forwardedDataCalls
                             + " flags=" + flags);
         }
     }
