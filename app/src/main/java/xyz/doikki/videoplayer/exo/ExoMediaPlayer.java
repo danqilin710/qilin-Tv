@@ -21,6 +21,8 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.LoadEventInfo;
+import androidx.media3.exoplayer.source.MediaLoadData;
 import androidx.media3.exoplayer.LoadControl;
 import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
@@ -35,6 +37,7 @@ import com.github.tvbox.osc.util.PlayerHelper;
 import com.github.tvbox.osc.util.PlaybackTraceLog;
 import com.orhanobut.hawk.Hawk;
 
+import java.io.IOException;
 import java.util.Locale;
 import java.util.Map;
 
@@ -85,7 +88,63 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
             PlaybackTraceLog.event("renderer_audio_advancing",
                     "playoutStartSystemTimeMs=" + playoutStartSystemTimeMs);
         }
+
+        @Override
+        public void onLoadStarted(EventTime eventTime, LoadEventInfo info, MediaLoadData data) {
+            traceLoadEvent("load_started", info, data, "error=none");
+        }
+
+        @Override
+        public void onLoadCompleted(EventTime eventTime, LoadEventInfo info, MediaLoadData data) {
+            traceLoadEvent("load_completed", info, data, "error=none");
+        }
+
+        @Override
+        public void onLoadCanceled(EventTime eventTime, LoadEventInfo info, MediaLoadData data) {
+            traceLoadEvent("load_canceled", info, data, "error=none");
+        }
+
+        @Override
+        public void onLoadError(EventTime eventTime, LoadEventInfo info, MediaLoadData data,
+                                IOException exception, boolean wasCanceled) {
+            traceLoadEvent("load_error", info, data,
+                    "error=" + exception.getClass().getSimpleName() + " wasCanceled=" + wasCanceled);
+        }
+
+        @Override
+        public void onVideoDecoderInitialized(EventTime eventTime, String decoderName,
+                                              long initializedTimestampMs, long initializationDurationMs) {
+            PlaybackTraceLog.event("video_decoder_initialized",
+                    "decoder=" + decoderName
+                            + " initializedTimestampMs=" + initializedTimestampMs
+                            + " initializationDurationMs=" + initializationDurationMs);
+        }
+
+        @Override
+        public void onAudioDecoderInitialized(EventTime eventTime, String decoderName,
+                                              long initializedTimestampMs, long initializationDurationMs) {
+            PlaybackTraceLog.event("audio_decoder_initialized",
+                    "decoder=" + decoderName
+                            + " initializedTimestampMs=" + initializedTimestampMs
+                            + " initializationDurationMs=" + initializationDurationMs);
+        }
     };
+
+    private void traceLoadEvent(String event, LoadEventInfo info, MediaLoadData data, String extra) {
+        int uriHash = info.uri == null ? 0 : info.uri.toString().hashCode();
+        PlaybackTraceLog.event(event,
+                "loadTaskId=" + info.loadTaskId
+                        + " uriHash=" + Integer.toHexString(uriHash)
+                        + " position=" + info.dataSpec.position
+                        + " length=" + info.dataSpec.length
+                        + " bytesLoaded=" + info.bytesLoaded
+                        + " durationMs=" + info.loadDurationMs
+                        + " dataType=" + data.dataType
+                        + " trackType=" + data.trackType
+                        + " mediaStartMs=" + data.mediaStartTimeMs
+                        + " mediaEndMs=" + data.mediaEndTimeMs
+                        + " " + extra);
+    }
 
     private volatile int errorCode = 0;
     private volatile String lastErrorMessage = "";
@@ -389,6 +448,12 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
 
     @Override
     public void onPlaybackStateChanged(int playbackState) {
+        PlaybackTraceLog.event("player_state",
+                "state=" + playbackState
+                        + " playWhenReady=" + (mMediaPlayer != null && mMediaPlayer.getPlayWhenReady())
+                        + " positionMs=" + (mMediaPlayer == null ? -1 : mMediaPlayer.getCurrentPosition())
+                        + " bufferedPositionMs=" + (mMediaPlayer == null ? -1 : mMediaPlayer.getBufferedPosition())
+                        + " bufferedDurationMs=" + (mMediaPlayer == null ? -1 : mMediaPlayer.getTotalBufferedDuration()));
         if (mPlayerEventListener == null) return;
         if (mIsPreparing) {
             if (playbackState == Player.STATE_READY) {
@@ -414,7 +479,25 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     }
 
     @Override
+    public void onIsLoadingChanged(boolean isLoading) {
+        PlaybackTraceLog.event("player_loading",
+                "isLoading=" + isLoading
+                        + " positionMs=" + (mMediaPlayer == null ? -1 : mMediaPlayer.getCurrentPosition())
+                        + " bufferedPositionMs=" + (mMediaPlayer == null ? -1 : mMediaPlayer.getBufferedPosition()));
+    }
+
+    @Override
+    public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
+        PlaybackTraceLog.event("player_play_when_ready",
+                "playWhenReady=" + playWhenReady + " reason=" + reason);
+    }
+
+    @Override
     public void onPlayerError(@NonNull PlaybackException error) {
+        PlaybackTraceLog.event("player_error",
+                "errorCode=" + error.errorCode
+                        + " errorName=" + error.getClass().getSimpleName()
+                        + " cause=" + (error.getCause() == null ? "none" : error.getCause().getClass().getSimpleName()));
         errorCode = error.errorCode;
         String rootMsg = PlayerHelper.getRootCauseMessage(error);
         lastErrorMessage = rootMsg != null ? rootMsg : String.valueOf(error.getMessage());
