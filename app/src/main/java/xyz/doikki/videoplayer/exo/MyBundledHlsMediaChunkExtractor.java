@@ -38,6 +38,7 @@ import java.util.concurrent.atomic.AtomicLong;
 public class MyBundledHlsMediaChunkExtractor implements HlsMediaChunkExtractor {
     private static final PositionHolder POSITION_HOLDER = new PositionHolder();
     private static final AtomicLong TRACK_OUTPUT_IDS = new AtomicLong();
+    private static final AtomicLong EXTRACTOR_READ_IDS = new AtomicLong();
     @VisibleForTesting
     final Extractor extractor;
     private final Format masterPlaylistFormat;
@@ -131,14 +132,34 @@ public class MyBundledHlsMediaChunkExtractor implements HlsMediaChunkExtractor {
 
     @Override
     public boolean read(ExtractorInput extractorInput) throws IOException {
+        long readId = EXTRACTOR_READ_IDS.incrementAndGet();
+        long startedNs = PlaybackTraceLog.nowNs();
+        long positionBefore = extractorInput.getPosition();
+        long inputLength = extractorInput.getLength();
+        int result = Integer.MIN_VALUE;
+        String error = "none";
         try {
-            return this.extractor.read(extractorInput, POSITION_HOLDER) == Extractor.RESULT_CONTINUE;
+            result = this.extractor.read(extractorInput, POSITION_HOLDER);
+            return result == Extractor.RESULT_CONTINUE;
         } catch (IOException e) {
+            error = e.getClass().getSimpleName();
             e.printStackTrace();
             if (e instanceof androidx.media3.common.ParserException) {
                 return false;
             }
             throw e;
+        } finally {
+            long positionAfter = extractorInput.getPosition();
+            PlaybackTraceLog.event("extractor_read",
+                    "readId=" + readId
+                            + " extractor=" + extractor.getClass().getSimpleName()
+                            + " positionBefore=" + positionBefore
+                            + " positionAfter=" + positionAfter
+                            + " bytesAdvanced=" + Math.max(0L, positionAfter - positionBefore)
+                            + " inputLength=" + inputLength
+                            + " result=" + result
+                            + " elapsedNs=" + Math.max(0L, PlaybackTraceLog.nowNs() - startedNs)
+                            + " error=" + error);
         }
     }
 
