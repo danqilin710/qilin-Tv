@@ -84,6 +84,34 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         }
 
         @Override
+        public void onBandwidthEstimate(EventTime eventTime, int totalLoadTimeMs,
+                                        long totalBytesLoaded, long bitrateEstimate) {
+            PlaybackTraceLog.event("bandwidth_estimate",
+                    "totalLoadTimeMs=" + totalLoadTimeMs
+                            + " totalBytesLoaded=" + totalBytesLoaded
+                            + " bitrateEstimate=" + bitrateEstimate);
+        }
+
+        @Override
+        public void onUpstreamDiscarded(EventTime eventTime, MediaLoadData mediaLoadData) {
+            PlaybackTraceLog.event("upstream_discarded",
+                    "dataType=" + mediaLoadData.dataType
+                            + " trackType=" + mediaLoadData.trackType
+                            + " mediaStartMs=" + mediaLoadData.mediaStartTimeMs
+                            + " mediaEndMs=" + mediaLoadData.mediaEndTimeMs);
+        }
+
+        @Override
+        public void onVideoDecoderReleased(EventTime eventTime, String decoderName) {
+            PlaybackTraceLog.event("video_decoder_released", "decoder=" + decoderName);
+        }
+
+        @Override
+        public void onAudioDecoderReleased(EventTime eventTime, String decoderName) {
+            PlaybackTraceLog.event("audio_decoder_released", "decoder=" + decoderName);
+        }
+
+        @Override
         public void onAudioPositionAdvancing(EventTime eventTime, long playoutStartSystemTimeMs) {
             PlaybackTraceLog.event("renderer_audio_advancing",
                     "playoutStartSystemTimeMs=" + playoutStartSystemTimeMs);
