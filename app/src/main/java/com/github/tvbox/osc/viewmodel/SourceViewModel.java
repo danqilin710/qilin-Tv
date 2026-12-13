@@ -799,6 +799,12 @@ public class SourceViewModel extends ViewModel {
                     } catch (Exception e) {
                         LOG.i("echo--getDetail--error: " + e.getMessage());
                     } finally {
+                        com.github.tvbox.osc.util.QualityEventStore.record(
+                                json == null || json.trim().isEmpty()
+                                        ? com.github.tvbox.osc.util.QualityEventStore.DETAIL_FAILURE
+                                        : com.github.tvbox.osc.util.QualityEventStore.DETAIL_SUCCESS,
+                                sourceBean.getKey(), null, json == null || json.trim().isEmpty() ? "FAILURE" : "SUCCESS",
+                                "spider_detail_response", 0);
                         json(detailResult, json, sourceBean.getKey());
                         executor.shutdown();
                     }
@@ -828,8 +834,8 @@ public class SourceViewModel extends ViewModel {
                         @Override
                         public void onSuccess(Response<String> response) {
                             com.github.tvbox.osc.util.QualityEventStore.record(
-                                    com.github.tvbox.osc.util.QualityEventStore.SEARCH_SUCCESS, sourceBean.getKey(), null,
-                                    "SUCCESS", "http_search_response", 0);
+                                    com.github.tvbox.osc.util.QualityEventStore.DETAIL_SUCCESS, sourceBean.getKey(), null,
+                                    "SUCCESS", "http_detail_response", 0);
                             if (type == 0) {
                                 String xml = response.body();
                                 xml(detailResult, xml, sourceBean.getKey());
@@ -842,6 +848,9 @@ public class SourceViewModel extends ViewModel {
 
                         @Override
                         public void onError(Response<String> response) {
+                            com.github.tvbox.osc.util.QualityEventStore.record(
+                                    com.github.tvbox.osc.util.QualityEventStore.DETAIL_FAILURE, sourceBean.getKey(), null,
+                                    "FAILURE", "http_detail_error", 0);
                             super.onError(response);
                             json(detailResult, "", sourceBean.getKey());
                         }
@@ -898,6 +907,9 @@ public class SourceViewModel extends ViewModel {
 
                         @Override
                         public void onSuccess(Response<String> response) {
+                            com.github.tvbox.osc.util.QualityEventStore.record(
+                                    com.github.tvbox.osc.util.QualityEventStore.SEARCH_SUCCESS, sourceBean.getKey(), null,
+                                    "SUCCESS", "http_search_response", 0);
                             if (type == 0) {
                                 String xml = response.body();
                                 xml(searchResult, xml, sourceBean.getKey());
@@ -935,6 +947,9 @@ public class SourceViewModel extends ViewModel {
 
                         @Override
                         public void onSuccess(Response<String> response) {
+                            com.github.tvbox.osc.util.QualityEventStore.record(
+                                    com.github.tvbox.osc.util.QualityEventStore.SEARCH_SUCCESS, sourceBean.getKey(), null,
+                                    "SUCCESS", "http_search_response", 0);
                             String json = response.body();
                             LOG.i(json);
                             json(searchResult, json, sourceBean.getKey());
