@@ -20,6 +20,7 @@ import java.nio.ByteBuffer;
 /** Transparent renderer and SampleStream decorators for downstream playback observation. */
 public final class PlaybackTracingRenderer implements Renderer {
     private static final long WINDOW_NS = 1_000_000_000L;
+    private static final long QUEUE_PROBE_INTERVAL_NS = 100_000_000L;
     private final Renderer delegate;
     private final int rendererIndex;
     private final int trackType;
@@ -30,6 +31,14 @@ public final class PlaybackTracingRenderer implements Renderer {
     private long sampleReads, emptyReads, formatReads, eosReads, skippedSamples, sampleBytes;
     private long sampleReadMaxNs, lastReadNs, lastReadGapNs, lastSampleTimeUs = C.TIME_UNSET;
     private int lastReadResult = Integer.MIN_VALUE;
+    private long lastQueueProbeNs;
+    private boolean queueProbeSupported;
+    private String queueProbeStatus = "not_sampled";
+    private int queueReadIndex = -1, queueWriteIndex = -1, queueRemainingSamples = -1;
+    private int queueMinRemainingSamples = -1, emptyReadQueueSamplesMin = -1;
+    private long queueFirstUnreadTimeUs = C.TIME_UNSET, queueLastUnreadTimeUs = C.TIME_UNSET;
+    private long queueRemainingDurationUs = C.TIME_UNSET, queueSnapshotNs;
+    private long queueProbeCount, emptyReadCountWithQueueSnapshot;
 
     public PlaybackTracingRenderer(Renderer delegate, int rendererIndex) {
         this.delegate = delegate;
@@ -108,7 +117,20 @@ public final class PlaybackTracingRenderer implements Renderer {
                 + " sampleBytes=" + sampleBytes + " lastSampleTimeUs=" + lastSampleTimeUs
                 + " lastReadGapNs=" + lastReadGapNs + " readDataMaxNs=" + sampleReadMaxNs
                 + " producerLatestTimeUs=" + producedUs + " producerLeadUsEstimate=" + leadUs
-                + " lastReadResult=" + lastReadResult + " windowNs=" + (nowNs - windowStartNs));
+                + " lastReadResult=" + lastReadResult
+                + " queueProbe=" + queueProbeStatus + " queueProbeSupported=" + queueProbeSupported
+                + " queueReadIndex=" + queueReadIndex + " queueWriteIndex=" + queueWriteIndex
+                + " queueRemainingSamples=" + queueRemainingSamples
+                + " queueMinRemainingSamples=" + queueMinRemainingSamples
+                + " queueFirstUnreadTimeUs=" + queueFirstUnreadTimeUs
+                + " queueLastUnreadTimeUs=" + queueLastUnreadTimeUs
+                + " queueRemainingDurationUs=" + queueRemainingDurationUs
+                + " queueSnapshotNs=" + queueSnapshotNs
+                + " queueSnapshotAgeNs=" + (queueSnapshotNs == 0L ? -1L : Math.max(0L, nowNs - queueSnapshotNs))
+                + " queueProbeCount=" + queueProbeCount
+                + " emptyReadCountWithQueueSnapshot=" + emptyReadCountWithQueueSnapshot
+                + " emptyReadQueueSamplesMin=" + emptyReadQueueSamplesMin
+                + " windowNs=" + (nowNs - windowStartNs));
         resetWindow();
         windowStartNs = nowNs;
     }
@@ -140,15 +162,42 @@ public final class PlaybackTracingRenderer implements Renderer {
         sampleReads = emptyReads = formatReads = eosReads = skippedSamples = sampleBytes = 0L;
         sampleReadMaxNs = lastReadNs = lastReadGapNs = 0L;
         lastReadResult = Integer.MIN_VALUE;
+        queueMinRemainingSamples = -1;
+        emptyReadQueueSamplesMin = -1;
+        queueProbeCount = emptyReadCountWithQueueSnapshot = 0L;
     }
 
-    private void recordRead(int result, DecoderInputBuffer buffer, long costNs) {
+    private void recordRead(int result, DecoderInputBuffer buffer, long costNs, SampleStream stream) {
         lastReadResult = result;
         sampleReadMaxNs = Math.max(sampleReadMaxNs, costNs);
         long nowNs = PlaybackTraceLog.nowNs();
         if (lastReadNs != 0L) lastReadGapNs = Math.max(0L, nowNs - lastReadNs);
         lastReadNs = nowNs;
         if (result == C.RESULT_NOTHING_READ) emptyReads++;
+        if (result == C.RESULT_NOTHING_READ || lastQueueProbeNs == 0L
+                || nowNs - lastQueueProbeNs >= QUEUE_PROBE_INTERVAL_NS) {
+            PlaybackSampleQueueProbe.Snapshot snapshot = PlaybackSampleQueueProbe.capture(stream, nowNs);
+            lastQueueProbeNs = nowNs;
+            queueProbeStatus = snapshot.status;
+            queueProbeSupported = snapshot.supported;
+            queueProbeCount++;
+            queueSnapshotNs = snapshot.sampledAtNs;
+            if (snapshot.supported) {
+                queueReadIndex = snapshot.readIndex;
+                queueWriteIndex = snapshot.writeIndex;
+                queueRemainingSamples = snapshot.remainingSamples;
+                queueFirstUnreadTimeUs = snapshot.firstUnreadTimeUs;
+                queueLastUnreadTimeUs = snapshot.lastUnreadTimeUs;
+                queueRemainingDurationUs = snapshot.remainingDurationUs;
+                queueMinRemainingSamples = queueMinRemainingSamples < 0
+                        ? snapshot.remainingSamples : Math.min(queueMinRemainingSamples, snapshot.remainingSamples);
+                if (result == C.RESULT_NOTHING_READ) {
+                    emptyReadCountWithQueueSnapshot++;
+                    emptyReadQueueSamplesMin = emptyReadQueueSamplesMin < 0
+                            ? snapshot.remainingSamples : Math.min(emptyReadQueueSamplesMin, snapshot.remainingSamples);
+                }
+            }
+        }
         else if (result == C.RESULT_FORMAT_READ) formatReads++;
         else if (result == C.RESULT_BUFFER_READ && buffer != null) {
             if (buffer.isEndOfStream()) eosReads++;
@@ -169,7 +218,7 @@ public final class PlaybackTracingRenderer implements Renderer {
         @Override public int readData(FormatHolder holder, DecoderInputBuffer buffer, int flags) {
             long startedNs = PlaybackTraceLog.nowNs();
             int result = stream.readData(holder, buffer, flags);
-            try { recordRead(result, buffer, Math.max(0L, PlaybackTraceLog.nowNs() - startedNs)); }
+            try { recordRead(result, buffer, Math.max(0L, PlaybackTraceLog.nowNs() - startedNs), stream); }
             catch (Throwable ignored) { }
             return result;
         }
