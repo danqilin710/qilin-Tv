@@ -3,6 +3,7 @@ package com.github.tvbox.osc.util;
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
 import com.orhanobut.hawk.Hawk;
+import android.util.Log;
 
 import java.lang.reflect.Type;
 import java.util.ArrayList;
@@ -20,6 +21,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class QualityEventStore {
     private static final String KEY = "qilin_quality_events_v1";
+    private static final String LOG_TAG = "QILIN_QUALITY_EVENT";
     private static final int MAX_EVENTS = 2000;
     private static final Gson GSON = new Gson();
     private static final Type LIST_TYPE = new TypeToken<List<QualityEvent>>() {}.getType();
@@ -54,16 +56,27 @@ public final class QualityEventStore {
         if (type == null || type.trim().isEmpty()) return;
         try {
             List<QualityEvent> events = load();
-            events.add(QualityEvent.create(type, safeKey(sourceKey), safeKey(lineKey),
-                    safeToken(result), safeToken(reason), durationMs));
+            QualityEvent event = QualityEvent.create(type, safeKey(sourceKey), safeKey(lineKey),
+                    safeToken(result), safeToken(reason), durationMs);
+            events.add(event);
             if (events.size() > MAX_EVENTS) {
                 events = new ArrayList<>(events.subList(events.size() - MAX_EVENTS, events.size()));
             }
             cache = events;
             DIRTY.set(true);
             scheduleWrite();
+            // 只输出受限字段；不记录 URL、Cookie、请求头、搜索词或播放令牌。
+            Log.i(LOG_TAG, "eventId=" + event.eventId
+                    + " type=" + event.type
+                    + " sourceKey=" + safeLogValue(event.sourceKey)
+                    + " lineKey=" + safeLogValue(event.lineKey)
+                    + " result=" + safeLogValue(event.result)
+                    + " reason=" + safeLogValue(event.reason)
+                    + " durationMs=" + event.durationMs
+                    + " finishedAt=" + event.finishedAt
+                    + " storedCount=" + events.size());
         } catch (Throwable ignored) {
-            // 质量事件是辅助统计；存储异常不得影响搜索或播放。
+            // 质量事件是辅助统计；存储或日志异常不得影响搜索或播放。
         }
     }
 
@@ -142,6 +155,10 @@ public final class QualityEventStore {
         if (value == null) return null;
         String safe = value.trim();
         return safe.length() > 256 ? safe.substring(0, 256) : safe;
+    }
+
+    private static String safeLogValue(String value) {
+        return value == null ? "-" : value.replace(' ', '_');
     }
 
     private static String safeToken(String value) {
