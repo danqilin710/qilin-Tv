@@ -1,8 +1,8 @@
 # QilinTV Playback Causal Observability
 
 ## Baseline
-- Branch: `test/vod-playback-optimization-full-observability`
-- Commit: `e5a16db9c66701c5ee29565d887879cf0b3dc9a3`
+- Working branch: `test/playback-causal-observability`
+- Parent baseline: `8ddcd75c2d6ccc89297dc989b346d1097f4463b7`
 - Media3: `1.3.1`
 - NextLib: `0.7.1`
 
