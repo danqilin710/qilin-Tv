@@ -36,8 +36,8 @@ public final class PlaybackTracingRenderer implements Renderer {
     private String queueProbeStatus = "not_sampled";
     private int queueReadIndex = -1, queueWriteIndex = -1, queueRemainingSamples = -1;
     private int queueMinRemainingSamples = -1, emptyReadQueueSamplesMin = -1;
-    private long queueFirstUnreadTimeUs = C.TIME_UNSET, queueLastUnreadTimeUs = C.TIME_UNSET;
-    private long queueRemainingDurationUs = C.TIME_UNSET, queueSnapshotNs;
+    private long queueUnreadMinTimeUs = C.TIME_UNSET, queueUnreadMaxTimeUs = C.TIME_UNSET;
+    private long queueUnreadTimestampSpanUs = C.TIME_UNSET, queueSnapshotNs;
     private long queueProbeCount, emptyReadCountWithQueueSnapshot;
 
     public PlaybackTracingRenderer(Renderer delegate, int rendererIndex) {
@@ -122,9 +122,9 @@ public final class PlaybackTracingRenderer implements Renderer {
                 + " queueReadIndex=" + queueReadIndex + " queueWriteIndex=" + queueWriteIndex
                 + " queueRemainingSamples=" + queueRemainingSamples
                 + " queueMinRemainingSamples=" + queueMinRemainingSamples
-                + " queueFirstUnreadTimeUs=" + queueFirstUnreadTimeUs
-                + " queueLastUnreadTimeUs=" + queueLastUnreadTimeUs
-                + " queueRemainingDurationUs=" + queueRemainingDurationUs
+                + " queueUnreadMinTimeUs=" + queueUnreadMinTimeUs
+                + " queueUnreadMaxTimeUs=" + queueUnreadMaxTimeUs
+                + " queueUnreadTimestampSpanUs=" + queueUnreadTimestampSpanUs
                 + " queueSnapshotNs=" + queueSnapshotNs
                 + " queueSnapshotAgeNs=" + (queueSnapshotNs == 0L ? -1L : Math.max(0L, nowNs - queueSnapshotNs))
                 + " queueProbeCount=" + queueProbeCount
@@ -169,8 +169,8 @@ public final class PlaybackTracingRenderer implements Renderer {
         queueProbeSupported = false;
         queueProbeStatus = "not_sampled";
         queueReadIndex = queueWriteIndex = queueRemainingSamples = -1;
-        queueFirstUnreadTimeUs = queueLastUnreadTimeUs = C.TIME_UNSET;
-        queueRemainingDurationUs = C.TIME_UNSET;
+        queueUnreadMinTimeUs = queueUnreadMaxTimeUs = C.TIME_UNSET;
+        queueUnreadTimestampSpanUs = C.TIME_UNSET;
     }
 
     private void recordRead(int result, DecoderInputBuffer buffer, long costNs, SampleStream stream) {
@@ -195,9 +195,9 @@ public final class PlaybackTracingRenderer implements Renderer {
                 queueReadIndex = snapshot.readIndex;
                 queueWriteIndex = snapshot.writeIndex;
                 queueRemainingSamples = snapshot.remainingSamples;
-                queueFirstUnreadTimeUs = snapshot.firstUnreadTimeUs;
-                queueLastUnreadTimeUs = snapshot.lastUnreadTimeUs;
-                queueRemainingDurationUs = snapshot.remainingDurationUs;
+                queueUnreadMinTimeUs = snapshot.unreadMinTimeUs;
+                queueUnreadMaxTimeUs = snapshot.unreadMaxTimeUs;
+                queueUnreadTimestampSpanUs = snapshot.unreadTimestampSpanUs;
                 queueMinRemainingSamples = queueMinRemainingSamples < 0
                         ? snapshot.remainingSamples : Math.min(queueMinRemainingSamples, snapshot.remainingSamples);
                 if (result == C.RESULT_NOTHING_READ) {
