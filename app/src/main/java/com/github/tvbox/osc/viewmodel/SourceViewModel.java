@@ -479,6 +479,9 @@ public class SourceViewModel extends ViewModel {
 
                         @Override
                         public void onSuccess(Response<String> response) {
+                            com.github.tvbox.osc.util.QualityEventStore.record(
+                                    com.github.tvbox.osc.util.QualityEventStore.SEARCH_SUCCESS, sourceBean.getKey(), null,
+                                    "SUCCESS", "http_search_response", 0);
                             String json = response.body();
                             LOG.i(json);
                             postListResult(requestSerial, json(null, json, homeSourceBean.getKey()));
@@ -824,6 +827,9 @@ public class SourceViewModel extends ViewModel {
 
                         @Override
                         public void onSuccess(Response<String> response) {
+                            com.github.tvbox.osc.util.QualityEventStore.record(
+                                    com.github.tvbox.osc.util.QualityEventStore.SEARCH_SUCCESS, sourceBean.getKey(), null,
+                                    "SUCCESS", "http_search_response", 0);
                             if (type == 0) {
                                 String xml = response.body();
                                 xml(detailResult, xml, sourceBean.getKey());
@@ -858,11 +864,20 @@ public class SourceViewModel extends ViewModel {
                 Spider sp = ApiConfig.get().getCSP(sourceBean);
                 String search = sp.searchContent(wd, false);
                 if (!TextUtils.isEmpty(search)) {
+                    com.github.tvbox.osc.util.QualityEventStore.record(
+                            com.github.tvbox.osc.util.QualityEventStore.SEARCH_SUCCESS, sourceBean.getKey(), null,
+                            "SUCCESS", "spider_search_response", 0);
                     json(searchResult, search, sourceBean.getKey());
                 } else {
+                    com.github.tvbox.osc.util.QualityEventStore.record(
+                            com.github.tvbox.osc.util.QualityEventStore.SEARCH_FAILURE, sourceBean.getKey(), null,
+                            "FAILURE", "spider_empty_response", 0);
                     json(searchResult, "", sourceBean.getKey());
                 }
             } catch (Throwable th) {
+                com.github.tvbox.osc.util.QualityEventStore.record(
+                        com.github.tvbox.osc.util.QualityEventStore.SEARCH_FAILURE, sourceBean.getKey(), null,
+                        "FAILURE", "spider_search_exception", 0);
                 th.printStackTrace();
                 json(searchResult, "", sourceBean.getKey());
             }
@@ -894,6 +909,9 @@ public class SourceViewModel extends ViewModel {
 
                         @Override
                         public void onError(Response<String> response) {
+                            com.github.tvbox.osc.util.QualityEventStore.record(
+                                    com.github.tvbox.osc.util.QualityEventStore.SEARCH_FAILURE, sourceBean.getKey(), null,
+                                    "FAILURE", "http_search_error", 0);
                             super.onError(response);
                             // searchResult.postValue(null);
                             EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_SEARCH_RESULT, null));
@@ -924,6 +942,9 @@ public class SourceViewModel extends ViewModel {
 
                         @Override
                         public void onError(Response<String> response) {
+                            com.github.tvbox.osc.util.QualityEventStore.record(
+                                    com.github.tvbox.osc.util.QualityEventStore.SEARCH_FAILURE, sourceBean.getKey(), null,
+                                    "FAILURE", "http_search_error", 0);
                             super.onError(response);
                             // searchResult.postValue(null);
                             EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_SEARCH_RESULT, null));
