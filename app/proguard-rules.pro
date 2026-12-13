@@ -341,3 +341,15 @@
 
 # Quality events are serialized with Gson into a versioned local Hawk key.
 -keep class com.github.tvbox.osc.util.QualityEvent { *; }
+
+
+# Read-only playback SampleQueue probe: preserve only reflected Media3 field names.
+-keepclassmembers class androidx.media3.exoplayer.hls.HlsSampleStream { *; }
+-keepclassmembers class androidx.media3.exoplayer.hls.HlsSampleStreamWrapper { *; }
+-keepclassmembers class androidx.media3.exoplayer.source.SampleQueue {
+    int length;
+    int readPosition;
+    int relativeFirstIndex;
+    int capacity;
+    long[] timesUs;
+}
