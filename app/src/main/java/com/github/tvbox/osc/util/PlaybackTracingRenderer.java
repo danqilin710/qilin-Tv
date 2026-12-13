@@ -185,27 +185,7 @@ public final class PlaybackTracingRenderer implements Renderer {
                 && previousReadResult != C.RESULT_NOTHING_READ;
         if (firstEmptyReadInRun || lastQueueProbeNs == 0L
                 || nowNs - lastQueueProbeNs >= QUEUE_PROBE_INTERVAL_NS) {
-            PlaybackSampleQueueProbe.Snapshot snapshot = PlaybackSampleQueueProbe.capture(stream, nowNs);
-            lastQueueProbeNs = nowNs;
-            queueProbeStatus = snapshot.status;
-            queueProbeSupported = snapshot.supported;
-            queueProbeCount++;
-            queueSnapshotNs = snapshot.sampledAtNs;
-            if (snapshot.supported) {
-                queueReadIndex = snapshot.readIndex;
-                queueWriteIndex = snapshot.writeIndex;
-                queueRemainingSamples = snapshot.remainingSamples;
-                queueUnreadMinTimeUs = snapshot.unreadMinTimeUs;
-                queueUnreadMaxTimeUs = snapshot.unreadMaxTimeUs;
-                queueUnreadTimestampSpanUs = snapshot.unreadTimestampSpanUs;
-                queueMinRemainingSamples = queueMinRemainingSamples < 0
-                        ? snapshot.remainingSamples : Math.min(queueMinRemainingSamples, snapshot.remainingSamples);
-                if (result == C.RESULT_NOTHING_READ) {
-                    emptyReadCountWithQueueSnapshot++;
-                    emptyReadQueueSamplesMin = emptyReadQueueSamplesMin < 0
-                            ? snapshot.remainingSamples : Math.min(emptyReadQueueSamplesMin, snapshot.remainingSamples);
-                }
-            }
+            recordQueueSnapshot(stream, nowNs, result == C.RESULT_NOTHING_READ);
         }
         if (result == C.RESULT_FORMAT_READ) formatReads++;
         else if (result == C.RESULT_BUFFER_READ && buffer != null) {
@@ -215,6 +195,30 @@ public final class PlaybackTracingRenderer implements Renderer {
                 lastSampleTimeUs = buffer.timeUs;
                 ByteBuffer data = buffer.data;
                 if (data != null) sampleBytes += Math.max(0, data.position());
+            }
+        }
+    }
+
+    private void recordQueueSnapshot(SampleStream stream, long nowNs, boolean emptyRead) {
+        PlaybackSampleQueueProbe.Snapshot snapshot = PlaybackSampleQueueProbe.capture(stream, nowNs);
+        lastQueueProbeNs = nowNs;
+        queueProbeStatus = snapshot.status;
+        queueProbeSupported = snapshot.supported;
+        queueProbeCount++;
+        queueSnapshotNs = snapshot.sampledAtNs;
+        if (snapshot.supported) {
+            queueReadIndex = snapshot.readIndex;
+            queueWriteIndex = snapshot.writeIndex;
+            queueRemainingSamples = snapshot.remainingSamples;
+            queueUnreadMinTimeUs = snapshot.unreadMinTimeUs;
+            queueUnreadMaxTimeUs = snapshot.unreadMaxTimeUs;
+            queueUnreadTimestampSpanUs = snapshot.unreadTimestampSpanUs;
+            queueMinRemainingSamples = queueMinRemainingSamples < 0
+                    ? snapshot.remainingSamples : Math.min(queueMinRemainingSamples, snapshot.remainingSamples);
+            if (emptyRead) {
+                emptyReadCountWithQueueSnapshot++;
+                emptyReadQueueSamplesMin = emptyReadQueueSamplesMin < 0
+                        ? snapshot.remainingSamples : Math.min(emptyReadQueueSamplesMin, snapshot.remainingSamples);
             }
         }
     }
@@ -233,7 +237,10 @@ public final class PlaybackTracingRenderer implements Renderer {
         }
         @Override public int skipData(long positionUs) {
             int skipped = stream.skipData(positionUs);
-            try { skippedSamples += Math.max(0, skipped); } catch (Throwable ignored) { }
+            try {
+                skippedSamples += Math.max(0, skipped);
+                if (skipped > 0) recordQueueSnapshot(stream, PlaybackTraceLog.nowNs(), false);
+            } catch (Throwable ignored) { }
             return skipped;
         }
     }
