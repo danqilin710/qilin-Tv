@@ -19,11 +19,11 @@ final class PlaybackSampleQueueProbe {
             Object wrapper = null;
             Object queueIndexValue = null;
             for (int depth = 0; depth < 4 && current != null; depth++) {
-                wrapper = readField(current, "sampleStreamWrapper");
-                queueIndexValue = readField(current, "sampleQueueIndex");
+                wrapper = readOptionalField(current, "sampleStreamWrapper");
+                queueIndexValue = readOptionalField(current, "sampleQueueIndex");
                 if (wrapper != null && queueIndexValue instanceof Integer) break;
-                Object next = readField(current, "stream");
-                if (next == current) break;
+                Object next = readOptionalField(current, "stream");
+                if (next == null || next == current) break;
                 current = next;
             }
             if (wrapper == null || !(queueIndexValue instanceof Integer)) {
@@ -79,6 +79,14 @@ final class PlaybackSampleQueueProbe {
             }
         } catch (Throwable ignored) {
             return Snapshot.unsupported("reflection_unavailable", sampledAtNs);
+        }
+    }
+
+    private static Object readOptionalField(Object target, String name) throws Exception {
+        try {
+            return readField(target, name);
+        } catch (NoSuchFieldException ignored) {
+            return null;
         }
     }
 
