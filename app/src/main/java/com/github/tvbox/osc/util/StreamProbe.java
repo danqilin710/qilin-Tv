@@ -674,6 +674,11 @@ public final class StreamProbe {
                 PlaybackPerfLog.log("shared_drain_response_close", closeStartedAt,
                         "taskId=" + drainTaskId + ",end=" + endReason + ",bytes=" + totalBytes
                                 + ",thread=" + PlaybackObservation.threadName());
+                PlaybackPerfLog.event("shared_drain_end",
+                        "taskId=" + drainTaskId + ",groupId=" + safeProbeField(probeGroupId)
+                                + ",end=" + endReason + ",bytes=" + totalBytes
+                                + ",lifecycleMs=" + Math.max(0L, (System.nanoTime() - drainSubmittedNs) / 1000000L)
+                                + ",thread=" + PlaybackObservation.threadName());
             }
         }
     }

@@ -78,6 +78,7 @@ public final class SharedHttpClients {
                     fetcherClient = base().newBuilder()
                             .connectTimeout(FETCHER_CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
                             .readTimeout(FETCHER_READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                            .eventListenerFactory(PlaybackHttpEventListener.FACTORY)
                             .build();
                 }
             }

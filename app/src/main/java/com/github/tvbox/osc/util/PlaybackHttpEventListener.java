@@ -57,7 +57,9 @@ public final class PlaybackHttpEventListener extends EventListener {
         long d = connectStartedNs == 0L ? 0L : System.nanoTime() - connectStartedNs; emit("connect_end", d, "protocol=" + protocol);
     }
     @Override public void connectionAcquired(Call call, Connection connection) {
-        emit("connection_acquired", 0L, "protocol=" + (connection == null ? "unknown" : connection.protocol()));
+        emit("connection_acquired", 0L,
+                "protocol=" + (connection == null ? "unknown" : connection.protocol())
+                        + ",connectionReused=" + (connectStartedNs == 0L));
     }
     @Override public void requestHeadersStart(Call call) { phaseStartedNs = System.nanoTime(); emit("request_headers_start", 0L, ""); }
     @Override public void requestHeadersEnd(Call call, Request request) {
