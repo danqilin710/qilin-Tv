@@ -163,7 +163,14 @@ public final class QualityEventStore {
     }
 
     private static String safeLogValue(String value) {
-        return value == null ? "-" : value.replace(' ', '_');
+        if (value == null) return "-";
+        String safe = value.trim();
+        if (safe.regionMatches(true, 0, "http://", 0, 7)
+                || safe.regionMatches(true, 0, "https://", 0, 8)) {
+            return "url_key_redacted";
+        }
+        safe = safe.replaceAll("[^A-Za-z0-9_.:-]", "_");
+        return safe.length() > 80 ? safe.substring(0, 80) : safe;
     }
 
     private static String safeToken(String value) {
