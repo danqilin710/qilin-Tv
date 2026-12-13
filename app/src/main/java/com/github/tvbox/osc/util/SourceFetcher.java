@@ -60,7 +60,11 @@ public final class SourceFetcher {
                 if (sp == null || isCancelled(cancelled)) return Collections.emptyList();
                 String json = sp.searchContent(keyword, false);
                 AbsXml data = parseJson(json, sourceBean.getKey());
-                return extractVideos(data);
+                List<Movie.Video> videos = extractVideos(data);
+                QualityEventStore.record(videos.isEmpty() ? QualityEventStore.SEARCH_FAILURE : QualityEventStore.SEARCH_SUCCESS,
+                        sourceBean.getKey(), null, videos.isEmpty() ? "FAILURE" : "SUCCESS",
+                        videos.isEmpty() ? "empty_or_parse_error" : "search_result", 0);
+                return videos;
             } else if (type == 0 || type == 1 || type == 4) {
                 HttpUrl parsed = HttpUrl.parse(sourceBean.getApi());
                 if (parsed == null) return Collections.emptyList();
@@ -73,18 +77,28 @@ public final class SourceFetcher {
                 }
                 String body = getString(ub.build(), cancelled);
                 if (TextUtils.isEmpty(body)) {
-                    if (!isCancelled(cancelled)) SiteQualityStore.recordSearchFailure(sourceBean.getKey());
+                    if (!isCancelled(cancelled)) {
+                        SiteQualityStore.recordSearchFailure(sourceBean.getKey());
+                        QualityEventStore.record(QualityEventStore.SEARCH_FAILURE, sourceBean.getKey(), null,
+                                "FAILURE", "empty_response", 0);
+                    }
                     return Collections.emptyList();
                 }
                 SiteQualityStore.recordSearchSuccess(sourceBean.getKey());
                 AbsXml data = (type == 0)
                         ? parseXml(body, sourceBean.getKey())
                         : parseJson(body, sourceBean.getKey());
-                return extractVideos(data);
+                List<Movie.Video> videos = extractVideos(data);
+                QualityEventStore.record(videos.isEmpty() ? QualityEventStore.SEARCH_FAILURE : QualityEventStore.SEARCH_SUCCESS,
+                        sourceBean.getKey(), null, videos.isEmpty() ? "FAILURE" : "SUCCESS",
+                        videos.isEmpty() ? "parse_or_empty_result" : "search_result", 0);
+                return videos;
             }
         } catch (Throwable ignored) {
             if (!isCancelled(cancelled)) {
                 SiteQualityStore.recordSearchFailure(sourceBean.getKey());
+                QualityEventStore.record(QualityEventStore.SEARCH_FAILURE, sourceBean.getKey(), null,
+                        "FAILURE", "request_or_parse_error", 0);
             }
         }
         return Collections.emptyList();
@@ -149,6 +163,9 @@ public final class SourceFetcher {
                 String json = sp.detailContent(ids);
                 AbsXml data = parseJson(json, sourceBean.getKey());
                 List<Movie.Video> list = extractVideos(data);
+                QualityEventStore.record(list.isEmpty() ? QualityEventStore.DETAIL_FAILURE : QualityEventStore.DETAIL_SUCCESS,
+                        sourceBean.getKey(), null, list.isEmpty() ? "FAILURE" : "SUCCESS",
+                        list.isEmpty() ? "empty_or_parse_error" : "detail_result", 0);
                 return list.isEmpty() ? null : list.get(0);
             } else if (type == 0 || type == 1 || type == 4) {
                 HttpUrl parsed = HttpUrl.parse(sourceBean.getApi());
@@ -161,7 +178,11 @@ public final class SourceFetcher {
                 }
                 String body = getString(ub.build(), cancelled);
                 if (TextUtils.isEmpty(body)) {
-                    if (!isCancelled(cancelled)) SiteQualityStore.recordSearchFailure(sourceBean.getKey());
+                    if (!isCancelled(cancelled)) {
+                        SiteQualityStore.recordSearchFailure(sourceBean.getKey());
+                        QualityEventStore.record(QualityEventStore.DETAIL_FAILURE, sourceBean.getKey(), null,
+                                "FAILURE", "empty_response", 0);
+                    }
                     return null;
                 }
                 SiteQualityStore.recordSearchSuccess(sourceBean.getKey());
@@ -169,11 +190,16 @@ public final class SourceFetcher {
                         ? parseXml(body, sourceBean.getKey())
                         : parseJson(body, sourceBean.getKey());
                 List<Movie.Video> list = extractVideos(data);
+                QualityEventStore.record(list.isEmpty() ? QualityEventStore.DETAIL_FAILURE : QualityEventStore.DETAIL_SUCCESS,
+                        sourceBean.getKey(), null, list.isEmpty() ? "FAILURE" : "SUCCESS",
+                        list.isEmpty() ? "parse_or_empty_detail" : "detail_result", 0);
                 return list.isEmpty() ? null : list.get(0);
             }
         } catch (Throwable ignored) {
             if (!isCancelled(cancelled)) {
                 SiteQualityStore.recordSearchFailure(sourceBean.getKey());
+                QualityEventStore.record(QualityEventStore.DETAIL_FAILURE, sourceBean.getKey(), null,
+                        "FAILURE", "request_or_parse_error", 0);
             }
         }
         return null;
