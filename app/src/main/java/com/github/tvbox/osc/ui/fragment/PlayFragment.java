@@ -273,6 +273,12 @@ public class PlayFragment extends BaseLazyFragment {
                 } else if (msg.what == MSG_BLACK_SCREEN_CHECK) {
                     onBlackScreenCheck();
                 } else if (msg.what == MSG_STABLE_PLAY) {
+                    if (mVodInfo != null) {
+                        com.github.tvbox.osc.util.QualityEventStore.record(
+                                com.github.tvbox.osc.util.QualityEventStore.PLAYBACK_STABLE, sourceKey,
+                                mVodInfo.playFlag == null ? null : SiteQualityStore.lineKey(sourceKey, mVodInfo.playFlag),
+                                "SUCCESS", "stable_10s", STABLE_PLAY_MS);
+                    }
                     triedFlags.clear();
                     autoRetryCount = 0;
                     onStablePlayReached();
@@ -1456,6 +1462,9 @@ public class PlayFragment extends BaseLazyFragment {
         if (playRequestAt > 0) PlaybackPerfLog.log("play_request_to_first_frame", playRequestAt, "");
         SiteQualityStore.recordSuccess(sourceKey, cost);
         SiteQualityStore.recordSuccess(SiteQualityStore.lineKey(sourceKey, mVodInfo.playFlag), cost);
+        com.github.tvbox.osc.util.QualityEventStore.record(
+                com.github.tvbox.osc.util.QualityEventStore.PLAYBACK_FIRST_FRAME, sourceKey,
+                SiteQualityStore.lineKey(sourceKey, mVodInfo.playFlag), "SUCCESS", "first_frame", cost);
         mHandler.removeMessages(MSG_BLACK_SCREEN_CHECK);
         mHandler.sendEmptyMessageDelayed(MSG_BLACK_SCREEN_CHECK, BLACK_SCREEN_CHECK_MS);
         mHandler.removeMessages(MSG_STABLE_PLAY);
@@ -1564,6 +1573,10 @@ public class PlayFragment extends BaseLazyFragment {
     }
 
     private void recordFailure() {
+        com.github.tvbox.osc.util.QualityEventStore.record(
+                com.github.tvbox.osc.util.QualityEventStore.PLAYBACK_FAILURE, sourceKey,
+                mVodInfo == null || mVodInfo.playFlag == null ? null : SiteQualityStore.lineKey(sourceKey, mVodInfo.playFlag),
+                "FAILURE", "playback_retry_exhausted", 0);
         SiteQualityStore.recordFailure(sourceKey);
         if (mVodInfo != null) {
             if (mVodInfo.name != null) {
@@ -1685,6 +1698,9 @@ public class PlayFragment extends BaseLazyFragment {
         mHandler.removeMessages(MSG_SITE_TIMEOUT);
         failoverCandidate = null;
         if (!timeout && video != null && switchToSite(c, video)) return;
+        com.github.tvbox.osc.util.QualityEventStore.record(
+                com.github.tvbox.osc.util.QualityEventStore.DETAIL_FAILURE, c.sourceKey, null,
+                "FAILURE", timeout ? "detail_timeout" : "detail_or_switch_failed", 0);
         SiteQualityStore.recordFailure(c.sourceKey);
         if (!tryNextSite()) showFailoverExhausted();
     }
