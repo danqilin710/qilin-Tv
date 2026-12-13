@@ -10,7 +10,7 @@
 
 | Boundary | Class / method | Observation |
 |---|---|---|
-| Network supply | `WarmMediaDataSource.read/close`, shared segment stream | Existing request, read, byte and close events |
+| Network supply | `WarmMediaDataSource.open/read/close`, `PlaybackHttpEventListener`, shared segment stream | DataSource `uriHash` and OkHttp `urlHash` now use the same SHA-256 prefix; both expose the same `PlaybackTraceLog.nowNs()` monotonic timebase. Pair `request` with HTTP `requestId` by fingerprint and the `openStartedNs` → `data_open_end` interval containing `callStartedNs`. |
 | Extractor production | `MyBundledHlsMediaChunkExtractor.TracingTrackOutput.sampleMetadata` | Existing sample submission event; now also records latest produced media time by track type |
 | Sample consumption | `SampleStream.readData/skipData` | Added transparent downstream stream decorator |
 | Queue lead | latest produced timestamp minus latest consumed timestamp | Added `producerLeadUsEstimate`; not an exact SampleQueue depth |
@@ -25,6 +25,13 @@
 4. Aggregate SampleStream read results and renderer-call timings on the playback thread; emit at most one summary per second per audio/video renderer.
 5. Delegate renderer lifecycle, capabilities, stream state, messages and MediaClock unchanged.
 6. Never log URLs, titles, source names, headers, payloads, or user/device identifiers.
+
+## Request-to-HTTP correlation
+
+- `WarmMediaDataSource` assigns a per-open `request` ID and logs `uriHash` using the same SHA-256 prefix as OkHttp's `urlHash`.
+- `PlaybackHttpEventListener` records `callStartedNs` and absolute `elapsedNs` using `PlaybackTraceLog.nowNs()`, matching the `elapsedNs` timebase used by data-source events.
+- For each data-source open, associate the HTTP `requestId` whose `urlHash` matches and whose `callStartedNs` falls between that request's `openStartedNs` and `data_open_end` timestamp. This closes the ordinary one-open/one-call mapping without logging URLs.
+- If the same URL is opened concurrently or causes multiple HTTP calls (for example redirects/retries), retain all candidates and use call ordering plus `callEnd`/`callFailed`; do not force a false one-to-one match.
 
 ## Measurement limits
 

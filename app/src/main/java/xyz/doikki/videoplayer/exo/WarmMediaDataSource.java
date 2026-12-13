@@ -14,6 +14,7 @@ import androidx.media3.datasource.TransferListener;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.PlaybackPerfLog;
+import com.github.tvbox.osc.util.PlaybackObservation;
 import com.github.tvbox.osc.util.PlaybackTraceLog;
 import com.github.tvbox.osc.util.hls.HlsAdRules;
 import com.github.tvbox.osc.util.hls.PlaylistFilter;
@@ -123,11 +124,12 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
     private long openInternal(String url, boolean isFullRequest, @Nullable DataSpec dataSpec) throws HttpDataSourceException {
         this.requestId = REQUEST_IDS.incrementAndGet();
         this.openStartedNs = PlaybackTraceLog.nowNs();
-        this.requestUriHash = Integer.toHexString(url == null ? 0 : url.hashCode());
+        this.requestUriHash = PlaybackObservation.hashUrl(url);
         this.readSequence = 0;
         PlaybackTraceLog.event("data_open_start",
                 "request=" + requestId
                         + " uriHash=" + requestUriHash
+                        + " openStartedNs=" + openStartedNs
                         + " position=" + (dataSpec == null ? -1 : dataSpec.position)
                         + " length=" + (dataSpec == null ? C.LENGTH_UNSET : dataSpec.length)
                         + " method=" + (dataSpec == null ? -1 : dataSpec.httpMethod));
