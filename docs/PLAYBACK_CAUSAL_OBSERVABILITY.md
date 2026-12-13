@@ -13,7 +13,8 @@
 | Network supply | `WarmMediaDataSource.open/read/close`, `PlaybackHttpEventListener`, shared segment stream | DataSource `uriHash` and OkHttp `urlHash` now use the same SHA-256 prefix; both expose the same `PlaybackTraceLog.nowNs()` monotonic timebase. Pair `request` with HTTP `requestId` by fingerprint and the `openStartedNs` → `data_open_end` interval containing `callStartedNs`. |
 | Extractor production | `MyBundledHlsMediaChunkExtractor.TracingTrackOutput.sampleMetadata` | Existing sample submission event; now also records latest produced media time by track type |
 | Sample consumption | `SampleStream.readData/skipData` | Added transparent downstream stream decorator |
-| Queue lead | latest produced timestamp minus latest consumed timestamp | Added `producerLeadUsEstimate`; not an exact SampleQueue depth |
+| Queue lead | latest produced timestamp minus latest consumed timestamp | `producerLeadUsEstimate` remains an estimate; it is not used as queue depth |
+| Actual HLS queue | Media3 `SampleQueue` read/write indices and unread timestamp window | `PlaybackSampleQueueProbe` snapshots the real queue after renderer reads (at most every 100 ms, plus every empty read); reports `writeIndex - readIndex`, unread timestamp min/max span, and probe support status |
 | Renderer progress | `Renderer.render`, `getReadingPositionUs`, `getMediaClock` | Added one-second `renderer_window` summaries |
 | Decoder/output symptoms | AnalyticsListener decoder lifecycle, video processing offsets/drops, audio underruns, first frame and player state | Existing events retained and correlated by session/time |
 
@@ -23,8 +24,9 @@
 2. Decorate the renderer arrays returned by the currently selected factory: both Media3 default and NextLib 0.7.1 paths are covered.
 3. Wrap each renderer's incoming SampleStream. Forward every method argument and return value unchanged.
 4. Aggregate SampleStream read results and renderer-call timings on the playback thread; emit at most one summary per second per audio/video renderer.
-5. Delegate renderer lifecycle, capabilities, stream state, messages and MediaClock unchanged.
-6. Never log URLs, titles, source names, headers, payloads, or user/device identifiers.
+5. Read the actual HLS `SampleQueue` behind `HlsSampleStream` without changing it. Capture indices and unread sample timestamps under the queue monitor; probe every 100 ms and immediately after `RESULT_NOTHING_READ`.
+6. Delegate renderer lifecycle, capabilities, stream state, messages and MediaClock unchanged.
+7. Never log URLs, titles, source names, headers, payloads, or user/device identifiers.
 
 ## Request-to-HTTP correlation
 
@@ -35,8 +37,10 @@
 
 ## Measurement limits
 
-- Media3 1.3.1 exposes SampleQueue read/write indices inside its implementation. This patch does not fork SampleQueue, so it does not claim an exact queued-sample count.
-- `producerLeadUsEstimate` compares the latest upstream and downstream media timestamps by track type. Timestamp discontinuities, multiple streams of one type, seeks and reordered samples can affect it.
+- The queue sample count is an actual point-in-time count: `getWriteIndex() - getReadIndex()`. It is sampled after renderer reads, every 100 ms at most, and on every empty read; it is not a per-commit event stream.
+- The HLS probe resolves `HlsSampleStream.sampleQueueIndex` to the corresponding `HlsSampleStreamWrapper.sampleQueues` entry. Private timestamp-window fields are read reflectively and kept by the app's R8 rules. Unsupported stream implementations are explicitly reported rather than replaced with an estimate.
+- `queueRemainingDurationUs` is the max-minus-min presentation timestamp span among unread samples at the snapshot. It is a queue timestamp span, not wall-clock buffered-ahead time; discontinuities and non-monotonic timestamps must be inspected alongside first/last timestamps.
+- `producerLeadUsEstimate` compares the latest upstream and downstream media timestamps by track type. Timestamp discontinuities, multiple streams of one type, seeks and reordered samples can affect it. The actual queue count and unread timestamp span are separate measurements.
 - A SampleStream read means a sample was handed to the renderer, not proof that a decoder accepted or completed it.
 - Exact per-buffer decoder input/output timing requires renderer-specific hooks or a maintained Media3/NextLib source fork. This observation-only patch deliberately avoids replacing decoder implementations or changing codec selection. Existing decoder lifecycle, video processing offsets, dropped-frame events, audio underruns, renderer progress and media clock are used for downstream correlation.
 
