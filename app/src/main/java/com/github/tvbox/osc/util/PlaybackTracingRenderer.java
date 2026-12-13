@@ -165,6 +165,12 @@ public final class PlaybackTracingRenderer implements Renderer {
         queueMinRemainingSamples = -1;
         emptyReadQueueSamplesMin = -1;
         queueProbeCount = emptyReadCountWithQueueSnapshot = 0L;
+        lastQueueProbeNs = queueSnapshotNs = 0L;
+        queueProbeSupported = false;
+        queueProbeStatus = "not_sampled";
+        queueReadIndex = queueWriteIndex = queueRemainingSamples = -1;
+        queueFirstUnreadTimeUs = queueLastUnreadTimeUs = C.TIME_UNSET;
+        queueRemainingDurationUs = C.TIME_UNSET;
     }
 
     private void recordRead(int result, DecoderInputBuffer buffer, long costNs, SampleStream stream) {
