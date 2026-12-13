@@ -7,6 +7,7 @@ import static okhttp3.ConnectionSpec.RESTRICTED_TLS;
 import com.github.catvod.net.SSLCompat;
 import com.github.tvbox.osc.base.App;
 import com.github.tvbox.osc.util.net.FakeIpFallbackInterceptor;
+import com.github.tvbox.osc.util.PlaybackHttpEventListener;
 import com.github.tvbox.osc.util.net.PublicNetworkDns;
 
 import com.lzy.okgo.OkGo;
@@ -71,6 +72,7 @@ public class OkGoHelper {
         builder.addInterceptor(loggingInterceptor);
         builder.addInterceptor(new FakeIpFallbackInterceptor(getPublicNetworkDns()));
         builder.connectionSpecs(getConnectionSpec());
+        builder.eventListenerFactory(PlaybackHttpEventListener.FACTORY);
         builder.retryOnConnectionFailure(true);
         builder.followRedirects(true);
         builder.followSslRedirects(true);

@@ -43,7 +43,7 @@ public final class PlaybackPerfLog {
         // Playback diagnostics are intentionally silent in host-side unit
         // tests; on-device builds retain the existing Logcat output.
         if (ANDROID_RUNTIME) {
-            Log.d(TAG, message);
+            Log.d(TAG, message + " thread=" + Thread.currentThread().getName() + " tid=" + Thread.currentThread().getId());
         }
     }
 

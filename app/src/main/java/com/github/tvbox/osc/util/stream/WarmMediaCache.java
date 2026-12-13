@@ -172,7 +172,8 @@ public final class WarmMediaCache {
         if (url == null || url.isEmpty() || stream == null) return;
         ActiveFlow flow = new ActiveFlow(url, probeGroupId, stream, call, clock.nowMs());
         ActiveFlow old = activeFlows.put(url, flow);
-        PlaybackPerfLog.event("shared_stream_registered", "active=true");
+        PlaybackPerfLog.event("shared_stream_registered", "active=true,flowId=" + stream.getFlowId()
+                + ",groupId=" + (probeGroupId == null ? "-" : probeGroupId));
         if (old != null && old.stream != stream) {
             abortFlow(old);
         }
@@ -188,7 +189,10 @@ public final class WarmMediaCache {
             abortFlow(flow);
             return null;
         }
-        PlaybackPerfLog.event("shared_stream_lookup", "hit=true");
+        PlaybackPerfLog.event("shared_stream_lookup", "hit=true,flowId=" + flow.stream.getFlowId()
+                + ",groupId=" + (flow.probeGroupId == null ? "-" : flow.probeGroupId)
+                + ",ageMs=" + Math.max(0L, clock.nowMs() - flow.createdAt)
+                + ",readyBytes=" + flow.stream.getTotalWritten());
         return flow.stream;
     }
 

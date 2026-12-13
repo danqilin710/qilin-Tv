@@ -93,10 +93,12 @@ public final class StreamProbe {
     private static final class CacheEntry {
         final Result result;
         final long expireAt;
+        final long createdAt;
 
-        CacheEntry(Result result, long expireAt) {
+        CacheEntry(Result result, long expireAt, long createdAt) {
             this.result = result;
             this.expireAt = expireAt;
+            this.createdAt = createdAt;
         }
     }
 
@@ -141,7 +143,8 @@ public final class StreamProbe {
                 public void rejectedExecution(Runnable task, ThreadPoolExecutor executor) {
                     // Observe bounded-queue backpressure without changing CallerRunsPolicy semantics.
                     PlaybackPerfLog.event("shared_drain_backpressure",
-                            "active=" + executor.getActiveCount()
+                            "thread=" + PlaybackObservation.threadName()
+                                    + ",active=" + executor.getActiveCount()
                                     + ",queued=" + executor.getQueue().size()
                                     + ",queueCapacity=" + DRAIN_QUEUE_CAPACITY
                                     + ",shutdown=" + executor.isShutdown());
@@ -150,6 +153,11 @@ public final class StreamProbe {
             });
 
     private StreamProbe() {
+    }
+
+    private static String safeProbeField(String value) {
+        if (value == null || value.isEmpty()) return "-";
+        return value.replaceAll("[^A-Za-z0-9_.:-]", "_");
     }
 
     private static OkHttpClient httpClient() {
@@ -201,20 +209,42 @@ public final class StreamProbe {
         }
 
         // LIGHT 模式命中缓存直接返回；WARM_SHARE 模式若缓存已失效或未预热则继续预热
+        final String probeTaskId = PlaybackObservation.newId("probe");
+        final String urlHash = PlaybackObservation.hashUrl(trimmed);
+        final long probeStartedNs = System.nanoTime();
+        PlaybackPerfLog.event("probe_call_start", "taskId=" + probeTaskId
+                + ",groupId=" + safeProbeField(probeGroupId)
+                + ",sourceKey=" + safeProbeField(sourceKey)
+                + ",urlHash=" + urlHash
+                + ",mode=" + mode
+                + ",thread=" + PlaybackObservation.threadName());
         long now = System.currentTimeMillis();
         CacheEntry cached = CACHE.get(trimmed);
         if (cached != null && cached.expireAt > now) {
+            long cacheAgeMs = Math.max(0L, now - cached.createdAt);
             if (mode == ProbeMode.LIGHT || !cached.result.isPlayable()) {
-                PlaybackPerfLog.event("probe_cache", "hit");
+                PlaybackPerfLog.event("probe_cache", "taskId=" + probeTaskId
+                        + ",cacheHit=true,cacheAgeMs=" + cacheAgeMs + ",urlHash=" + urlHash);
+                PlaybackPerfLog.event("probe_call_end", "taskId=" + probeTaskId
+                        + ",cacheHit=true,status=" + cached.result.status
+                        + ",resultLatencyMs=" + cached.result.latencyMs
+                        + ",elapsedMs=" + Math.max(0L, (System.nanoTime() - probeStartedNs) / 1000000L));
                 return cached.result;
             }
             if (WarmMediaCache.get().getWarmed(trimmed, false) != null) {
-                PlaybackPerfLog.event("probe_cache", "hit_warmed");
+                PlaybackPerfLog.event("probe_cache", "taskId=" + probeTaskId
+                        + ",cacheHit=true,cacheAgeMs=" + cacheAgeMs + ",warmed=true,urlHash=" + urlHash);
+                PlaybackPerfLog.event("probe_call_end", "taskId=" + probeTaskId
+                        + ",cacheHit=true,status=" + cached.result.status
+                        + ",resultLatencyMs=" + cached.result.latencyMs
+                        + ",elapsedMs=" + Math.max(0L, (System.nanoTime() - probeStartedNs) / 1000000L));
                 return cached.result;
             }
-            PlaybackPerfLog.event("probe_cache", "hit_without_warm_reprobe");
+            PlaybackPerfLog.event("probe_cache", "taskId=" + probeTaskId
+                    + ",cacheHit=false,reason=warm_missing,cacheAgeMs=" + cacheAgeMs + ",urlHash=" + urlHash);
         } else {
-            PlaybackPerfLog.event("probe_cache", "miss");
+            PlaybackPerfLog.event("probe_cache", "taskId=" + probeTaskId
+                    + ",cacheHit=false,reason=miss,urlHash=" + urlHash);
         }
 
         long start = System.currentTimeMillis();
@@ -225,6 +255,11 @@ public final class StreamProbe {
         if (cancelled == null || !cancelled.get()) {
             putCache(trimmed, res);
         }
+        PlaybackPerfLog.event("probe_call_end", "taskId=" + probeTaskId
+                + ",cacheHit=false,status=" + res.status
+                + ",resultLatencyMs=" + res.latencyMs
+                + ",elapsedMs=" + Math.max(0L, (System.nanoTime() - probeStartedNs) / 1000000L)
+                + ",urlHash=" + urlHash);
         return res;
     }
 
@@ -442,7 +477,7 @@ public final class StreamProbe {
             final long contentLength = body.contentLength();
             final InputStream is = body.byteStream();
 
-            final SharedSegmentStream shared = new SharedSegmentStream(firstSeg.url, finalUrl, contentType, contentLength);
+            final SharedSegmentStream shared = new SharedSegmentStream(firstSeg.url, finalUrl, contentType, contentLength, probeGroupId);
             shared.setCancelHook(call::cancel);
             WarmMediaCache.get().registerShared(firstSeg.url, probeGroupId, shared, call);
 
@@ -525,21 +560,36 @@ public final class StreamProbe {
                 WarmMediaCache.get().unregisterShared(firstSeg.url, shared);
             } else {
                 // 后台继续补完该首片，播放器可立即通过 SharedSegmentStream 接管
-                long drainSubmittedAt = System.currentTimeMillis();
+                final String drainTaskId = PlaybackObservation.newId("drain");
+                final long drainSubmittedNs = System.nanoTime();
+                PlaybackPerfLog.event("shared_drain_submit",
+                        "taskId=" + drainTaskId
+                                + ",groupId=" + safeProbeField(probeGroupId)
+                                + ",urlHash=" + PlaybackObservation.hashUrl(firstSeg.url)
+                                + ",active=" + DRAIN_POOL.getActiveCount()
+                                + ",queued=" + DRAIN_POOL.getQueue().size()
+                                + ",thread=" + PlaybackObservation.threadName());
                 DRAIN_POOL.execute(() -> {
-                    long queueWaitMs = Math.max(0L, System.currentTimeMillis() - drainSubmittedAt);
+                    long queueWaitMs = Math.max(0L, (System.nanoTime() - drainSubmittedNs) / 1000000L);
                     PlaybackPerfLog.event("shared_drain_start",
-                            "queueWaitMs=" + queueWaitMs
+                            "taskId=" + drainTaskId
+                                    + ",groupId=" + safeProbeField(probeGroupId)
+                                    + ",queueWaitMs=" + queueWaitMs
                                     + ",active=" + DRAIN_POOL.getActiveCount()
-                                    + ",queued=" + DRAIN_POOL.getQueue().size());
-                    drainSharedStream(firstSeg.url, finalUrl, contentType, resp, is, shared);
+                                    + ",queued=" + DRAIN_POOL.getQueue().size()
+                                    + ",thread=" + PlaybackObservation.threadName());
+                    drainSharedStream(drainTaskId, probeGroupId, drainSubmittedNs,
+                            firstSeg.url, finalUrl, contentType, resp, is, shared);
                 });
                 // Set only after execute returns: if CallerRunsPolicy applies, the
-                // response has already been drained/closed on this caller thread.
+                // response may already have been drained and closed on this caller thread.
                 handoffToBackground = true;
-                PlaybackPerfLog.event("shared_drain_submitted",
-                        "active=" + DRAIN_POOL.getActiveCount()
-                                + ",queued=" + DRAIN_POOL.getQueue().size());
+                PlaybackPerfLog.event("shared_drain_execute_return",
+                        "taskId=" + drainTaskId
+                                + ",elapsedMs=" + Math.max(0L, (System.nanoTime() - drainSubmittedNs) / 1000000L)
+                                + ",active=" + DRAIN_POOL.getActiveCount()
+                                + ",queued=" + DRAIN_POOL.getQueue().size()
+                                + ",thread=" + PlaybackObservation.threadName());
             }
 
             return new Result(Status.PLAYABLE, System.currentTimeMillis() - startMs, "ok", null,
@@ -554,7 +604,8 @@ public final class StreamProbe {
         }
     }
 
-    private static void drainSharedStream(String url, String finalUrl, String contentType,
+    private static void drainSharedStream(String drainTaskId, String probeGroupId, long drainSubmittedNs,
+                                          String url, String finalUrl, String contentType,
                                           Response resp, InputStream is, SharedSegmentStream shared) {
         final long drainStartedNanos = System.nanoTime();
         long firstByteMs = -1L;
@@ -587,7 +638,9 @@ public final class StreamProbe {
                     if (firstByteMs < 0L) {
                         firstByteMs = Math.max(0L, (System.nanoTime() - drainStartedNanos) / 1000000L);
                         PlaybackPerfLog.event("shared_drain_first_byte",
-                                "elapsedMs=" + firstByteMs + ",bytes=" + n);
+                                "taskId=" + drainTaskId + ",groupId=" + safeProbeField(probeGroupId)
+                                        + ",elapsedMs=" + firstByteMs + ",bytes=" + n
+                                        + ",thread=" + PlaybackObservation.threadName());
                     }
                     totalBytes += n;
                     if (!shared.write(buf, 0, n)) {
@@ -602,7 +655,11 @@ public final class StreamProbe {
         } finally {
             WarmMediaCache.get().unregisterShared(url, shared);
             PlaybackPerfLog.event("shared_drain_read_summary",
-                    "bytes=" + totalBytes
+                    "taskId=" + drainTaskId + ",groupId=" + safeProbeField(probeGroupId)
+                            + ",wallMs=" + Math.max(0L, (System.nanoTime() - drainStartedNanos) / 1000000L)
+                            + ",submitToEndMs=" + Math.max(0L, (System.nanoTime() - drainSubmittedNs) / 1000000L)
+                            + ",thread=" + PlaybackObservation.threadName()
+                            + ",bytes=" + totalBytes
                             + ",calls=" + readCalls
                             + ",readMs=" + totalReadMs
                             + ",maxReadMs=" + maxReadMs
@@ -615,7 +672,8 @@ public final class StreamProbe {
             } catch (Throwable ignored) {
             } finally {
                 PlaybackPerfLog.log("shared_drain_response_close", closeStartedAt,
-                        "end=" + endReason + ",bytes=" + totalBytes);
+                        "taskId=" + drainTaskId + ",end=" + endReason + ",bytes=" + totalBytes
+                                + ",thread=" + PlaybackObservation.threadName());
             }
         }
     }
@@ -858,7 +916,8 @@ public final class StreamProbe {
             CACHE.clear();
         }
         long ttl = res.isPlayable() ? CACHE_TTL_PLAYABLE_MS : CACHE_TTL_FAILED_MS;
-        CACHE.put(url, new CacheEntry(res, System.currentTimeMillis() + ttl));
+        long now = System.currentTimeMillis();
+        CACHE.put(url, new CacheEntry(res, now + ttl, now));
     }
 
     public static void clearCache() {

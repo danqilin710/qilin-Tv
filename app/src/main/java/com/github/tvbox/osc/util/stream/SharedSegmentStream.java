@@ -1,6 +1,7 @@
 package com.github.tvbox.osc.util.stream;
 
 import com.github.tvbox.osc.util.PlaybackPerfLog;
+import com.github.tvbox.osc.util.PlaybackObservation;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -25,6 +26,8 @@ public final class SharedSegmentStream {
 
     private final String url;
     private final String finalUrl;
+    private final String flowId;
+    private final String probeGroupId;
     private final String contentType;
     private final long contentLength;
     private final int idleLimit;
@@ -43,19 +46,42 @@ public final class SharedSegmentStream {
     private boolean failed = false;
     private Throwable failureCause = null;
     private Runnable cancelHook = null;
+    private long producerLockWaitNs = 0L;
+    private long producerCopyNs = 0L;
+    private long producerWriteCount = 0L;
 
     public SharedSegmentStream(String url, String finalUrl, String contentType, long contentLength) {
-        this(url, finalUrl, contentType, contentLength, DEFAULT_IDLE_LIMIT, DEFAULT_ACTIVE_LIMIT);
+        this(url, finalUrl, contentType, contentLength, DEFAULT_IDLE_LIMIT, DEFAULT_ACTIVE_LIMIT, null);
+    }
+
+    public SharedSegmentStream(String url, String finalUrl, String contentType, long contentLength,
+                               String probeGroupId) {
+        this(url, finalUrl, contentType, contentLength, DEFAULT_IDLE_LIMIT, DEFAULT_ACTIVE_LIMIT, probeGroupId);
     }
 
     public SharedSegmentStream(String url, String finalUrl, String contentType, long contentLength,
                                int idleLimit, int activeLimit) {
+        this(url, finalUrl, contentType, contentLength, idleLimit, activeLimit, null);
+    }
+
+    public SharedSegmentStream(String url, String finalUrl, String contentType, long contentLength,
+                               int idleLimit, int activeLimit, String probeGroupId) {
         this.url = url;
         this.finalUrl = (finalUrl == null || finalUrl.isEmpty()) ? url : finalUrl;
         this.contentType = contentType == null ? "" : contentType;
         this.contentLength = contentLength;
         this.idleLimit = idleLimit;
         this.activeLimit = Math.max(idleLimit, activeLimit);
+        this.flowId = PlaybackObservation.newId("flow");
+        this.probeGroupId = probeGroupId;
+    }
+
+    public String getFlowId() {
+        return flowId;
+    }
+
+    public String getProbeGroupId() {
+        return probeGroupId;
     }
 
     public String getUrl() {
@@ -90,8 +116,10 @@ public final class SharedSegmentStream {
      */
     public boolean write(byte[] buf, int off, int len) {
         if (len <= 0) return true;
+        long lockStartedNs = System.nanoTime();
         lock.lock();
         try {
+            producerLockWaitNs += Math.max(0L, System.nanoTime() - lockStartedNs);
             if (completed || failed) return false;
             int limit = activeReaders > 0 ? activeLimit : idleLimit;
             if (totalWritten + len > limit) {
@@ -101,7 +129,10 @@ public final class SharedSegmentStream {
                 return false;
             }
             byte[] copy = new byte[len];
+            long copyStartedNs = System.nanoTime();
             System.arraycopy(buf, off, copy, 0, len);
+            producerCopyNs += Math.max(0L, System.nanoTime() - copyStartedNs);
+            producerWriteCount++;
             chunkOffsets.add(totalWritten);
             chunks.add(copy);
             totalWritten += len;
@@ -200,7 +231,9 @@ public final class SharedSegmentStream {
                 return null;
             }
             activeReaders++;
-            PlaybackPerfLog.event("shared_stream_reader_open", "readers=" + activeReaders + ",bytesReady=" + totalWritten);
+            PlaybackPerfLog.event("shared_stream_reader_open", "flowId=" + flowId
+                    + ",groupId=" + (probeGroupId == null ? "-" : probeGroupId)
+                    + ",readers=" + activeReaders + ",bytesReady=" + totalWritten);
             return new Reader();
         } finally {
             lock.unlock();
@@ -221,11 +254,18 @@ public final class SharedSegmentStream {
         private int readPos = 0;
         private int chunkIdx = 0;
         private boolean closed = false;
+        private long lockWaitNs = 0L;
+        private long conditionWaitNs = 0L;
+        private long copyNs = 0L;
+        private long bytesRead = 0L;
+        private long waitCount = 0L;
 
         public int read(byte[] dst, int off, int len) throws IOException {
             if (len == 0) return 0;
+            long lockStartedNs = System.nanoTime();
             lock.lock();
             try {
+                lockWaitNs += Math.max(0L, System.nanoTime() - lockStartedNs);
                 if (closed) return -1;
                 while (readPos >= totalWritten) {
                     if (completed) {
@@ -237,7 +277,13 @@ public final class SharedSegmentStream {
                                 : new IOException("shared stream error", failureCause);
                     }
                     try {
-                        dataAvailable.await();
+                        long waitStartedNs = System.nanoTime();
+                        waitCount++;
+                        try {
+                            dataAvailable.await();
+                        } finally {
+                            conditionWaitNs += Math.max(0L, System.nanoTime() - waitStartedNs);
+                        }
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                         throw new IOException("interrupted while reading shared stream", e);
@@ -250,8 +296,11 @@ public final class SharedSegmentStream {
                     int avail = completedBytes.length - readPos;
                     if (avail <= 0) return -1;
                     int toCopy = Math.min(len, avail);
+                    long copyStartedNs = System.nanoTime();
                     System.arraycopy(completedBytes, readPos, dst, off, toCopy);
+                    copyNs += Math.max(0L, System.nanoTime() - copyStartedNs);
                     readPos += toCopy;
+                    bytesRead += toCopy;
                     return toCopy;
                 }
 
@@ -266,8 +315,11 @@ public final class SharedSegmentStream {
                     }
                     int inChunk = readPos - cStart;
                     int toCopy = Math.min(len, cData.length - inChunk);
+                    long copyStartedNs = System.nanoTime();
                     System.arraycopy(cData, inChunk, dst, off, toCopy);
+                    copyNs += Math.max(0L, System.nanoTime() - copyStartedNs);
                     readPos += toCopy;
+                    bytesRead += toCopy;
                     if (readPos == cEnd) {
                         chunkIdx++;
                     }
@@ -281,16 +333,33 @@ public final class SharedSegmentStream {
 
         @Override
         public void close() {
+            boolean didClose = false;
             lock.lock();
             try {
-                if (closed) return;
-                closed = true;
-                if (activeReaders > 0) {
-                    activeReaders--;
+                if (!closed) {
+                    closed = true;
+                    didClose = true;
+                    if (activeReaders > 0) {
+                        activeReaders--;
+                    }
+                    dataAvailable.signalAll();
                 }
-                dataAvailable.signalAll();
             } finally {
                 lock.unlock();
+            }
+            if (didClose) {
+                PlaybackPerfLog.event("shared_stream_reader_summary",
+                        "flowId=" + flowId
+                                + ",groupId=" + (probeGroupId == null ? "-" : probeGroupId)
+                                + ",bytesRead=" + bytesRead
+                                + ",waitCount=" + waitCount
+                                + ",conditionWaitMs=" + (conditionWaitNs / 1000000L)
+                                + ",readerLockWaitMs=" + (lockWaitNs / 1000000L)
+                                + ",copyMs=" + (copyNs / 1000000L)
+                                + ",producerLockWaitMs=" + (producerLockWaitNs / 1000000L)
+                                + ",producerCopyMs=" + (producerCopyNs / 1000000L)
+                                + ",producerWrites=" + producerWriteCount
+                                + ",thread=" + PlaybackObservation.threadName());
             }
         }
     }

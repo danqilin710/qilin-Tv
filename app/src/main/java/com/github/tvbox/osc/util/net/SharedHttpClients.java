@@ -2,6 +2,7 @@ package com.github.tvbox.osc.util.net;
 
 import com.github.catvod.net.SSLCompat;
 import com.github.tvbox.osc.util.OkGoHelper;
+import com.github.tvbox.osc.util.PlaybackHttpEventListener;
 import com.lzy.okgo.https.HttpsUtils;
 
 import java.util.concurrent.TimeUnit;
@@ -62,6 +63,7 @@ public final class SharedHttpClients {
                     probeClient = base().newBuilder()
                             .connectTimeout(PROBE_CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
                             .readTimeout(PROBE_READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                            .eventListenerFactory(PlaybackHttpEventListener.FACTORY)
                             .build();
                 }
             }

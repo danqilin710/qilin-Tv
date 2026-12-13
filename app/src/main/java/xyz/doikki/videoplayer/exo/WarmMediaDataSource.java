@@ -81,6 +81,8 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
 
     // SHARED 模式状态
     private SharedSegmentStream.Reader sharedReader;
+    @Nullable
+    private SharedSegmentStream sharedFlow;
     private long sharedBytesDelivered = 0;
     private long requestId;
     private long readSequence;
@@ -137,6 +139,7 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
         this.memoryBytes = null;
         this.memoryPos = 0;
         this.sharedReader = null;
+        this.sharedFlow = null;
         this.sharedBytesDelivered = 0;
         this.responseCode = -1;
         this.responseHeaders = Collections.emptyMap();
@@ -171,12 +174,16 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
                 if (reader != null) {
                     if (dataSpec != null) transferInitializing(dataSpec);
                     this.sharedReader = reader;
+                    this.sharedFlow = flow;
                     this.mode = Mode.SHARED;
                     this.resolvedUri = parseUriOrFallback(flow.getFinalUrl(), dataSpec == null ? null : dataSpec.uri);
                     this.responseCode = 200;
                     this.responseHeaders = contentTypeHeader(flow.getContentType());
                     this.opened = true;
-                    PlaybackPerfLog.event("data_source_open", "request=" + requestId + ",mode=SHARED,readyBytes=" + flow.getTotalWritten());
+                    PlaybackPerfLog.event("data_source_open", "request=" + requestId + ",mode=SHARED,readyBytes=" + flow.getTotalWritten()
+                            + ",flowId=" + flow.getFlowId()
+                            + ",groupId=" + (flow.getProbeGroupId() == null ? "-" : flow.getProbeGroupId())
+                            + ",uriHash=" + requestUriHash);
                     if (dataSpec != null) transferStarted(dataSpec);
                     long sharedLength = flow.getContentLength() > 0 ? flow.getContentLength() : C.LENGTH_UNSET;
                     traceOpenEnd("SHARED", sharedLength);
@@ -266,6 +273,8 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
                     "request=" + requestId
                             + " seq=" + sequence
                             + " mode=" + mode
+                            + " flowId=" + (sharedFlow == null ? "-" : sharedFlow.getFlowId())
+                            + " groupId=" + (sharedFlow == null || sharedFlow.getProbeGroupId() == null ? "-" : sharedFlow.getProbeGroupId())
                             + " requested=" + length
                             + " returned=" + result
                             + " elapsedNs=" + elapsedNs
@@ -343,6 +352,8 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
                     "request=" + requestId
                             + " uriHash=" + requestUriHash
                             + " finalMode=" + mode
+                            + " flowId=" + (sharedFlow == null ? "-" : sharedFlow.getFlowId())
+                            + " groupId=" + (sharedFlow == null || sharedFlow.getProbeGroupId() == null ? "-" : sharedFlow.getProbeGroupId())
                             + " responseCode=" + responseCode
                             + " memoryBytes=" + memoryBytesDelivered
                             + " sharedBytes=" + sharedBytesDelivered
@@ -356,6 +367,7 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
                     + ",deliveredBytes=" + (memoryBytesDelivered + sharedBytesDelivered + delegateBytesDelivered)
                     + ",sharedFallback=" + sharedFallback);
             memoryBytes = null;
+            sharedFlow = null;
             mode = Mode.NONE;
             if (opened) {
                 opened = false;
