@@ -74,6 +74,7 @@ final class PlaybackSampleQueueProbe {
                     maxUs = Math.max(maxUs, timeUs);
                 }
                 long durationUs = maxUs >= minUs ? maxUs - minUs : -1L;
+                if (durationUs < 0L) durationUs = -1L;
                 return new Snapshot(true, "ok", readIndex, writeIndex, remaining,
                         minUs, maxUs, durationUs, sampledAtNs);
             }
