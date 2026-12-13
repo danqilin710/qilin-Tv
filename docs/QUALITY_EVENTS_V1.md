@@ -10,6 +10,7 @@
 - 旧 `site_quality` 键不删除、不清空、不重写、不迁移、不覆盖。
 - 不把旧的 `s/f/ms/cf/sf/coolUntil/searchCoolUntil` 反向伪造为新事件。
 - 新事件最多保留最近 2,000 条；超出时只裁剪新事件队列最旧记录。
+- `QualityStats` 按 Search / Detail / Probe / Playback 四个维度聚合；`QualityRepository.snapshot()` 提供旧评分与新统计的只读联合快照及样本置信度。
 - 新事件写入由单线程后台执行器异步持久化，避免在首帧/播放器回调线程同步写盘。
 - 事件持久化是辅助遥测；进程被强制终止时，最后一批尚未刷盘的事件可能丢失。
 
@@ -32,7 +33,7 @@
 |---|---|---|
 | Search | SEARCH_SUCCESS / SEARCH_FAILURE | SourceViewModel 普通搜索、快速搜索；SourceFetcher 搜索；Spider/HTTP 成功与异常路径 |
 | Detail | DETAIL_SUCCESS / DETAIL_FAILURE | SourceViewModel 详情请求；SourceFetcher 详情请求；PlayFragment 候选站点详情失败/超时 |
-| Probe | PROBE_SUCCESS / PROBE_FAILURE | SiteQualityStore 的探测写入接口，由 StreamProbe 与 DetailActivity 调用 |
+| Probe | PROBE_SUCCESS / PROBE_FAILURE | StreamProbe 每条实际探测线路一次；DetailActivity 每条详情页线路一次。旧 SiteQualityStore 记分仍按原路径执行。|
 | Probe | PROBE_UNVERIFIABLE / PROBE_CANCELLED | StreamProbe 无法验证、探测取消路径 |
 | Playback | PLAYBACK_FIRST_FRAME | PlayFragment 首帧回调 |
 | Playback | PLAYBACK_STABLE | PlayFragment 现有 10 秒稳定播放回调 |
@@ -51,6 +52,7 @@
 
 - 这是 v1.0 第一阶段的可运行落地，不等同于最终完整评分模型。
 - `eventId` 使用 UUID，但目前没有跨回调业务幂等键；重复回调仍可能形成多条独立事件。
+- 当前只有只读 `QualityRepository`，没有新 `QualityRanker`；新统计不会影响排序。
 - 搜索/详情大部分事件目前记录响应结果，耗时暂为 0；尚未统一覆盖所有解析阶段和网络阶段时延。
 - `PLAYBACK_BUFFER_STALL` 已预留，但尚未接入完整的卡顿开始/恢复状态机与累计时长。
 - 播放器网络、HLS manifest/segment、解码、渲染错误尚未全部映射为细分事件。
