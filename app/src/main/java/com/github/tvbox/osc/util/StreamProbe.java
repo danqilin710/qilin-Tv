@@ -269,7 +269,7 @@ public final class StreamProbe {
             Result r = probeUrl(url, null, sourceKey, mode, probeGroupId, cancelled);
             // A cancellation may arrive while the HTTP/HLS probe is in flight.
             // Convert that outcome to CANCELLED before the failure branch can account it.
-            if (cancelled != null && cancelled.get()) {
+            if (cancelled != null && cancelled.get() && !r.isPlayable()) {
                 QualityEventStore.record(QualityEventStore.PROBE_CANCELLED, sourceKey,
                         SiteQualityStore.lineKey(sourceKey, flag.name),
                         "CANCELLED", "probe_cancelled_in_flight", r.latencyMs);
