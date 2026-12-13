@@ -10,6 +10,9 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 与旧 site_quality 完全隔离的追加式质量事件存储。
@@ -20,6 +23,14 @@ public final class QualityEventStore {
     private static final int MAX_EVENTS = 2000;
     private static final Gson GSON = new Gson();
     private static final Type LIST_TYPE = new TypeToken<List<QualityEvent>>() {}.getType();
+    private static final ExecutorService WRITER = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "qilin-quality-events");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private static final AtomicBoolean WRITE_QUEUED = new AtomicBoolean(false);
+    private static final AtomicBoolean DIRTY = new AtomicBoolean(false);
+    private static List<QualityEvent> cache;
 
     public static final String SEARCH_SUCCESS = "SEARCH_SUCCESS";
     public static final String SEARCH_FAILURE = "SEARCH_FAILURE";
@@ -48,7 +59,9 @@ public final class QualityEventStore {
             if (events.size() > MAX_EVENTS) {
                 events = new ArrayList<>(events.subList(events.size() - MAX_EVENTS, events.size()));
             }
-            Hawk.put(KEY, GSON.toJson(events));
+            cache = events;
+            DIRTY.set(true);
+            scheduleWrite();
         } catch (Throwable ignored) {
             // 质量事件是辅助统计；存储异常不得影响搜索或播放。
         }
@@ -75,16 +88,42 @@ public final class QualityEventStore {
         return result;
     }
 
-    private static List<QualityEvent> load() {
+    private static synchronized List<QualityEvent> load() {
+        if (cache != null) return cache;
         try {
             String json = Hawk.get(KEY, "");
             if (json != null && !json.isEmpty()) {
                 List<QualityEvent> events = GSON.fromJson(json, LIST_TYPE);
-                if (events != null) return events;
+                if (events != null) {
+                    cache = events;
+                    return cache;
+                }
             }
         } catch (Throwable ignored) {
         }
-        return new ArrayList<>();
+        cache = new ArrayList<>();
+        return cache;
+    }
+
+    private static void scheduleWrite() {
+        if (!WRITE_QUEUED.compareAndSet(false, true)) return;
+        WRITER.execute(() -> {
+            try {
+                do {
+                    DIRTY.set(false);
+                    String json;
+                    synchronized (QualityEventStore.class) {
+                        json = GSON.toJson(load());
+                    }
+                    Hawk.put(KEY, json);
+                } while (DIRTY.get());
+            } catch (Throwable ignored) {
+                // Persistence is best-effort and must never block playback.
+            } finally {
+                WRITE_QUEUED.set(false);
+                if (DIRTY.get()) scheduleWrite();
+            }
+        });
     }
 
     private static String safeKey(String value) {
