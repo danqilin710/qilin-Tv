@@ -88,6 +88,18 @@ public final class QualityEventStore {
         return result;
     }
 
+    /** 读取指定站点或线路的四维统计；lineKey 为空时汇总该站点及其线路事件。 */
+    public static synchronized QualityStats statsFor(String sourceKey, String lineKey) {
+        QualityStats stats = new QualityStats();
+        if (sourceKey == null) return stats;
+        for (QualityEvent event : load()) {
+            if (event == null || !sourceKey.equals(event.sourceKey)) continue;
+            if (lineKey != null && !lineKey.equals(event.lineKey)) continue;
+            stats.add(event);
+        }
+        return stats;
+    }
+
     private static synchronized List<QualityEvent> load() {
         if (cache != null) return cache;
         try {
