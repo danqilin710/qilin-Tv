@@ -174,13 +174,16 @@ public final class PlaybackTracingRenderer implements Renderer {
     }
 
     private void recordRead(int result, DecoderInputBuffer buffer, long costNs, SampleStream stream) {
+        int previousReadResult = lastReadResult;
         lastReadResult = result;
         sampleReadMaxNs = Math.max(sampleReadMaxNs, costNs);
         long nowNs = PlaybackTraceLog.nowNs();
         if (lastReadNs != 0L) lastReadGapNs = Math.max(0L, nowNs - lastReadNs);
         lastReadNs = nowNs;
         if (result == C.RESULT_NOTHING_READ) emptyReads++;
-        if (result == C.RESULT_NOTHING_READ || lastQueueProbeNs == 0L
+        boolean firstEmptyReadInRun = result == C.RESULT_NOTHING_READ
+                && previousReadResult != C.RESULT_NOTHING_READ;
+        if (firstEmptyReadInRun || lastQueueProbeNs == 0L
                 || nowNs - lastQueueProbeNs >= QUEUE_PROBE_INTERVAL_NS) {
             PlaybackSampleQueueProbe.Snapshot snapshot = PlaybackSampleQueueProbe.capture(stream, nowNs);
             lastQueueProbeNs = nowNs;
