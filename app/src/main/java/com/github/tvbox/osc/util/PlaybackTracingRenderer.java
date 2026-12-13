@@ -1,0 +1,199 @@
+package com.github.tvbox.osc.util;
+
+import androidx.media3.common.C;
+import androidx.media3.common.Timeline;
+import androidx.media3.common.util.Clock;
+import androidx.media3.decoder.DecoderInputBuffer;
+import androidx.media3.exoplayer.ExoPlaybackException;
+import androidx.media3.exoplayer.FormatHolder;
+import androidx.media3.exoplayer.MediaClock;
+import androidx.media3.exoplayer.Renderer;
+import androidx.media3.exoplayer.RendererCapabilities;
+import androidx.media3.exoplayer.RendererConfiguration;
+import androidx.media3.exoplayer.analytics.PlayerId;
+import androidx.media3.exoplayer.source.MediaSource;
+import androidx.media3.exoplayer.source.SampleStream;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+
+/** Transparent renderer and SampleStream decorators for downstream playback observation. */
+public final class PlaybackTracingRenderer implements Renderer {
+    private static final long WINDOW_NS = 1_000_000_000L;
+    private final Renderer delegate;
+    private final int rendererIndex;
+    private final int trackType;
+    private final String rendererName;
+    private long windowStartNs;
+    private long renderCalls, renderTotalNs, renderMaxNs;
+    private long sampleReads, emptyReads, formatReads, eosReads, skippedSamples, sampleBytes;
+    private long sampleReadMaxNs, lastReadNs, lastReadGapNs, lastSampleTimeUs = C.TIME_UNSET;
+    private int lastReadResult = Integer.MIN_VALUE;
+
+    public PlaybackTracingRenderer(Renderer delegate, int rendererIndex) {
+        this.delegate = delegate;
+        this.rendererIndex = rendererIndex;
+        this.trackType = delegate.getTrackType();
+        this.rendererName = sanitize(delegate.getName());
+    }
+
+    public static Renderer[] wrapAll(Renderer[] renderers) {
+        Renderer[] wrapped = new Renderer[renderers.length];
+        for (int i = 0; i < renderers.length; i++) wrapped[i] = new PlaybackTracingRenderer(renderers[i], i);
+        return wrapped;
+    }
+
+    private static String sanitize(String value) {
+        return value == null ? "unknown" : value.replaceAll("[^A-Za-z0-9_.:-]", "_");
+    }
+
+    private SampleStream observe(SampleStream stream) {
+        return stream == null || stream instanceof ObservedSampleStream
+                ? stream : new ObservedSampleStream(stream);
+    }
+
+    @Override
+    public void enable(RendererConfiguration configuration, androidx.media3.common.Format[] formats,
+                       SampleStream stream, long positionUs, boolean joining,
+                       boolean mayRenderStartOfStream, long startPositionUs, long offsetUs,
+                       MediaSource.MediaPeriodId mediaPeriodId) throws ExoPlaybackException {
+        resetWindow();
+        delegate.enable(configuration, formats, observe(stream), positionUs, joining,
+                mayRenderStartOfStream, startPositionUs, offsetUs, mediaPeriodId);
+    }
+
+    @Override
+    public void replaceStream(androidx.media3.common.Format[] formats, SampleStream stream,
+                              long startPositionUs, long offsetUs,
+                              MediaSource.MediaPeriodId mediaPeriodId) throws ExoPlaybackException {
+        delegate.replaceStream(formats, observe(stream), startPositionUs, offsetUs, mediaPeriodId);
+    }
+
+    @Override
+    public void render(long positionUs, long elapsedRealtimeUs) throws ExoPlaybackException {
+        long startedNs = PlaybackTraceLog.nowNs();
+        try {
+            delegate.render(positionUs, elapsedRealtimeUs);
+        } finally {
+            long costNs = Math.max(0L, PlaybackTraceLog.nowNs() - startedNs);
+            renderCalls++;
+            renderTotalNs += costNs;
+            renderMaxNs = Math.max(renderMaxNs, costNs);
+            try { emitWindowIfDue(); } catch (Throwable ignored) { }
+        }
+    }
+
+    private void emitWindowIfDue() {
+        if (trackType != C.TRACK_TYPE_AUDIO && trackType != C.TRACK_TYPE_VIDEO) return;
+        long nowNs = PlaybackTraceLog.nowNs();
+        if (windowStartNs == 0L) { windowStartNs = nowNs; return; }
+        if (nowNs - windowStartNs < WINDOW_NS) return;
+
+        long producedUs = PlaybackTraceLog.latestProducedTimeUs(trackType);
+        long leadUs = producedUs >= 0 && lastSampleTimeUs != C.TIME_UNSET
+                ? producedUs - lastSampleTimeUs : C.TIME_UNSET;
+        long readingUs = safeReadingPositionUs();
+        long clockUs = safeClockPositionUs();
+        PlaybackTraceLog.event("renderer_window",
+                "rendererIndex=" + rendererIndex + " renderer=" + rendererName
+                + " trackType=" + trackType + " state=" + delegate.getState()
+                + " ready=" + delegate.isReady() + " ended=" + delegate.isEnded()
+                + " readingPositionUs=" + readingUs + " mediaClockPositionUs=" + clockUs
+                + " renderCalls=" + renderCalls + " renderTotalNs=" + renderTotalNs
+                + " renderMaxNs=" + renderMaxNs + " sampleReads=" + sampleReads
+                + " emptyReads=" + emptyReads + " formatReads=" + formatReads
+                + " eosReads=" + eosReads + " skippedSamples=" + skippedSamples
+                + " sampleBytes=" + sampleBytes + " lastSampleTimeUs=" + lastSampleTimeUs
+                + " lastReadGapNs=" + lastReadGapNs + " sampleReadMaxNs=" + sampleReadMaxNs
+                + " producerLatestTimeUs=" + producedUs + " producerLeadUsEstimate=" + leadUs
+                + " lastReadResult=" + lastReadResult + " windowNs=" + (nowNs - windowStartNs));
+        resetWindow();
+        windowStartNs = nowNs;
+    }
+
+    private long safeReadingPositionUs() {
+        try { return delegate.getReadingPositionUs(); } catch (Throwable ignored) { return C.TIME_UNSET; }
+    }
+
+    private long safeClockPositionUs() {
+        try {
+            MediaClock clock = delegate.getMediaClock();
+            return clock == null ? C.TIME_UNSET : clock.getPositionUs();
+        } catch (Throwable ignored) { return C.TIME_UNSET; }
+    }
+
+    private void resetWindow() {
+        windowStartNs = 0L;
+        renderCalls = renderTotalNs = renderMaxNs = 0L;
+        sampleReads = emptyReads = formatReads = eosReads = skippedSamples = sampleBytes = 0L;
+        sampleReadMaxNs = lastReadNs = lastReadGapNs = 0L;
+        lastReadResult = Integer.MIN_VALUE;
+    }
+
+    private void recordRead(int result, DecoderInputBuffer buffer, long costNs) {
+        lastReadResult = result;
+        sampleReadMaxNs = Math.max(sampleReadMaxNs, costNs);
+        long nowNs = PlaybackTraceLog.nowNs();
+        if (lastReadNs != 0L) lastReadGapNs = Math.max(0L, nowNs - lastReadNs);
+        lastReadNs = nowNs;
+        if (result == C.RESULT_NOTHING_READ) emptyReads++;
+        else if (result == C.RESULT_FORMAT_READ) formatReads++;
+        else if (result == C.RESULT_BUFFER_READ && buffer != null) {
+            if (buffer.isEndOfStream()) eosReads++;
+            else {
+                sampleReads++;
+                lastSampleTimeUs = buffer.timeUs;
+                ByteBuffer data = buffer.data;
+                if (data != null) sampleBytes += Math.max(0, data.remaining());
+            }
+        }
+    }
+
+    private final class ObservedSampleStream implements SampleStream {
+        private final SampleStream stream;
+        ObservedSampleStream(SampleStream stream) { this.stream = stream; }
+        @Override public boolean isReady() { return stream.isReady(); }
+        @Override public void maybeThrowError() throws IOException { stream.maybeThrowError(); }
+        @Override public int readData(FormatHolder holder, DecoderInputBuffer buffer, int flags) {
+            long startedNs = PlaybackTraceLog.nowNs();
+            int result = stream.readData(holder, buffer, flags);
+            try { recordRead(result, buffer, Math.max(0L, PlaybackTraceLog.nowNs() - startedNs)); }
+            catch (Throwable ignored) { }
+            return result;
+        }
+        @Override public int skipData(long positionUs) {
+            int skipped = stream.skipData(positionUs);
+            try { skippedSamples += Math.max(0, skipped); } catch (Throwable ignored) { }
+            return skipped;
+        }
+    }
+
+    @Override public void disable() { delegate.disable(); }
+    @Override public void enableMayRenderStartOfStream() { delegate.enableMayRenderStartOfStream(); }
+    @Override public RendererCapabilities getCapabilities() { return delegate.getCapabilities(); }
+    @Override public MediaClock getMediaClock() { return delegate.getMediaClock(); }
+    @Override public String getName() { return delegate.getName(); }
+    @Override public long getReadingPositionUs() { return delegate.getReadingPositionUs(); }
+    @Override public int getState() { return delegate.getState(); }
+    @Override public SampleStream getStream() { return delegate.getStream(); }
+    @Override public int getTrackType() { return delegate.getTrackType(); }
+    @Override public boolean hasReadStreamToEnd() { return delegate.hasReadStreamToEnd(); }
+    @Override public void init(int index, PlayerId playerId, Clock clock) { delegate.init(index, playerId, clock); }
+    @Override public boolean isCurrentStreamFinal() { return delegate.isCurrentStreamFinal(); }
+    @Override public boolean isEnded() { return delegate.isEnded(); }
+    @Override public boolean isReady() { return delegate.isReady(); }
+    @Override public void maybeThrowStreamError() throws IOException { delegate.maybeThrowStreamError(); }
+    @Override public void release() { delegate.release(); }
+    @Override public void reset() { delegate.reset(); }
+    @Override public void resetPosition(long positionUs) throws ExoPlaybackException { delegate.resetPosition(positionUs); }
+    @Override public void setCurrentStreamFinal() { delegate.setCurrentStreamFinal(); }
+    @Override public void setPlaybackSpeed(float currentSpeed, float targetSpeed) throws ExoPlaybackException {
+        delegate.setPlaybackSpeed(currentSpeed, targetSpeed);
+    }
+    @Override public void setTimeline(Timeline timeline) { delegate.setTimeline(timeline); }
+    @Override public void start() throws ExoPlaybackException { delegate.start(); }
+    @Override public void stop() { delegate.stop(); }
+    @Override public void handleMessage(int messageType, Object message) throws ExoPlaybackException {
+        delegate.handleMessage(messageType, message);
+    }
+}

@@ -153,6 +153,7 @@ public class MyBundledHlsMediaChunkExtractor implements HlsMediaChunkExtractor {
                             + " sampleDataBytes=" + forwardedDataBytes
                             + " sampleDataCalls=" + forwardedDataCalls
                             + " flags=" + flags);
+            PlaybackTraceLog.recordProducedSample(trackType, timeUs);
         }
     }
 

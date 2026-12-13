@@ -6,6 +6,7 @@ on:
       - test/playback-buffer-optimization
       - test/vod-probe-contention-guard
       - test/vod-playback-optimization-full-observability
+      - test/playback-causal-observability
     paths:
       - '.github/workflows/playback-buffer-optimization.yml'
       - 'app/**'
@@ -54,7 +55,7 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: qilintv-playback-buffer-optimization-debug
+          name: qilintv-playback-causal-observability-debug
           path: app/build/outputs/apk/**/*.apk
           if-no-files-found: error
           retention-days: 14

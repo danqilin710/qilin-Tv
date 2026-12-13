@@ -130,10 +130,10 @@ public class HawkUtils {
         int renderer = getExoRenderer();
         switch (renderer) {
             case 1:
-                return new NextRenderersFactory(context);
+                return new PlaybackTracingNextRenderersFactory(context);
             case 0:
             default:
-                return new DefaultRenderersFactory(context);
+                return new PlaybackTracingDefaultRenderersFactory(context);
         }
     }
 
