@@ -14,7 +14,7 @@
 | Extractor production | `MyBundledHlsMediaChunkExtractor.TracingTrackOutput.sampleMetadata` | Existing sample submission event; now also records latest produced media time by track type |
 | Sample consumption | `SampleStream.readData/skipData` | Added transparent downstream stream decorator |
 | Queue lead | latest produced timestamp minus latest consumed timestamp | `producerLeadUsEstimate` remains an estimate; it is not used as queue depth |
-| Actual HLS queue | Media3 `SampleQueue` read/write indices and unread timestamp window | `PlaybackSampleQueueProbe` snapshots the real queue after renderer reads (at most every 100 ms, including the first empty-read transition); reports `writeIndex - readIndex`, unread timestamp min/max span, and probe support status |
+| Actual HLS queue | Media3 `SampleQueue` read/write indices and unread timestamp window | `PlaybackSampleQueueProbe` snapshots the real queue after renderer reads (at most every 100 ms, immediately after successful `skipData`, and on the first empty-read transition); reports `writeIndex - readIndex`, unread timestamp min/max span, and probe support status |
 | Renderer progress | `Renderer.render`, `getReadingPositionUs`, `getMediaClock` | Added one-second `renderer_window` summaries |
 | Decoder/output symptoms | AnalyticsListener decoder lifecycle, video processing offsets/drops, audio underruns, first frame and player state | Existing events retained and correlated by session/time |
 
@@ -24,7 +24,7 @@
 2. Decorate the renderer arrays returned by the currently selected factory: both Media3 default and NextLib 0.7.1 paths are covered.
 3. Wrap each renderer's incoming SampleStream. Forward every method argument and return value unchanged.
 4. Aggregate SampleStream read results and renderer-call timings on the playback thread; emit at most one summary per second per audio/video renderer.
-5. Read the actual HLS `SampleQueue` behind `HlsSampleStream` without changing it. Capture indices and unread sample timestamps under the queue monitor; probe every 100 ms and immediately on the first `RESULT_NOTHING_READ` in a consecutive empty-read run.
+5. Read the actual HLS `SampleQueue` behind `HlsSampleStream` without changing it. Capture indices and unread sample timestamps under the queue monitor; probe every 100 ms, after successful `skipData`, and immediately on the first `RESULT_NOTHING_READ` in a consecutive empty-read run.
 6. Delegate renderer lifecycle, capabilities, stream state, messages and MediaClock unchanged.
 7. Never log URLs, titles, source names, headers, payloads, or user/device identifiers.
 
@@ -37,7 +37,7 @@
 
 ## Measurement limits
 
-- The queue sample count is an actual point-in-time count: `getWriteIndex() - getReadIndex()`. It is sampled after renderer reads, every 100 ms at most, and immediately on the first empty read after a non-empty result; it is not a per-commit event stream.
+- The queue sample count is an actual point-in-time count: `getWriteIndex() - getReadIndex()`. It is sampled after renderer reads, immediately after `skipData` advances the queue, every 100 ms at most, and immediately on the first empty read after a non-empty result; it is not a per-commit event stream.
 - The HLS probe resolves `HlsSampleStream.sampleQueueIndex` to the corresponding `HlsSampleStreamWrapper.sampleQueues` entry. Private timestamp-window fields are read reflectively and kept by the app's R8 rules. Unsupported stream implementations are explicitly reported rather than replaced with an estimate.
 - `queueUnreadTimestampSpanUs` is the max-minus-min presentation timestamp span among unread samples at the snapshot. It is not an exact playable-duration value because SampleQueue metadata does not carry each sample's duration; discontinuities and non-monotonic timestamps must be inspected alongside `queueUnreadMinTimeUs` and `queueUnreadMaxTimeUs`.
 - `producerLeadUsEstimate` compares the latest upstream and downstream media timestamps by track type. Timestamp discontinuities, multiple streams of one type, seeks and reordered samples can affect it. The actual queue count and unread timestamp span are separate measurements.
