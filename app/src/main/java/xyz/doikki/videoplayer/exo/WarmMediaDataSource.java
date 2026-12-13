@@ -203,6 +203,7 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
     }
 
     private long openDelegate(@Nullable DataSpec dataSpec) throws HttpDataSourceException {
+        if (delegate instanceof OkHttpDataSource) ((OkHttpDataSource) delegate).setTraceRequestId(requestId);
         if (dataSpec != null) transferInitializing(dataSpec);
         long len = delegate.open(dataSpec);
         this.mode = Mode.DELEGATE;
@@ -244,6 +245,7 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
                     sharedFallback = true;
                     PlaybackPerfLog.event("shared_fallback", "request=" + requestId + ",reason=" + e.getClass().getSimpleName() + ",sharedBytes=0");
                     closeSharedReaderQuietly();
+                    if (delegate instanceof OkHttpDataSource) ((OkHttpDataSource) delegate).setTraceRequestId(requestId);
                     delegate.open(openedSpec);
                     this.mode = Mode.DELEGATE;
                     PlaybackPerfLog.event("data_source_mode", "request=" + requestId + ",mode=DELEGATE,origin=shared_fallback");
