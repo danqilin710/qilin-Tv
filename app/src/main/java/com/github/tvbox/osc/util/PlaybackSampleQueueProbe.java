@@ -120,22 +120,22 @@ final class PlaybackSampleQueueProbe {
         final int readIndex;
         final int writeIndex;
         final int remainingSamples;
-        final long firstUnreadTimeUs;
-        final long lastUnreadTimeUs;
-        final long remainingDurationUs;
+        final long unreadMinTimeUs;
+        final long unreadMaxTimeUs;
+        final long unreadTimestampSpanUs;
         final long sampledAtNs;
 
         Snapshot(boolean supported, String status, int readIndex, int writeIndex,
-                 int remainingSamples, long firstUnreadTimeUs, long lastUnreadTimeUs,
-                 long remainingDurationUs, long sampledAtNs) {
+                 int remainingSamples, long unreadMinTimeUs, long unreadMaxTimeUs,
+                 long unreadTimestampSpanUs, long sampledAtNs) {
             this.supported = supported;
             this.status = status;
             this.readIndex = readIndex;
             this.writeIndex = writeIndex;
             this.remainingSamples = remainingSamples;
-            this.firstUnreadTimeUs = firstUnreadTimeUs;
-            this.lastUnreadTimeUs = lastUnreadTimeUs;
-            this.remainingDurationUs = remainingDurationUs;
+            this.unreadMinTimeUs = unreadMinTimeUs;
+            this.unreadMaxTimeUs = unreadMaxTimeUs;
+            this.unreadTimestampSpanUs = unreadTimestampSpanUs;
             this.sampledAtNs = sampledAtNs;
         }
 
