@@ -37,6 +37,8 @@ import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.datasource.HttpUtil;
 import androidx.media3.datasource.TransferListener;
 
+import com.github.tvbox.osc.util.PlaybackPerfLog;
+
 import com.google.common.base.Predicate;
 import com.google.common.net.HttpHeaders;
 
@@ -47,6 +49,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 
 import okhttp3.CacheControl;
 import okhttp3.Call;
@@ -91,6 +94,10 @@ public class OkHttpDataSource extends BaseDataSource implements HttpDataSource {
     private boolean opened;
     private long bytesToRead;
     private long bytesRead;
+    private static final AtomicLong HTTP_REQUEST_IDS = new AtomicLong();
+    private long traceRequestId = -1L;
+    private long httpRequestId = -1L;
+    private long httpReadSequence;
     /**
      * @deprecated Use {@link OkHttpDataSource.Factory} instead.
      */
@@ -183,9 +190,14 @@ public class OkHttpDataSource extends BaseDataSource implements HttpDataSource {
         requestProperties.clear();
     }
 
+    /** Associates the underlying HTTP exchange with its WarmMediaDataSource request. */
+    public void setTraceRequestId(long requestId) { this.traceRequestId = requestId; }
+
     @Override
     public long open(DataSpec dataSpec) throws HttpDataSourceException {
         this.dataSpec = dataSpec;
+        this.httpRequestId = HTTP_REQUEST_IDS.incrementAndGet();
+        this.httpReadSequence = 0L;
         bytesRead = 0;
         bytesToRead = 0;
         transferInitializing(dataSpec);
@@ -198,6 +210,8 @@ public class OkHttpDataSource extends BaseDataSource implements HttpDataSource {
             response = this.response;
             responseBody = Assertions.checkNotNull(response.body());
             responseByteStream = responseBody.byteStream();
+            PlaybackPerfLog.event("http_open", "request=" + traceRequestId + ",http=" + httpRequestId
+                    + ",code=" + response.code() + ",contentLength=" + responseBody.contentLength());
         } catch (IOException e) {
             throw HttpDataSourceException.createForIOException(
                     e, dataSpec, HttpDataSourceException.TYPE_OPEN);
@@ -270,17 +284,34 @@ public class OkHttpDataSource extends BaseDataSource implements HttpDataSource {
 
     @Override
     public int read(byte[] buffer, int offset, int length) throws HttpDataSourceException {
+        long startedNs = System.nanoTime();
+        long readId = ++httpReadSequence;
+        int result = -1;
+        IOException failure = null;
         try {
-            return readInternal(buffer, offset, length);
+            result = readInternal(buffer, offset, length);
+            return result;
         } catch (IOException e) {
-            throw HttpDataSourceException.createForIOException(
-                    e, castNonNull(dataSpec), HttpDataSourceException.TYPE_READ);
+            failure = e;
+            throw HttpDataSourceException.createForIOException(e, castNonNull(dataSpec), HttpDataSourceException.TYPE_READ);
+        } finally {
+            long endedNs = System.nanoTime();
+            long elapsedNs = Math.max(0L, endedNs - startedNs);
+            if (elapsedNs >= 20_000_000L || failure != null) {
+                PlaybackPerfLog.event("http_read", "request=" + traceRequestId + ",http=" + httpRequestId
+                        + ",read=" + readId + ",startedNs=" + startedNs + ",endedNs=" + endedNs
+                        + ",elapsedNs=" + elapsedNs + ",requested=" + length + ",returned=" + result
+                        + ",bytesRead=" + bytesRead + ",code=" + (response == null ? -1 : response.code())
+                        + ",error=" + (failure == null ? "none" : failure.getClass().getSimpleName()));
+            }
         }
     }
 
     @Override
     public void close() {
         if (opened) {
+            PlaybackPerfLog.event("http_close", "request=" + traceRequestId + ",http=" + httpRequestId
+                    + ",bytesRead=" + bytesRead);
             opened = false;
             transferEnded();
             closeConnectionQuietly();
