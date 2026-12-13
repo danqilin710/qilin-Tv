@@ -479,9 +479,6 @@ public class SourceViewModel extends ViewModel {
 
                         @Override
                         public void onSuccess(Response<String> response) {
-                            com.github.tvbox.osc.util.QualityEventStore.record(
-                                    com.github.tvbox.osc.util.QualityEventStore.SEARCH_SUCCESS, sourceBean.getKey(), null,
-                                    "SUCCESS", "http_search_response", 0);
                             String json = response.body();
                             LOG.i(json);
                             postListResult(requestSerial, json(null, json, homeSourceBean.getKey()));
