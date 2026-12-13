@@ -1058,6 +1058,9 @@ public class SourceViewModel extends ViewModel {
 
                         @Override
                         public void onError(Response<String> response) {
+                            com.github.tvbox.osc.util.QualityEventStore.record(
+                                    com.github.tvbox.osc.util.QualityEventStore.SEARCH_FAILURE, sourceBean.getKey(), null,
+                                    "FAILURE", "http_quick_search_error", 0);
                             super.onError(response);
                             // searchResult.postValue(null);
                             EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_SEARCH_RESULT, null));
