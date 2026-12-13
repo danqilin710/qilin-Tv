@@ -271,12 +271,16 @@ public final class StreamProbe {
                 if (sourceKey != null) {
                     SiteQualityStore.recordProbeSuccess(sourceKey, r.latencyMs, r.quality);
                     SiteQualityStore.recordProbeSuccess(SiteQualityStore.lineKey(sourceKey, flag.name), r.latencyMs, r.quality);
+                    QualityEventStore.record(QualityEventStore.PROBE_SUCCESS, sourceKey,
+                            SiteQualityStore.lineKey(sourceKey, flag.name), "SUCCESS", "probe_playable", r.latencyMs);
                 }
                 return r.withFlag(flag.name);
             } else if (r.status == Status.FAILED && (cancelled == null || !cancelled.get())) {
                 lastFailure = r;
                 if (sourceKey != null) {
                     SiteQualityStore.recordProbeFailure(SiteQualityStore.lineKey(sourceKey, flag.name));
+                    QualityEventStore.record(QualityEventStore.PROBE_FAILURE, sourceKey,
+                            SiteQualityStore.lineKey(sourceKey, flag.name), "FAILURE", "probe_failed", r.latencyMs);
                 }
             }
         }
