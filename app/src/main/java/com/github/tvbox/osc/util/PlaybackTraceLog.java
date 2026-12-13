@@ -59,6 +59,12 @@ public final class PlaybackTraceLog {
         }
     }
 
+    public static void resetProducerProgress(int trackType) {
+        if (trackType >= 0 && trackType < LATEST_PRODUCED_TIME_US.length()) {
+            LATEST_PRODUCED_TIME_US.set(trackType, Long.MIN_VALUE);
+        }
+    }
+
     public static void event(String event, String fields) {
         if (!ANDROID_RUNTIME) return;
         StringBuilder line = new StringBuilder(160);

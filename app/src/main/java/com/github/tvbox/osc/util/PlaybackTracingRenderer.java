@@ -24,6 +24,7 @@ public final class PlaybackTracingRenderer implements Renderer {
     private final int rendererIndex;
     private final int trackType;
     private final String rendererName;
+    private long streamEpoch;
     private long windowStartNs;
     private long renderCalls, renderTotalNs, renderMaxNs;
     private long sampleReads, emptyReads, formatReads, eosReads, skippedSamples, sampleBytes;
@@ -57,7 +58,7 @@ public final class PlaybackTracingRenderer implements Renderer {
                        SampleStream stream, long positionUs, boolean joining,
                        boolean mayRenderStartOfStream, long startPositionUs, long offsetUs,
                        MediaSource.MediaPeriodId mediaPeriodId) throws ExoPlaybackException {
-        resetWindow();
+        resetStreamWindow("enable");
         delegate.enable(configuration, formats, observe(stream), positionUs, joining,
                 mayRenderStartOfStream, startPositionUs, offsetUs, mediaPeriodId);
     }
@@ -66,6 +67,7 @@ public final class PlaybackTracingRenderer implements Renderer {
     public void replaceStream(androidx.media3.common.Format[] formats, SampleStream stream,
                               long startPositionUs, long offsetUs,
                               MediaSource.MediaPeriodId mediaPeriodId) throws ExoPlaybackException {
+        resetStreamWindow("replace_stream");
         delegate.replaceStream(formats, observe(stream), startPositionUs, offsetUs, mediaPeriodId);
     }
 
@@ -96,7 +98,7 @@ public final class PlaybackTracingRenderer implements Renderer {
         long clockUs = safeClockPositionUs();
         PlaybackTraceLog.event("renderer_window",
                 "rendererIndex=" + rendererIndex + " renderer=" + rendererName
-                + " trackType=" + trackType + " state=" + delegate.getState()
+                + " trackType=" + trackType + " streamEpoch=" + streamEpoch + " state=" + delegate.getState()
                 + " ready=" + delegate.isReady() + " ended=" + delegate.isEnded()
                 + " readingPositionUs=" + readingUs + " mediaClockPositionUs=" + clockUs
                 + " renderCalls=" + renderCalls + " renderTotalNs=" + renderTotalNs
@@ -104,7 +106,7 @@ public final class PlaybackTracingRenderer implements Renderer {
                 + " emptyReads=" + emptyReads + " formatReads=" + formatReads
                 + " eosReads=" + eosReads + " skippedSamples=" + skippedSamples
                 + " sampleBytes=" + sampleBytes + " lastSampleTimeUs=" + lastSampleTimeUs
-                + " lastReadGapNs=" + lastReadGapNs + " sampleReadMaxNs=" + sampleReadMaxNs
+                + " lastReadGapNs=" + lastReadGapNs + " readDataMaxNs=" + sampleReadMaxNs
                 + " producerLatestTimeUs=" + producedUs + " producerLeadUsEstimate=" + leadUs
                 + " lastReadResult=" + lastReadResult + " windowNs=" + (nowNs - windowStartNs));
         resetWindow();
@@ -120,6 +122,16 @@ public final class PlaybackTracingRenderer implements Renderer {
             MediaClock clock = delegate.getMediaClock();
             return clock == null ? C.TIME_UNSET : clock.getPositionUs();
         } catch (Throwable ignored) { return C.TIME_UNSET; }
+    }
+
+    private void resetStreamWindow(String reason) {
+        resetWindow();
+        lastSampleTimeUs = C.TIME_UNSET;
+        streamEpoch++;
+        PlaybackTraceLog.resetProducerProgress(trackType);
+        PlaybackTraceLog.event("renderer_stream_reset", "rendererIndex=" + rendererIndex
+                + " renderer=" + rendererName + " trackType=" + trackType
+                + " streamEpoch=" + streamEpoch + " reason=" + reason);
     }
 
     private void resetWindow() {
@@ -144,7 +156,7 @@ public final class PlaybackTracingRenderer implements Renderer {
                 sampleReads++;
                 lastSampleTimeUs = buffer.timeUs;
                 ByteBuffer data = buffer.data;
-                if (data != null) sampleBytes += Math.max(0, data.remaining());
+                if (data != null) sampleBytes += Math.max(0, data.position());
             }
         }
     }
@@ -185,7 +197,10 @@ public final class PlaybackTracingRenderer implements Renderer {
     @Override public void maybeThrowStreamError() throws IOException { delegate.maybeThrowStreamError(); }
     @Override public void release() { delegate.release(); }
     @Override public void reset() { delegate.reset(); }
-    @Override public void resetPosition(long positionUs) throws ExoPlaybackException { delegate.resetPosition(positionUs); }
+    @Override public void resetPosition(long positionUs) throws ExoPlaybackException {
+        resetStreamWindow("position_reset");
+        delegate.resetPosition(positionUs);
+    }
     @Override public void setCurrentStreamFinal() { delegate.setCurrentStreamFinal(); }
     @Override public void setPlaybackSpeed(float currentSpeed, float targetSpeed) throws ExoPlaybackException {
         delegate.setPlaybackSpeed(currentSpeed, targetSpeed);
