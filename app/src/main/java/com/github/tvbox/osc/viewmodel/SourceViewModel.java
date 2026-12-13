@@ -981,8 +981,17 @@ public class SourceViewModel extends ViewModel {
         if (type == 3) {
             try {
                 Spider sp = ApiConfig.get().getCSP(sourceBean);
-                json(quickSearchResult, sp.searchContent(wd, true), sourceBean.getKey());
+                String search = sp.searchContent(wd, true);
+                com.github.tvbox.osc.util.QualityEventStore.record(
+                        TextUtils.isEmpty(search) ? com.github.tvbox.osc.util.QualityEventStore.SEARCH_FAILURE
+                                : com.github.tvbox.osc.util.QualityEventStore.SEARCH_SUCCESS,
+                        sourceBean.getKey(), null, TextUtils.isEmpty(search) ? "FAILURE" : "SUCCESS",
+                        "spider_quick_search", 0);
+                json(quickSearchResult, search, sourceBean.getKey());
             } catch (Throwable th) {
+                com.github.tvbox.osc.util.QualityEventStore.record(
+                        com.github.tvbox.osc.util.QualityEventStore.SEARCH_FAILURE, sourceBean.getKey(), null,
+                        "FAILURE", "spider_quick_search_exception", 0);
                 th.printStackTrace();
             }
         } else if (type == 0 || type == 1) {
@@ -1002,6 +1011,9 @@ public class SourceViewModel extends ViewModel {
 
                         @Override
                         public void onSuccess(Response<String> response) {
+                            com.github.tvbox.osc.util.QualityEventStore.record(
+                                    com.github.tvbox.osc.util.QualityEventStore.SEARCH_SUCCESS, sourceBean.getKey(), null,
+                                    "SUCCESS", "http_quick_search_response", 0);
                             if (type == 0) {
                                 String xml = response.body();
                                 xml(quickSearchResult, xml, sourceBean.getKey());
@@ -1013,6 +1025,9 @@ public class SourceViewModel extends ViewModel {
 
                         @Override
                         public void onError(Response<String> response) {
+                            com.github.tvbox.osc.util.QualityEventStore.record(
+                                    com.github.tvbox.osc.util.QualityEventStore.SEARCH_FAILURE, sourceBean.getKey(), null,
+                                    "FAILURE", "http_quick_search_error", 0);
                             super.onError(response);
                             // quickSearchResult.postValue(null);
                             EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_RESULT, null));
@@ -1036,6 +1051,9 @@ public class SourceViewModel extends ViewModel {
 
                         @Override
                         public void onSuccess(Response<String> response) {
+                            com.github.tvbox.osc.util.QualityEventStore.record(
+                                    com.github.tvbox.osc.util.QualityEventStore.SEARCH_SUCCESS, sourceBean.getKey(), null,
+                                    "SUCCESS", "http_quick_search_response", 0);
                             String json = response.body();
                             LOG.i(json);
                             json(quickSearchResult, json, sourceBean.getKey());
