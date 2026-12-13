@@ -338,3 +338,6 @@
 -keepclassmembers,allowobfuscation class * { @org.simpleframework.xml.Element <fields>; }
 -keepclassmembers,allowobfuscation class * { @org.simpleframework.xml.Attribute <fields>; }
 -keepclassmembers,allowobfuscation class * { @org.simpleframework.xml.ElementList <fields>; }
+
+# Quality events are serialized with Gson into a versioned local Hawk key.
+-keep class com.github.tvbox.osc.util.QualityEvent { *; }
