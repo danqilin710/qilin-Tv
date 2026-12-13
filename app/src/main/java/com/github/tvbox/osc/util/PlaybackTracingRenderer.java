@@ -207,7 +207,7 @@ public final class PlaybackTracingRenderer implements Renderer {
                 }
             }
         }
-        else if (result == C.RESULT_FORMAT_READ) formatReads++;
+        if (result == C.RESULT_FORMAT_READ) formatReads++;
         else if (result == C.RESULT_BUFFER_READ && buffer != null) {
             if (buffer.isEndOfStream()) eosReads++;
             else {
