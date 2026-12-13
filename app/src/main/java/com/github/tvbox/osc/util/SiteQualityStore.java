@@ -168,6 +168,9 @@ public final class SiteQualityStore {
         Stat st = touch(key);
         applySuccess(st, 0.5, latencyMs);
         applyQuality(st, quality);
+        QualityEventStore.record(QualityEventStore.PROBE_SUCCESS,
+                key.contains("|") ? key.substring(0, key.indexOf('|')) : key,
+                key.contains("|") ? key : null, "SUCCESS", "probe_playable", latencyMs);
         save();
     }
 
@@ -176,6 +179,9 @@ public final class SiteQualityStore {
         if (key == null) return;
         Stat st = touch(key);
         applyFailure(st, 0.5, System.currentTimeMillis());
+        QualityEventStore.record(QualityEventStore.PROBE_FAILURE,
+                key.contains("|") ? key.substring(0, key.indexOf('|')) : key,
+                key.contains("|") ? key : null, "FAILURE", "probe_failed", 0);
         save();
     }
 
