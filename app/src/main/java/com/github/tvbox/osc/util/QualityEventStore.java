@@ -74,7 +74,7 @@ public final class QualityEventStore {
                     + " reason=" + safeLogValue(event.reason)
                     + " durationMs=" + event.durationMs
                     + " finishedAt=" + event.finishedAt
-                    + " storedCount=" + events.size());
+                    + " cachedCount=" + events.size());
         } catch (Throwable ignored) {
             // 质量事件是辅助统计；存储或日志异常不得影响搜索或播放。
         }
@@ -137,12 +137,17 @@ public final class QualityEventStore {
                 do {
                     DIRTY.set(false);
                     String json;
+                    int eventCount;
                     synchronized (QualityEventStore.class) {
-                        json = GSON.toJson(load());
+                        List<QualityEvent> current = load();
+                        eventCount = current.size();
+                        json = GSON.toJson(current);
                     }
                     Hawk.put(KEY, json);
+                    Log.i(LOG_TAG, "persisted key=" + KEY + " eventCount=" + eventCount);
                 } while (DIRTY.get());
             } catch (Throwable ignored) {
+                Log.w(LOG_TAG, "persistence_failed key=" + KEY);
                 // Persistence is best-effort and must never block playback.
             } finally {
                 WRITE_QUEUED.set(false);
