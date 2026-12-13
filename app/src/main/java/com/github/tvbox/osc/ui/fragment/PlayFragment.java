@@ -1598,6 +1598,10 @@ public class PlayFragment extends BaseLazyFragment {
                 return;
             }
             // 所有本地兼容档位均已试过：跳过同地址重试，直接进入换线/换源
+            com.github.tvbox.osc.util.QualityEventStore.record(
+                    com.github.tvbox.osc.util.QualityEventStore.PLAYBACK_START_TIMEOUT, sourceKey,
+                    mVodInfo == null || mVodInfo.playFlag == null ? null : SiteQualityStore.lineKey(sourceKey, mVodInfo.playFlag),
+                    "FAILURE", "start_watchdog_timeout", 0);
             autoRetryCount = 1;
             errorWithRetry("起播超时", false);
         }
