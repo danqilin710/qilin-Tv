@@ -249,6 +249,8 @@ public final class StreamProbe {
 
         for (VodInfo.VodSeriesFlag flag : vodInfo.seriesFlags) {
             if (cancelled != null && cancelled.get()) {
+                QualityEventStore.record(QualityEventStore.PROBE_CANCELLED, sourceKey, null,
+                        "CANCELLED", "probe_cancelled", 0);
                 return new Result(Status.FAILED, 0, "cancelled", null);
             }
             List<VodInfo.VodSeries> list = vodInfo.seriesMap.get(flag.name);
@@ -286,6 +288,9 @@ public final class StreamProbe {
             return lastFailure != null ? lastFailure : new Result(Status.FAILED, 0, "all direct lines failed", null);
         }
         if (sawUnverifiable) {
+            QualityEventStore.record(QualityEventStore.PROBE_UNVERIFIABLE, sourceKey,
+                    firstUnverifiableFlag == null ? null : SiteQualityStore.lineKey(sourceKey, firstUnverifiableFlag),
+                    "UNVERIFIABLE", "needs_parser", 0);
             return new Result(Status.UNVERIFIABLE, 0, "needs parser", firstUnverifiableFlag);
         }
         return new Result(Status.FAILED, 0, "no playable line", null);
