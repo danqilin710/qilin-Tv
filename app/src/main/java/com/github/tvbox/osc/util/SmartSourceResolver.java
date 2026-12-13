@@ -241,8 +241,21 @@ public final class SmartSourceResolver {
         }, PARTIAL_MATCH_ACCEPT_MS);
 
         for (SourceBean site : sites) {
+            final String searchTaskId = PlaybackObservation.newId("search");
+            final long searchSubmittedAt = SystemClock.elapsedRealtime();
+            PlaybackPerfLog.event("search_task_submit", "taskId=" + searchTaskId
+                    + ",groupId=" + probeGroupId + ",sourceKey=" + site.getKey()
+                    + ",pending=" + pendingSearches.get()
+                    + ",thread=" + PlaybackObservation.threadName());
             searchPool.execute(() -> {
+                long searchTaskStartedAt = SystemClock.elapsedRealtime();
+                PlaybackPerfLog.event("search_task_start", "taskId=" + searchTaskId
+                        + ",groupId=" + probeGroupId + ",sourceKey=" + site.getKey()
+                        + ",queueWaitMs=" + Math.max(0L, searchTaskStartedAt - searchSubmittedAt)
+                        + ",thread=" + PlaybackObservation.threadName());
                 if (cancelled.get() || finished.get()) {
+                    PlaybackPerfLog.event("search_task_end", "taskId=" + searchTaskId
+                            + ",outcome=skipped,pending=" + pendingSearches.get());
                     pendingSearches.decrementAndGet();
                     checkIfAllDone.run();
                     return;
@@ -260,6 +273,13 @@ public final class SmartSourceResolver {
                         allMatched.add(bestFromSite);
                         if (match >= 1 && submittedProbes.incrementAndGet() <= MAX_CANDIDATES_TO_PROBE) {
                             activeProbes.incrementAndGet();
+                            final String probeTaskId = PlaybackObservation.newId("vodprobe");
+                            final long probeSubmittedAt = SystemClock.elapsedRealtime();
+                            PlaybackPerfLog.event("vod_probe_task_submit",
+                                    "taskId=" + probeTaskId + ",groupId=" + probeGroupId
+                                            + ",sourceKey=" + bestFromSite.sourceKey
+                                            + ",queuedApprox=" + Math.max(0, activeProbes.get() - runningProbes.get())
+                                            + ",thread=" + PlaybackObservation.threadName());
                             mainHandler.post(() -> {
                                 if (!finished.get() && tvStatus != null) {
                                     tvStatus.setText(R.string.smart_probing);
@@ -268,7 +288,12 @@ public final class SmartSourceResolver {
                             probePool.execute(() -> {
                                 int running = runningProbes.incrementAndGet();
                                 PlaybackPerfLog.event("vod_probe_task_start",
-                                        "active=" + running + ",limit=" + PROBE_THREADS);
+                                        "taskId=" + probeTaskId + ",groupId=" + probeGroupId
+                                                + ",sourceKey=" + bestFromSite.sourceKey
+                                                + ",queueWaitMs=" + Math.max(0L, SystemClock.elapsedRealtime() - probeSubmittedAt)
+                                                + ",active=" + running + ",limit=" + PROBE_THREADS
+                                                + ",queuedApprox=" + Math.max(0, activeProbes.get() - running)
+                                                + ",thread=" + PlaybackObservation.threadName());
                                 try {
                                     if (cancelled.get() || finished.get()) return;
                                     long detailStartedAt = PlaybackPerfLog.start();
@@ -281,7 +306,10 @@ public final class SmartSourceResolver {
                                             vodInfo, bestFromSite.sourceKey, 2,
                                             StreamProbe.ProbeMode.WARM_SHARE, probeGroupId, cancelled);
                                     PlaybackPerfLog.log("vod_probe", probeStartedAt,
-                                            "status=" + probe.status + ",quality=" + probe.quality.tier);
+                                            "taskId=" + probeTaskId + ",groupId=" + probeGroupId
+                                                    + ",sourceKey=" + bestFromSite.sourceKey
+                                                    + ",status=" + probe.status + ",quality=" + probe.quality.tier
+                                                    + ",resultLatencyMs=" + probe.latencyMs);
                                     if (probe.isPlayable() && !cancelled.get() && !finished.get()) {
                                         ResolvedHit hit = new ResolvedHit(
                                                 bestFromSite, vodInfo, probe.matchedFlag, match,
@@ -316,7 +344,11 @@ public final class SmartSourceResolver {
                                 } finally {
                                     int remaining = runningProbes.decrementAndGet();
                                     PlaybackPerfLog.event("vod_probe_task_end",
-                                            "active=" + remaining + ",limit=" + PROBE_THREADS);
+                                            "taskId=" + probeTaskId + ",groupId=" + probeGroupId
+                                                    + ",sourceKey=" + bestFromSite.sourceKey
+                                                    + ",active=" + remaining + ",limit=" + PROBE_THREADS
+                                                    + ",elapsedMs=" + Math.max(0L, SystemClock.elapsedRealtime() - probeSubmittedAt)
+                                                    + ",thread=" + PlaybackObservation.threadName());
                                     activeProbes.decrementAndGet();
                                     checkIfAllDone.run();
                                 }
@@ -324,6 +356,10 @@ public final class SmartSourceResolver {
                         }
                     }
                 }
+                PlaybackPerfLog.event("search_task_end", "taskId=" + searchTaskId
+                        + ",outcome=completed,pendingBeforeEnd=" + pendingSearches.get()
+                        + ",elapsedMs=" + Math.max(0L, SystemClock.elapsedRealtime() - searchTaskStartedAt)
+                        + ",thread=" + PlaybackObservation.threadName());
                 pendingSearches.decrementAndGet();
                 checkIfAllDone.run();
             });

@@ -23,6 +23,7 @@ public final class PlaybackHttpEventListener extends EventListener {
     private final long callStartedNs = System.nanoTime();
     private final String urlHash;
     private long phaseStartedNs;
+    private long connectStartedNs;
 
     private PlaybackHttpEventListener(Call call) {
         Request request = call.request();
@@ -46,14 +47,14 @@ public final class PlaybackHttpEventListener extends EventListener {
         long d = System.nanoTime() - phaseStartedNs; emit("dns_end", d, "addressCount=" + (inetAddressList == null ? 0 : inetAddressList.size()));
     }
     @Override public void connectStart(Call call, InetSocketAddress address, Proxy proxy) {
-        phaseStartedNs = System.nanoTime(); emit("connect_start", 0L, "proxy=" + (proxy == null ? "none" : proxy.type()));
+        connectStartedNs = System.nanoTime(); emit("connect_start", 0L, "proxy=" + (proxy == null ? "none" : proxy.type()));
     }
     @Override public void secureConnectStart(Call call) { phaseStartedNs = System.nanoTime(); emit("tls_start", 0L, ""); }
     @Override public void secureConnectEnd(Call call, Handshake handshake) {
         long d = System.nanoTime() - phaseStartedNs; emit("tls_end", d, "tls=" + (handshake == null ? "none" : handshake.tlsVersion()));
     }
     @Override public void connectEnd(Call call, InetSocketAddress address, Proxy proxy, Protocol protocol) {
-        long d = System.nanoTime() - phaseStartedNs; emit("connect_end", d, "protocol=" + protocol);
+        long d = connectStartedNs == 0L ? 0L : System.nanoTime() - connectStartedNs; emit("connect_end", d, "protocol=" + protocol);
     }
     @Override public void connectionAcquired(Call call, Connection connection) {
         emit("connection_acquired", 0L, "protocol=" + (connection == null ? "unknown" : connection.protocol()));

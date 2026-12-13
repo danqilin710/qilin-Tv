@@ -1027,7 +1027,20 @@ public class DetailActivity extends BaseActivity {
         final String lineProbeGroupId = "detail-" + System.nanoTime();
 
         for (final VodInfo.VodSeriesFlag flag : snapshot) {
+            final String probeTaskId = com.github.tvbox.osc.util.PlaybackObservation.newId("detailprobe");
+            final long submittedAt = android.os.SystemClock.elapsedRealtime();
+            com.github.tvbox.osc.util.PlaybackPerfLog.event("detail_probe_task_submit",
+                    "taskId=" + probeTaskId + ",groupId=" + lineProbeGroupId
+                            + ",sourceKey=" + targetSourceKey + ",lineKey="
+                            + SiteQualityStore.lineKey(targetSourceKey, flag.name)
+                            + ",thread=" + com.github.tvbox.osc.util.PlaybackObservation.threadName());
             pool.execute(() -> {
+                long startedAt = android.os.SystemClock.elapsedRealtime();
+                com.github.tvbox.osc.util.PlaybackPerfLog.event("detail_probe_task_start",
+                        "taskId=" + probeTaskId + ",groupId=" + lineProbeGroupId
+                                + ",sourceKey=" + targetSourceKey
+                                + ",queueWaitMs=" + Math.max(0L, startedAt - submittedAt)
+                                + ",thread=" + com.github.tvbox.osc.util.PlaybackObservation.threadName());
                 try {
                     if (cancelled.get()) return;
                     List<VodInfo.VodSeries> list = targetInfo.seriesMap.get(flag.name);
@@ -1054,6 +1067,11 @@ public class DetailActivity extends BaseActivity {
                         }
                     }
                 } finally {
+                    com.github.tvbox.osc.util.PlaybackPerfLog.event("detail_probe_task_end",
+                            "taskId=" + probeTaskId + ",groupId=" + lineProbeGroupId
+                                    + ",sourceKey=" + targetSourceKey
+                                    + ",elapsedMs=" + Math.max(0L, android.os.SystemClock.elapsedRealtime() - submittedAt)
+                                    + ",thread=" + com.github.tvbox.osc.util.PlaybackObservation.threadName());
                     if (remaining.decrementAndGet() == 0 && !cancelled.get()) {
                         runOnUiThread(() -> applyLineProbeResults(targetInfo, probeResults, lineProbeGroupId));
                     }
