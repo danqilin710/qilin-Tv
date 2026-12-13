@@ -1043,8 +1043,14 @@ public class DetailActivity extends BaseActivity {
                         if (r.isPlayable()) {
                             SiteQualityStore.recordProbeSuccess(
                                     SiteQualityStore.lineKey(targetSourceKey, flag.name), r.latencyMs, r.quality);
+                            com.github.tvbox.osc.util.QualityEventStore.record(
+                                    com.github.tvbox.osc.util.QualityEventStore.PROBE_SUCCESS, targetSourceKey,
+                                    SiteQualityStore.lineKey(targetSourceKey, flag.name), "SUCCESS", "detail_line_probe", r.latencyMs);
                         } else if (r.status == StreamProbe.Status.FAILED) {
                             SiteQualityStore.recordProbeFailure(SiteQualityStore.lineKey(targetSourceKey, flag.name));
+                            com.github.tvbox.osc.util.QualityEventStore.record(
+                                    com.github.tvbox.osc.util.QualityEventStore.PROBE_FAILURE, targetSourceKey,
+                                    SiteQualityStore.lineKey(targetSourceKey, flag.name), "FAILURE", "detail_line_probe_failed", r.latencyMs);
                         }
                     }
                 } finally {
