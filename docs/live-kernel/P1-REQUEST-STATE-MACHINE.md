@@ -22,10 +22,10 @@ a MediaSource/DataSource, open network connections, or change LivePlayActivity.
 
 ## Ownership and limitations
 
-The coordinator owns its worker and timer executors when constructed with the
-default constructor. The injection constructor transfers executor lifecycle
-ownership to the coordinator as well; `close()` shuts them down only for the
-default-owned executor set, leaving injected executors running for their owner.
+The coordinator owns its worker and timer executors in both constructors.
+The injection constructor is intended for controlled test/integration executors;
+`close()` shuts down the injected executors too. Callers must not share those
+executors with unrelated components.
 
 Resolver implementations must propagate cancellation to their underlying
 operation where supported. Thread interruption is best-effort and does not
