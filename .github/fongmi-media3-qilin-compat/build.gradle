@@ -1,0 +1,55 @@
+plugins {
+    id 'com.android.library' version '8.5.2'
+    id 'org.jetbrains.kotlin.android' version '1.9.25'
+}
+
+android {
+    namespace 'com.qilin.fongmimedia3compat'
+    compileSdk 34
+
+    defaultConfig {
+        minSdk 21
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    kotlinOptions {
+        jvmTarget = '1.8'
+    }
+}
+
+configurations.configureEach {
+    resolutionStrategy.eachDependency { details ->
+        if (details.requested.group == "androidx.media3") {
+            details.useVersion("1.11.0-alpha01-fongmi")
+            details.because("All Media3 modules must use the pinned FongMi fork")
+        }
+    }
+}
+
+dependencies {
+    implementation "org.jetbrains.kotlin:kotlin-stdlib:1.9.25"
+
+    implementation "androidx.media3:media3-common:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-container:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-database:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-datasource:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-datasource-okhttp:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-datasource-rtmp:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-decoder:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-effect:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-exoplayer:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-exoplayer-dash:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-exoplayer-hls:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-exoplayer-rtsp:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-exoplayer-smoothstreaming:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-extractor:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-session:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-ui:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-ui-danmaku:1.11.0-alpha01-fongmi"
+
+    implementation "io.github.anilbeesetti:nextlib-media3ext:1.10.0-0.12.1-fongmi-softload-av3a-r1"
+}
