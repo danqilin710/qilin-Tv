@@ -1,141 +1,263 @@
 package com.qilin.tv.livekernel.fongmi;
 
 import android.content.Context;
+import android.content.res.AssetFileDescriptor;
+import android.net.TrafficStats;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.PlaybackParameters;
+import androidx.media3.common.Player;
+import androidx.media3.common.VideoSize;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.MediaSource;
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 
-import com.github.tvbox.osc.player.EXOmPlayer;
+import com.github.tvbox.osc.base.App;
+import com.github.tvbox.osc.util.HawkUtils;
 import com.qilin.tv.livekernel.api.LiveKernelListener;
 import com.qilin.tv.livekernel.api.LiveKernelSession;
 import com.qilin.tv.livekernel.api.LivePlaybackRequest;
 import com.qilin.tv.livekernel.api.LivePlaybackState;
 
+import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
+import xyz.doikki.videoplayer.exo.ExoMediaSourceHelper;
 import xyz.doikki.videoplayer.player.AbstractPlayer;
+import xyz.doikki.videoplayer.player.Media3PlayerProvider;
+import xyz.doikki.videoplayer.util.PlayerUtils;
 
 /**
- * Live-only playback session.
+ * Independent live-only Media3 session.
  *
- * <p>The session owns one Qilin Media3 player instance. It deliberately reuses
- * EXOmPlayer's existing renderer, MediaSource and WarmMediaDataSource path;
- * VOD continues to use EXOmPlayer directly through its existing factory.</p>
+ * <p>This class owns ExoPlayer directly; it does not inherit EXOmPlayer or
+ * Doikki's ExoMediaPlayer. MediaSource construction intentionally remains on
+ * Qilin's existing helper so HLS extraction, request headers and warm-data
+ * behavior are not changed by this player-boundary migration.</p>
  */
-public final class FongMiLiveKernelSession extends EXOmPlayer implements LiveKernelSession {
-    private final String sessionId = UUID.randomUUID().toString();
-    private volatile boolean released;
-    private boolean initialized;
-    private LiveKernelListener kernelListener;
-    private PlayerEventListener downstreamListener;
-    private LivePlaybackRequest request;
+@UnstableApi
+public final class FongMiLiveKernelSession extends AbstractPlayer
+        implements LiveKernelSession, Media3PlayerProvider, Player.Listener {
 
-    /** Constructor used by Doikki's PlayerFactory; the URL arrives in setDataSource(). */
+    private final String sessionId = UUID.randomUUID().toString();
+    private final Context appContext;
+    private final ExoMediaSourceHelper mediaSourceHelper;
+    private volatile boolean released;
+    private volatile ExoPlayer player;
+    private volatile MediaSource mediaSource;
+    private volatile boolean preparing;
+    private volatile boolean preferSoftwareDecoder;
+    private volatile PlaybackParameters playbackParameters;
+    private volatile LiveKernelListener kernelListener;
+
     public FongMiLiveKernelSession(Context context) {
-        super(context);
+        if (context == null) throw new IllegalArgumentException("context must not be null");
+        appContext = context.getApplicationContext();
+        mediaSourceHelper = ExoMediaSourceHelper.getInstance(appContext);
     }
 
-    /** Constructor used by the standalone LiveKernel API. */
     FongMiLiveKernelSession(Context context, LivePlaybackRequest request,
                             @Nullable LiveKernelListener listener) {
         this(context);
         if (request == null) throw new IllegalArgumentException("request must not be null");
-        this.kernelListener = listener;
+        kernelListener = listener;
         initPlayer();
         setDataSource(request.getUrl(), request.getHeaders());
     }
 
-    void setKernelListener(@Nullable LiveKernelListener listener) {
-        this.kernelListener = listener;
+    public void setPreferSoftwareDecoder(boolean preferSoftwareDecoder) {
+        if (player != null) {
+            throw new IllegalStateException("decoder preference must be set before initPlayer");
+        }
+        this.preferSoftwareDecoder = preferSoftwareDecoder;
     }
 
     @Override
     public synchronized void initPlayer() {
-        if (initialized || released) return;
-        super.initPlayer();
-        initialized = true;
+        if (released || player != null) return;
+
+        DefaultRenderersFactory renderersFactory = HawkUtils.createExoRendererActualValue(appContext);
+        renderersFactory.setEnableDecoderFallback(true);
+        renderersFactory.setExtensionRendererMode(preferSoftwareDecoder
+                ? DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                : HawkUtils.getExoRendererModeActualValue());
+
+        DefaultTrackSelector trackSelector = new DefaultTrackSelector(appContext);
+        trackSelector.setParameters(trackSelector.getParameters().buildUpon()
+                .setTunnelingEnabled(false).build());
+
+        ExoPlayer created = new ExoPlayer.Builder(appContext)
+                .setLoadControl(new DefaultLoadControl())
+                .setRenderersFactory(renderersFactory)
+                .setTrackSelector(trackSelector)
+                .build();
+        created.addListener(this);
+        player = created;
+        created.setPlayWhenReady(true);
     }
 
     @Override
     public void setDataSource(String path, Map<String, String> headers) {
         if (released) return;
-        String userAgent = null;
-        if (headers != null) {
-            for (Map.Entry<String, String> entry : headers.entrySet()) {
-                if (entry.getKey() != null && "user-agent".equalsIgnoreCase(entry.getKey())) {
-                    userAgent = entry.getValue();
-                    break;
-                }
-            }
-        }
-        request = new LivePlaybackRequest(path, headers, userAgent);
-        super.setDataSource(path, headers);
+        Map<String, String> safeHeaders = headers == null ? null : new HashMap<>(headers);
+        mediaSource = path == null || path.trim().isEmpty()
+                ? null : mediaSourceHelper.getMediaSource(path, safeHeaders);
     }
 
     @Override
-    public void setPlayerEventListener(@Nullable PlayerEventListener listener) {
-        downstreamListener = listener;
-        super.setPlayerEventListener(new PlayerEventListener() {
-            @Override
-            public void onError(int code, String msg) {
-                if (downstreamListener != null) downstreamListener.onError(code, msg);
-                notifyError(code, msg, null);
-            }
-
-            @Override
-            public void onCompletion() {
-                if (downstreamListener != null) downstreamListener.onCompletion();
-                notifyState(LivePlaybackState.ENDED);
-            }
-
-            @Override
-            public void onInfo(int what, int extra) {
-                if (downstreamListener != null) downstreamListener.onInfo(what, extra);
-                if (what == MEDIA_INFO_BUFFERING_START) {
-                    notifyState(LivePlaybackState.BUFFERING);
-                } else if (what == MEDIA_INFO_BUFFERING_END || what == MEDIA_INFO_RENDERING_START) {
-                    notifyState(LivePlaybackState.PLAYING);
-                }
-            }
-
-            @Override
-            public void onPrepared() {
-                if (downstreamListener != null) downstreamListener.onPrepared();
-                notifyState(LivePlaybackState.READY);
-            }
-
-            @Override
-            public void onVideoSizeChanged(int width, int height) {
-                if (downstreamListener != null) downstreamListener.onVideoSizeChanged(width, height);
-            }
-        });
+    public void setDataSource(AssetFileDescriptor fd) {
+        // Live URL sessions do not accept asset descriptors.
     }
 
     @Override
     public void prepareAsync() {
-        if (released) return;
+        ExoPlayer current = player;
+        MediaSource source = mediaSource;
+        if (released || current == null || source == null) return;
+        preparing = true;
         notifyState(LivePlaybackState.PREPARING);
-        super.prepareAsync();
+        current.setMediaSource(source);
+        PlaybackParameters parameters = playbackParameters;
+        if (parameters != null) current.setPlaybackParameters(parameters);
+        current.prepare();
     }
 
     @Override
     public void start() {
-        if (!released) super.start();
+        ExoPlayer current = player;
+        if (!released && current != null) current.setPlayWhenReady(true);
     }
 
     @Override
     public void pause() {
-        if (!released) super.pause();
+        ExoPlayer current = player;
+        if (!released && current != null) current.setPlayWhenReady(false);
     }
 
     @Override
     public void stop() {
-        if (!released) {
-            super.stop();
-            notifyState(LivePlaybackState.IDLE);
+        ExoPlayer current = player;
+        if (released || current == null) return;
+        current.stop();
+        current.clearMediaItems();
+        preparing = false;
+        notifyState(LivePlaybackState.IDLE);
+    }
+
+    @Override
+    public void reset() {
+        stop();
+        mediaSource = null;
+    }
+
+    @Override
+    public boolean isPlaying() {
+        ExoPlayer current = player;
+        return !released && current != null && current.isPlaying();
+    }
+
+    @Override
+    public void seekTo(long time) {
+        ExoPlayer current = player;
+        if (!released && current != null) current.seekTo(time);
+    }
+
+    @Override
+    public synchronized void release() {
+        if (released) return;
+        released = true;
+        ExoPlayer current = player;
+        player = null;
+        if (current != null) {
+            current.removeListener(this);
+            current.clearVideoSurface();
+            current.release();
         }
+        mediaSource = null;
+        preparing = false;
+        notifyState(LivePlaybackState.RELEASED);
+    }
+
+    @Override
+    public long getCurrentPosition() {
+        ExoPlayer current = player;
+        return released || current == null ? 0 : current.getCurrentPosition();
+    }
+
+    @Override
+    public long getDuration() {
+        ExoPlayer current = player;
+        if (released || current == null) return 0;
+        long duration = current.getDuration();
+        return duration < 0 ? 0 : duration;
+    }
+
+    @Override
+    public int getBufferedPercentage() {
+        ExoPlayer current = player;
+        return released || current == null ? 0 : current.getBufferedPercentage();
+    }
+
+    @Override
+    public void setSurface(Surface surface) {
+        ExoPlayer current = player;
+        if (!released && current != null) current.setVideoSurface(surface);
+    }
+
+    @Override
+    public void setDisplay(SurfaceHolder holder) {
+        ExoPlayer current = player;
+        if (released || current == null) return;
+        if (holder == null) current.clearVideoSurface();
+        else current.setVideoSurfaceHolder(holder);
+    }
+
+    @Override
+    public void setVolume(float left, float right) {
+        ExoPlayer current = player;
+        if (!released && current != null) current.setVolume((left + right) / 2f);
+    }
+
+    @Override
+    public void setLooping(boolean looping) {
+        ExoPlayer current = player;
+        if (!released && current != null) {
+            current.setRepeatMode(looping ? Player.REPEAT_MODE_ALL : Player.REPEAT_MODE_OFF);
+        }
+    }
+
+    @Override
+    public void setOptions() {
+        start();
+    }
+
+    @Override
+    public void setSpeed(float speed) {
+        PlaybackParameters parameters = new PlaybackParameters(speed);
+        playbackParameters = parameters;
+        ExoPlayer current = player;
+        if (!released && current != null) current.setPlaybackParameters(parameters);
+    }
+
+    @Override
+    public float getSpeed() {
+        PlaybackParameters parameters = playbackParameters;
+        return parameters == null ? 1f : parameters.speed;
+    }
+
+    @Override
+    public long getTcpSpeed() {
+        if (released || TrafficStats.getUidRxBytes(
+                App.getInstance().getApplicationInfo().uid) == TrafficStats.UNSUPPORTED) return 0;
+        return PlayerUtils.getNetSpeed(appContext);
     }
 
     @Override
@@ -145,12 +267,12 @@ public final class FongMiLiveKernelSession extends EXOmPlayer implements LiveKer
 
     @Override
     public void setVideoSurface(Surface surface) {
-        if (!released) setSurface(surface);
+        setSurface(surface);
     }
 
     @Override
     public void clearVideoSurface() {
-        if (!released) setSurface(null);
+        setSurface(null);
     }
 
     @Override
@@ -164,38 +286,75 @@ public final class FongMiLiveKernelSession extends EXOmPlayer implements LiveKer
     }
 
     @Override
-    public void release() {
-        if (released) return;
-        released = true;
-        super.release();
-        notifyState(LivePlaybackState.RELEASED);
+    public Player getMedia3Player() {
+        return player;
     }
 
     @Override
-    public void setDisplay(SurfaceHolder holder) {
-        if (!released) super.setDisplay(holder);
-    }
-
-    private void notifyState(LivePlaybackState state) {
-        if (released && state != LivePlaybackState.RELEASED) return;
-        LiveKernelListener listener = kernelListener;
-        if (listener == null) return;
-        try {
-            listener.onStateChanged(sessionId, state);
-        } catch (RuntimeException ignored) {
-            // Client callbacks must not break the playback thread.
+    public void onPlaybackStateChanged(int state) {
+        if (released) return;
+        if (state == Player.STATE_BUFFERING) {
+            notifyInfo(MEDIA_INFO_BUFFERING_START, getBufferedPercentage());
+        } else if (state == Player.STATE_READY) {
+            if (preparing) {
+                preparing = false;
+                notifyState(LivePlaybackState.READY);
+                if (mPlayerEventListener != null) mPlayerEventListener.onPrepared();
+                notifyInfo(MEDIA_INFO_RENDERING_START, 0);
+            } else {
+                notifyInfo(MEDIA_INFO_BUFFERING_END, getBufferedPercentage());
+            }
+        } else if (state == Player.STATE_ENDED) {
+            if (mPlayerEventListener != null) mPlayerEventListener.onCompletion();
+            notifyState(LivePlaybackState.ENDED);
         }
     }
 
-    private void notifyError(int code, String message, Throwable cause) {
+    @Override
+    public void onRenderedFirstFrame() {
+        if (!released) notifyInfo(MEDIA_INFO_RENDERING_START, 0);
+    }
+
+    @Override
+    public void onVideoSizeChanged(@NonNull VideoSize size) {
+        if (!released && mPlayerEventListener != null) {
+            mPlayerEventListener.onVideoSizeChanged(size.width, size.height);
+        }
+    }
+
+    @Override
+    public void onPlayerError(@NonNull PlaybackException error) {
         if (released) return;
+        String message = error.getMessage() == null
+                ? error.getClass().getSimpleName() : error.getMessage();
+        if (mPlayerEventListener != null) mPlayerEventListener.onError(error.errorCode, message);
         LiveKernelListener listener = kernelListener;
-        if (listener == null) return;
+        if (listener != null) {
+            try {
+                listener.onStateChanged(sessionId, LivePlaybackState.ERROR);
+                listener.onError(sessionId, error.errorCode, message, error);
+            } catch (RuntimeException ignored) {
+                // External callbacks must not break the playback looper.
+            }
+        }
+    }
+
+    private void notifyInfo(int what, int extra) {
+        if (released) return;
+        if (what == MEDIA_INFO_BUFFERING_START) notifyState(LivePlaybackState.BUFFERING);
+        else if (what == MEDIA_INFO_BUFFERING_END || what == MEDIA_INFO_RENDERING_START) {
+            notifyState(LivePlaybackState.PLAYING);
+        }
+        if (mPlayerEventListener != null) mPlayerEventListener.onInfo(what, extra);
+    }
+
+    private void notifyState(LivePlaybackState state) {
+        LiveKernelListener listener = kernelListener;
+        if (listener == null || (released && state != LivePlaybackState.RELEASED)) return;
         try {
-            listener.onStateChanged(sessionId, LivePlaybackState.ERROR);
-            listener.onError(sessionId, code, message, cause);
+            listener.onStateChanged(sessionId, state);
         } catch (RuntimeException ignored) {
-            // Client callbacks must not break the playback thread.
+            // External callbacks must not break the playback looper.
         }
     }
 }
