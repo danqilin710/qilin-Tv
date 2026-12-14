@@ -1,6 +1,9 @@
 pluginManagement {
     repositories {
         google()
+        maven { url "https://maven.aliyun.com/repository/google" }
+        maven { url "https://maven.aliyun.com/repository/gradle-plugin" }
+        maven { url "https://maven.aliyun.com/repository/central" }
         mavenCentral()
         gradlePluginPortal()
     }
@@ -13,6 +16,9 @@ dependencyResolutionManagement {
             url = uri("../../third_party/fongmi-maven")
         }
         google()
+        maven { url "https://maven.aliyun.com/repository/google" }
+        maven { url "https://maven.aliyun.com/repository/central" }
+        maven { url "https://maven.aliyun.com/repository/public" }
         mavenCentral()
     }
 }
