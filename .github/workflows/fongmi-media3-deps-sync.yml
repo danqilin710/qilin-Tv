@@ -125,8 +125,8 @@ jobs:
           test "$artifact_count" -gt 0
           echo "Verified $checked upstream Media3 SHA-256 sidecars."
           echo "Recorded SHA-256 for $artifact_count imported artifacts."
-          echo "Media3 artifact files: $(find "$MEDIA3_ROOT" -type f | grep -E '\\.(aar|jar|pom|module)$' | wc -l)"
-          echo "NextLib artifact files: $(find "$ROOT/io/github/anilbeesetti/nextlib-media3ext" -type f | grep -E '\\.(aar|jar|pom|module)$' | wc -l)"
+          echo "Media3 artifact files: $(find "$MEDIA3_ROOT" -type f | grep -E '\.(aar|jar|pom|module)$' | wc -l)"
+          echo "NextLib artifact files: $(find "$ROOT/io/github/anilbeesetti/nextlib-media3ext" -type f | grep -E '\.(aar|jar|pom|module)$' | wc -l)"
 
       - name: Commit dependency snapshot to isolated branch
         shell: bash
@@ -165,13 +165,22 @@ jobs:
           java-version: '17'
           cache: gradle
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android API 34
+      - name: Install Android API 34 from runner SDK
+        shell: bash
         run: |
-          yes | sdkmanager --licenses >/dev/null
-          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
+          test -x "$SDKMANAGER" || {
+            echo "Android sdkmanager not found under $SDK_ROOT" >&2
+            exit 1
+          }
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/build-tools/34.0.0" >> "$GITHUB_PATH"
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Recheck imported artifact hashes
         run: sha256sum --check third_party/fongmi-media-artifacts.sha256
