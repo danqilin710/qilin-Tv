@@ -107,7 +107,7 @@ class PlaybackLabActivity : Activity() {
 
         urlInput = EditText(this).apply {
             hint = "Media URL (MP4 / HLS / DASH)"
-            singleLine = true
+            setSingleLine(true)
             textSize = 14f
             setTextColor(0xFFFFFFFF.toInt())
             setHintTextColor(0xFFAAAAAA.toInt())
@@ -209,7 +209,7 @@ class PlaybackLabActivity : Activity() {
     private fun log(message: String) {
         if (!::eventLog.isInitialized) return
         val line = "${System.currentTimeMillis()}  $message"
-        val existing = eventLog.text.toString().lineSequence().takeLast(99).toList()
+        val existing = eventLog.text.toString().split('\n').takeLast(99)
         eventLog.text = (existing + line).joinToString("\n")
     }
 
