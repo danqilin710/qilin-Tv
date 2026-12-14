@@ -5,61 +5,116 @@ on:
     branches:
       - test/playback-buffer-optimization
     paths:
-      - docs/diagnostics/playback-runtime-dependency-probe.txt
+      - 'docs/diagnostics/playback-runtime-dependency-probe.txt'
 
 permissions:
   contents: read
 
+concurrency:
+  group: playback-runtime-dependency-diagnostic-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  resolve-runtime-dependencies:
-    name: Resolve app runtime dependency graphs
+  runtime-dependencies:
+    name: Resolve runtime dependency graphs
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - name: Checkout diagnostic branch
         uses: actions/checkout@v4
-        with:
-          ref: test/playback-buffer-optimization
 
-      - name: Set up JDK 17
+      - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Make Gradle wrapper executable
-        run: chmod +x ./gradlew
-
-      - name: Resolve Normal runtime dependency graph
+      - name: Prepare Android SDK
         shell: bash
         run: |
-          mkdir -p dependency-reports
-          ./gradlew --no-daemon --console=plain :app:dependencies --configuration universalGenericNormalDebugRuntimeClasspath | tee dependency-reports/normal-runtime.txt
+          set -euo pipefail
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          "$SDKMANAGER" --install "platforms;android-34"
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
 
-      - name: Resolve Python runtime dependency graph
+      - name: Prepare Gradle wrapper
+        run: |
+          sed -i 's/\r$//' ./gradlew
+          chmod +x ./gradlew
+
+      - name: Resolve runtime classpaths and inspect network dependencies
         shell: bash
         run: |
-          ./gradlew --no-daemon --console=plain :app:dependencies --configuration universalGenericPythonDebugRuntimeClasspath | tee dependency-reports/python-runtime.txt
+          set -u
+          OUT="${{ runner.temp }}/runtime-dependency-diagnostic"
+          mkdir -p "$OUT"
+          overall=0
 
-      - name: Inspect OkHttp, Okio, Brotli and NextLib versions
-        shell: bash
-        run: |
-          set -o pipefail
-          for configuration in universalGenericNormalDebugRuntimeClasspath universalGenericPythonDebugRuntimeClasspath; do
-            for dependency in 'com.squareup.okhttp3:okhttp' 'com.squareup.okio:okio' 'org.brotli:dec' 'com.github.anilbeesetti.nextlib:nextlib-media3ext'; do
-              safe_name=$(printf '%s' "$dependency" | tr ':.' '__')
-              ./gradlew --no-daemon --console=plain :app:dependencyInsight --configuration "$configuration" --dependency "$dependency" | tee "dependency-reports/${configuration}-${safe_name}.txt"
+          run_gradle() {
+            local label="$1"
+            shift
+            echo "::group::$label"
+            set +e
+            ./gradlew "$@" --no-daemon --console=plain > "$OUT/$label.log" 2>&1
+            local rc=$?
+            set -e
+            printf '%s\n' "$rc" > "$OUT/$label.exit-code"
+            if [ "$rc" -eq 0 ]; then
+              echo "Completed: $label"
+            else
+              echo "Failed (exit $rc): $label"
+              overall=1
+            fi
+            echo "::endgroup::"
+          }
+
+          set -e
+          for configuration in \
+            universalGenericNormalDebugRuntimeClasspath \
+            universalGenericPythonDebugRuntimeClasspath
+          do
+            run_gradle "${configuration}-full-tree" \
+              :app:dependencies --configuration "$configuration"
+
+            for dependency in \
+              'com.squareup.okhttp3:okhttp' \
+              'com.squareup.okio:okio' \
+              'com.squareup.okio:okio-jvm' \
+              'com.lzy.net:okgo' \
+              'com.github.anilbeesetti.nextlib:nextlib-media3ext'
+            do
+              safe_name="$(printf '%s' "$dependency" | tr ':.' '--')"
+              run_gradle "${configuration}-insight-${safe_name}" \
+                :app:dependencyInsight --configuration "$configuration" --dependency "$dependency"
             done
           done
 
-      - name: Upload dependency reports
+          {
+            echo "Branch: $GITHUB_REF_NAME"
+            echo "Commit: $GITHUB_SHA"
+            echo "Generated: $(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+            echo
+            echo "Local JAR/AAR inventory and SHA-256:"
+            if [ -d app/libs ]; then
+              find app/libs -maxdepth 1 -type f \( -name '*.jar' -o -name '*.aar' \) -print0 |
+                sort -z |
+                xargs -0 -r sha256sum
+            else
+              echo "app/libs directory not found"
+            fi
+          } > "$OUT/local-artifacts-sha256.txt"
+
+          if [ "$overall" -ne 0 ]; then
+            echo "One or more dependency-resolution commands failed. Logs are retained as an artifact."
+            exit 1
+          fi
+
+      - name: Upload dependency diagnostic
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: playback-runtime-dependency-reports
-          path: dependency-reports/
+          name: qilintv-runtime-dependency-diagnostic
+          path: ${{ runner.temp }}/runtime-dependency-diagnostic/
           if-no-files-found: warn
           retention-days: 14
