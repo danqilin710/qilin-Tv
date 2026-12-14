@@ -82,7 +82,7 @@ jobs:
               echo "expected=$expected actual=$actual" >&2
               exit 1
             }
-            printf '%s  %s\\n' "$actual" "$artifact" >> third_party/fongmi-media-artifacts.sha256
+            printf '%s  %s\n' "$actual" "$artifact" >> third_party/fongmi-media-artifacts.sha256
             checked=$((checked + 1))
           done < <(find "$ROOT" -type f -name '*.sha256' -print0 | sort -z)
 
@@ -102,7 +102,7 @@ jobs:
             esac
           done < <(find "$ROOT" -type f)
 
-          artifact_count="$(find "$ROOT" -type f | grep -E '\\.(aar|jar|pom|module)$' | wc -l)"
+          artifact_count="$(find "$ROOT" -type f | grep -E '\.(aar|jar|pom|module)$' | wc -l)"
           echo "Verified $checked SHA-256 sidecars."
           echo "Artifact files: $artifact_count"
 
@@ -156,7 +156,7 @@ jobs:
 
       - name: Resolve and compile FongMi Media3 probe
         run: |
-          sed -i 's/\\r$//' ./gradlew
+          sed -i 's/\r$//' ./gradlew
           chmod +x ./gradlew
           ./gradlew -p .github/fongmi-media3-verification \
             verifyDebugAarMetadata compileDebugJavaWithJavac --no-daemon --stacktrace
