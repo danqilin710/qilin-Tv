@@ -63,10 +63,6 @@ class PlaybackLabActivity : Activity() {
             log("isPlaying=$isPlaying")
         }
 
-        override fun onRenderedFirstFrame() {
-            log("firstFrame rendered")
-        }
-
         override fun onPlayerError(error: PlaybackException) {
             log("ERROR ${error.errorCodeName}: ${error.message ?: "no message"}")
         }
