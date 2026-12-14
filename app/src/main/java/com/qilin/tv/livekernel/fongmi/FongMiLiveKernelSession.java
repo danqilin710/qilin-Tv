@@ -21,6 +21,9 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 
 import com.github.tvbox.osc.base.App;
 import com.github.tvbox.osc.util.HawkUtils;
+import com.github.tvbox.osc.util.HawkConfig;
+import com.github.tvbox.osc.util.PlaybackCompatProfile;
+import com.orhanobut.hawk.Hawk;
 import com.qilin.tv.livekernel.api.LiveKernelListener;
 import com.qilin.tv.livekernel.api.LiveKernelSession;
 import com.qilin.tv.livekernel.api.LivePlaybackRequest;
@@ -53,6 +56,9 @@ public final class FongMiLiveKernelSession extends AbstractPlayer
     private volatile boolean released;
     private volatile ExoPlayer player;
     private volatile MediaSource mediaSource;
+    private volatile String sourceUrl;
+    private volatile Map<String, String> sourceHeaders;
+    private int retriedTimes;
     private volatile boolean preparing;
     private volatile boolean preferSoftwareDecoder;
     private volatile PlaybackParameters playbackParameters;
@@ -107,9 +113,10 @@ public final class FongMiLiveKernelSession extends AbstractPlayer
     @Override
     public void setDataSource(String path, Map<String, String> headers) {
         if (released) return;
-        Map<String, String> safeHeaders = headers == null ? null : new HashMap<>(headers);
+        sourceUrl = path;
+        sourceHeaders = headers == null ? null : new HashMap<>(headers);
         mediaSource = path == null || path.trim().isEmpty()
-                ? null : mediaSourceHelper.getMediaSource(path, safeHeaders);
+                ? null : mediaSourceHelper.getMediaSource(path, sourceHeaders);
     }
 
     @Override
@@ -182,6 +189,8 @@ public final class FongMiLiveKernelSession extends AbstractPlayer
             current.release();
         }
         mediaSource = null;
+        sourceUrl = null;
+        sourceHeaders = null;
         preparing = false;
         notifyState(LivePlaybackState.RELEASED);
     }
@@ -327,12 +336,56 @@ public final class FongMiLiveKernelSession extends AbstractPlayer
         if (released) return;
         String message = error.getMessage() == null
                 ? error.getClass().getSimpleName() : error.getMessage();
-        if (mPlayerEventListener != null) mPlayerEventListener.onError(error.errorCode, message);
+
+        // Preserve the existing live EXO compatibility gate and configured SOCKS retry path.
+        if (!PlaybackCompatProfile.isCompatibilityError(error.errorCode, message)) {
+            String proxyServer = Hawk.get(HawkConfig.PROXY_SERVER, "");
+            if (proxyServer == null || proxyServer.isEmpty()) {
+                if (retriedTimes == 0) {
+                    retriedTimes++;
+                    retryCurrentSource();
+                    return;
+                }
+            } else {
+                String[] servers = proxyServer.split("\\s+|,|;|，");
+                if (retriedTimes < servers.length) {
+                    String[] endpoint = servers[retriedTimes].split(":");
+                    if (endpoint.length == 2) {
+                        try {
+                            mediaSourceHelper.setSocksProxy(endpoint[0], Integer.parseInt(endpoint[1]));
+                            retriedTimes++;
+                            retryCurrentSource();
+                            return;
+                        } catch (RuntimeException ignored) {
+                            // Fall through to the original playback error.
+                        }
+                    }
+                }
+            }
+        }
+        notifyError(error.errorCode, message, error);
+    }
+
+    private void retryCurrentSource() {
+        if (released || player == null || sourceUrl == null) return;
+        try {
+            mediaSource = mediaSourceHelper.getMediaSource(sourceUrl, sourceHeaders);
+            prepareAsync();
+            start();
+        } catch (RuntimeException error) {
+            notifyError(PlaybackException.ERROR_CODE_UNSPECIFIED,
+                    error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage(),
+                    error);
+        }
+    }
+
+    private void notifyError(int code, String message, Throwable cause) {
+        if (mPlayerEventListener != null) mPlayerEventListener.onError(code, message);
         LiveKernelListener listener = kernelListener;
         if (listener != null) {
             try {
                 listener.onStateChanged(sessionId, LivePlaybackState.ERROR);
-                listener.onError(sessionId, error.errorCode, message, error);
+                listener.onError(sessionId, code, message, cause);
             } catch (RuntimeException ignored) {
                 // External callbacks must not break the playback looper.
             }
