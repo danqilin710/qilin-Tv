@@ -1,10 +1,10 @@
 plugins {
-    id 'com.android.library' version '9.2.1'
+    id 'com.android.library' version '8.10.1'
 }
 
 android {
     namespace 'com.qilin.media3verification'
-    compileSdk 37
+    compileSdk 36
 
     defaultConfig {
         minSdk 24
@@ -43,5 +43,4 @@ dependencies {
     implementation "androidx.media3:media3-session:1.11.0-alpha01-fongmi"
     implementation "androidx.media3:media3-ui:1.11.0-alpha01-fongmi"
     implementation "androidx.media3:media3-ui-danmaku:1.11.0-alpha01-fongmi"
-    implementation "io.github.anilbeesetti:nextlib-media3ext:1.10.0-0.12.1-fongmi-softload-av3a-r1"
 }
