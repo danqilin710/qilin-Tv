@@ -66,9 +66,9 @@ class PlaybackLabActivity : Activity() {
             val batch = ArrayList<String>()
             while (true) batch.add(pendingUiLines.poll() ?: break)
             if (batch.isNotEmpty()) {
-                val combined = (eventLog.text.toString().split('\\n') + batch)
+                val combined = (eventLog.text.toString().split('\n') + batch)
                     .takeLast(MAX_VISIBLE_LOG_LINES)
-                eventLog.text = combined.joinToString("\\n")
+                eventLog.text = combined.joinToString("\n")
             }
             uiFlushScheduled.set(false)
             if (pendingUiLines.isNotEmpty()) scheduleUiLogFlush()
@@ -367,7 +367,7 @@ class PlaybackLabActivity : Activity() {
         val batch = ArrayList<String>()
         while (true) batch.add(pendingFileLines.poll() ?: break)
         if (batch.isNotEmpty()) {
-            sessionLogFile.appendText(batch.joinToString("\\n", postfix = "\\n"))
+            sessionLogFile.appendText(batch.joinToString("\n", postfix = "\n"))
         }
     }
 
