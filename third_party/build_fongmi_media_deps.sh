@@ -230,7 +230,7 @@ patch_media_pom_workaround() {
 }
 
 apply_media_patches() {
-  local patch_dir="$THIRD_PARTY_DIR/patches"
+  local patch_dir="$THIRD_PARTY_DIR/fongmi-media-patches"
   local patch_file
   [[ -d "$patch_dir" ]] || return 0
   for patch_file in "$patch_dir"/media3-*.patch; do
@@ -244,8 +244,8 @@ apply_media_patches() {
 apply_nextlib_patches() {
   local patch_file
   local patches=(
-    "$THIRD_PARTY_DIR/patches/nextlib-ffmpeg-soft-load-shedding.patch"
-    "$THIRD_PARTY_DIR/patches/nextlib-av3a.patch"
+    "$THIRD_PARTY_DIR/fongmi-media-patches/nextlib-ffmpeg-soft-load-shedding.patch"
+    "$THIRD_PARTY_DIR/fongmi-media-patches/nextlib-av3a.patch"
   )
   for patch_file in "${patches[@]}"; do
     if [[ ! -f "$patch_file" ]]; then
@@ -262,7 +262,7 @@ apply_media_build_mirrors() {
   if [[ "$USE_ALIYUN_MIRRORS" != "1" ]]; then
     return 0
   fi
-  local patch_file="$THIRD_PARTY_DIR/patches/gradle-media3-aliyun-mirrors.patch"
+  local patch_file="$THIRD_PARTY_DIR/fongmi-media-patches/gradle-media3-aliyun-mirrors.patch"
   if [[ ! -f "$patch_file" ]]; then
     echo "Missing Media3 Gradle mirror patch: $patch_file" >&2
     exit 1
