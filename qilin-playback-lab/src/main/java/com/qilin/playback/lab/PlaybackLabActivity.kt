@@ -15,8 +15,14 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
+import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.ui.PlayerView
 import com.qilin.playback.engine.QilinPlaybackEngine
 import java.util.Locale
@@ -46,9 +52,12 @@ class PlaybackLabActivity : Activity() {
                     seekBar.max = duration.coerceAtMost(Int.MAX_VALUE.toLong()).toInt().coerceAtLeast(1)
                     seekBar.progress = position.coerceAtMost(seekBar.max.toLong()).toInt()
                 }
-                status.text = "state=${stateName(player.playbackState)}  isPlaying=${player.isPlaying}\n" +
-                    "position=${time(position)} / ${if (duration > 0) time(duration) else "--"}  " +
-                    "buffered=${time(player.totalBufferedDuration.coerceAtLeast(0L))}"
+                val bufferedPosition = player.bufferedPosition.coerceAtLeast(0L)
+                val bufferLead = (bufferedPosition - position).coerceAtLeast(0L)
+                status.text = "state=${stateName(player.playbackState)}  playing=${player.isPlaying}  loading=${player.isLoading}\n" +
+                    "position=${time(position)} / ${if (duration > 0) time(duration) else "--"}\n" +
+                    "bufferedPosition=${time(bufferedPosition)}  lead=${time(bufferLead)}  " +
+                    "totalBuffered=${time(player.totalBufferedDuration.coerceAtLeast(0L))}"
             }
             handler.postDelayed(this, 500L)
         }
@@ -56,11 +65,19 @@ class PlaybackLabActivity : Activity() {
 
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
-            log("playbackState=${stateName(playbackState)}")
+            log("playbackState=${stateName(playbackState)} ${bufferSnapshot()}")
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            log("isPlaying=$isPlaying")
+            log("isPlaying=$isPlaying ${bufferSnapshot()}")
+        }
+
+        override fun onIsLoadingChanged(isLoading: Boolean) {
+            log("isLoading=$isLoading ${bufferSnapshot()}")
+        }
+
+        override fun onTracksChanged(tracks: Tracks) {
+            logAudioTracks(tracks)
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -72,10 +89,76 @@ class PlaybackLabActivity : Activity() {
         }
     }
 
+    private val analyticsListener = object : AnalyticsListener {
+        override fun onLoadStarted(
+            eventTime: AnalyticsListener.EventTime,
+            loadEventInfo: LoadEventInfo,
+            mediaLoadData: MediaLoadData
+        ) {
+            log("LOAD_START type=${mediaLoadData.dataType} uri=${safeMediaLabel(loadEventInfo.dataSpec.uri.toString())}")
+        }
+
+        override fun onLoadCompleted(
+            eventTime: AnalyticsListener.EventTime,
+            loadEventInfo: LoadEventInfo,
+            mediaLoadData: MediaLoadData
+        ) {
+            log("LOAD_END type=${mediaLoadData.dataType} bytes=${loadEventInfo.bytesLoaded} durationMs=${loadEventInfo.loadDurationMs} uri=${safeMediaLabel(loadEventInfo.uri.toString())}")
+        }
+
+        override fun onLoadCanceled(
+            eventTime: AnalyticsListener.EventTime,
+            loadEventInfo: LoadEventInfo,
+            mediaLoadData: MediaLoadData
+        ) {
+            log("LOAD_CANCEL type=${mediaLoadData.dataType} bytes=${loadEventInfo.bytesLoaded} durationMs=${loadEventInfo.loadDurationMs}")
+        }
+
+        override fun onLoadError(
+            eventTime: AnalyticsListener.EventTime,
+            loadEventInfo: LoadEventInfo,
+            mediaLoadData: MediaLoadData,
+            error: java.io.IOException,
+            wasCanceled: Boolean
+        ) {
+            val causes = generateSequence(error as Throwable?) { it.cause }
+                .take(4)
+                .joinToString(" <- ") { "${it.javaClass.simpleName}:${it.message ?: "no message"}" }
+            log("LOAD_ERROR type=${mediaLoadData.dataType} bytes=${loadEventInfo.bytesLoaded} durationMs=${loadEventInfo.loadDurationMs} canceled=$wasCanceled cause=$causes")
+        }
+
+        override fun onAudioDecoderInitialized(
+            eventTime: AnalyticsListener.EventTime,
+            decoderName: String,
+            initializedTimestampMs: Long,
+            initializationDurationMs: Long
+        ) {
+            log("AUDIO_DECODER name=$decoderName initMs=$initializationDurationMs")
+        }
+
+        override fun onVideoDecoderInitialized(
+            eventTime: AnalyticsListener.EventTime,
+            decoderName: String,
+            initializedTimestampMs: Long,
+            initializationDurationMs: Long
+        ) {
+            log("VIDEO_DECODER name=$decoderName initMs=$initializationDurationMs")
+        }
+
+        override fun onDroppedVideoFrames(
+            eventTime: AnalyticsListener.EventTime,
+            droppedFrames: Int,
+            elapsedMs: Long
+        ) {
+            log("VIDEO_DROPPED frames=$droppedFrames elapsedMs=$elapsedMs")
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         engine = QilinPlaybackEngine(applicationContext)
         engine.addListener(listener)
+        (engine.player as? ExoPlayer)?.addAnalyticsListener(analyticsListener)
         buildUi()
         playerView.player = engine.player
         handler.post(ticker)
@@ -206,6 +289,33 @@ class PlaybackLabActivity : Activity() {
         runCatching { Uri.parse(url).let { "${it.scheme ?: "?"}://${it.host ?: "local"}${it.path ?: ""}" } }
             .getOrDefault("media URI")
 
+    private fun bufferSnapshot(): String {
+        val player = engine.player
+        val position = player.currentPosition.coerceAtLeast(0L)
+        val bufferedPosition = player.bufferedPosition.coerceAtLeast(0L)
+        val lead = (bufferedPosition - position).coerceAtLeast(0L)
+        return "pos=${position}ms bufferedPos=${bufferedPosition}ms lead=${lead}ms totalBuffered=${player.totalBufferedDuration}ms loading=${player.isLoading}"
+    }
+
+    private fun logAudioTracks(tracks: Tracks) {
+        val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        if (audioGroups.isEmpty()) {
+            log("AUDIO_TRACKS none")
+            return
+        }
+        audioGroups.forEachIndexed { groupIndex, group ->
+            for (trackIndex in 0 until group.length) {
+                val format = group.getTrackFormat(trackIndex)
+                log(
+                    "AUDIO_TRACK group=$groupIndex track=$trackIndex selected=${group.isTrackSelected(trackIndex)} " +
+                        "supported=${group.isTrackSupported(trackIndex)} mime=${format.sampleMimeType ?: "unknown"} " +
+                        "codecs=${format.codecs ?: "unknown"} sampleRate=${format.sampleRate} channels=${format.channelCount} " +
+                        "language=${format.language ?: "und"}"
+                )
+            }
+        }
+    }
+
     private fun log(message: String) {
         if (!::eventLog.isInitialized) return
         val line = "${System.currentTimeMillis()}  $message"
@@ -243,6 +353,7 @@ class PlaybackLabActivity : Activity() {
         handler.removeCallbacks(ticker)
         if (::engine.isInitialized) {
             engine.removeListener(listener)
+            (engine.player as? ExoPlayer)?.removeAnalyticsListener(analyticsListener)
             engine.release()
         }
         super.onDestroy()
