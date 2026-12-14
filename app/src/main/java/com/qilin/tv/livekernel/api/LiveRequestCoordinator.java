@@ -57,14 +57,6 @@ public final class LiveRequestCoordinator implements AutoCloseable {
             ScheduledExecutorService timer,
             Executor callbackExecutor
     ) {
-        this(workers, timer, callbackExecutor);
-    }
-
-    private LiveRequestCoordinator(
-            ExecutorService workers,
-            ScheduledExecutorService timer,
-            Executor callbackExecutor
-    ) {
         if (workers == null || timer == null || callbackExecutor == null) {
             throw new IllegalArgumentException("Executors must not be null");
         }
