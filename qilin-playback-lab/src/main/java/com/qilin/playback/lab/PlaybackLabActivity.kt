@@ -117,7 +117,7 @@ class PlaybackLabActivity : Activity() {
 
         mimeInput = EditText(this).apply {
             hint = "Optional MIME type (e.g. application/x-mpegURL)"
-            singleLine = true
+            setSingleLine(true)
             textSize = 13f
             setTextColor(0xFFFFFFFF.toInt())
             setHintTextColor(0xFFAAAAAA.toInt())
