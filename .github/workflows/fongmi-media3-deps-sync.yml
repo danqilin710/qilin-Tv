@@ -205,4 +205,6 @@ jobs:
           gradle -p .github/fongmi-media3-verification checkDebugAarMetadata compileDebugJavaWithJavac --no-daemon --stacktrace
 
       - name: Compile existing QilinTV debug variant without changing playback code
-        run: ./gradlew :app:compileUniversalGenericNormalDebugJavaWithJavac --no-daemon --stacktrace
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:compileUniversalGenericNormalDebugJavaWithJavac --no-daemon --stacktrace
