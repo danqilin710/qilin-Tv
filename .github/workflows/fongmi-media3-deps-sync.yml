@@ -165,10 +165,10 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '17'
           cache: gradle
 
-      - name: Install Android API 36 from runner SDK
+      - name: Install Android API 36 for FongMi Media3 core
         shell: bash
         run: |
           set -euo pipefail
@@ -181,7 +181,7 @@ jobs:
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
-          echo "$SDK_ROOT/build-tools/37.0.0" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/build-tools/36.0.0" >> "$GITHUB_PATH"
           set +e
           yes | "$SDKMANAGER" --licenses >/dev/null
           LICENSE_STATUS="${PIPESTATUS[1]}"
@@ -190,7 +190,7 @@ jobs:
             echo "Android SDK license acceptance failed with exit code $LICENSE_STATUS" >&2
             exit "$LICENSE_STATUS"
           }
-          "$SDKMANAGER" "platforms;android-37" "build-tools;37.0.0"
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
 
       - name: Recheck imported artifact hashes
         run: sha256sum --check third_party/fongmi-media-artifacts.sha256
@@ -198,17 +198,11 @@ jobs:
       - name: Set up Gradle for Media3 API 36 compatibility probe
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '9.5.1'
+          gradle-version: '8.11.1'
 
       - name: Resolve and compile FongMi Media3 probe
         run: |
           gradle -p .github/fongmi-media3-verification checkDebugAarMetadata compileDebugJavaWithJavac --no-daemon --stacktrace
-
-      - name: Restore Java 17 for the unchanged QilinTV baseline
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
 
       - name: Compile existing QilinTV debug variant without changing playback code
         run: ./gradlew :app:compileUniversalGenericNormalDebugJavaWithJavac --no-daemon --stacktrace
