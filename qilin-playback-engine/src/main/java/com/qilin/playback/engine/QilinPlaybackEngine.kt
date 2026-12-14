@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -17,20 +19,32 @@ class QilinPlaybackEngine(context: Context, config: PlaybackConfig = PlaybackCon
     @Volatile private var released = false
 
     init {
-        // Reuse one OkHttpClient for all DataSources created by this engine.
-        // This is an isolated transport experiment; buffering and load control remain Media3 defaults.
-        val httpClient = OkHttpClient.Builder()
-            .connectTimeout(config.connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
-            .readTimeout(config.readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
-            .followRedirects(true)
-            .followSslRedirects(config.allowCrossProtocolRedirects)
-            .build()
-        val upstreamFactory = OkHttpDataSource.Factory(httpClient)
-            .setUserAgent(config.userAgent)
-            .setDefaultRequestProperties(config.requestHeaders)
+        // Keep transport settings aligned so the selected DataSource is the only intended variable.
+        val upstreamFactory: DataSource.Factory = when (config.httpTransport) {
+            PlaybackHttpTransport.OKHTTP -> {
+                // Reuse one OkHttpClient for all DataSources created by this engine.
+                val httpClient = OkHttpClient.Builder()
+                    .connectTimeout(config.connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                    .readTimeout(config.readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                    .followRedirects(true)
+                    .followSslRedirects(config.allowCrossProtocolRedirects)
+                    .build()
+                OkHttpDataSource.Factory(httpClient)
+                    .setUserAgent(config.userAgent)
+                    .setDefaultRequestProperties(config.requestHeaders)
+            }
+            PlaybackHttpTransport.DEFAULT -> {
+                DefaultHttpDataSource.Factory()
+                    .setUserAgent(config.userAgent)
+                    .setConnectTimeoutMs(config.connectTimeoutMs)
+                    .setReadTimeoutMs(config.readTimeoutMs)
+                    .setAllowCrossProtocolRedirects(config.allowCrossProtocolRedirects)
+                    .setDefaultRequestProperties(config.requestHeaders)
+            }
+        }
 
         // Transparent observation only: no request, buffering, retry, or byte changes.
-        val dataSourceFactory = config.dataSourceEventListener?.let {
+        val dataSourceFactory: DataSource.Factory = config.dataSourceEventListener?.let {
             DiagnosticDataSourceFactory(upstreamFactory, it)
         } ?: upstreamFactory
 
