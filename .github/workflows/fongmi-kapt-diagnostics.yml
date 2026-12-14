@@ -1,0 +1,81 @@
+name: Diagnose isolated FongMi KAPT build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fongmi-kapt-diagnostics
+  cancel-in-progress: true
+
+jobs:
+  kapt-diagnostics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK 34
+        shell: bash
+        run: |
+          set -eu
+          set +o pipefail
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
+          fi
+          test -x "$SDKMANAGER"
+          yes 2>/dev/null | "$SDKMANAGER" --licenses >/dev/null
+          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0"
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      - name: Record environment and KAPT task graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          sed -i 's/\r$//' ./gradlew
+          chmod +x ./gradlew
+          date -u
+          java -version
+          ./gradlew --version
+          timeout --signal=TERM --kill-after=60s 20m \
+            ./gradlew :app:tasks --all --no-daemon --stacktrace --info --console=plain \
+            | tee kapt-task-list.log
+          grep -Ei 'kapt.*UniversalGenericNormalDebug|UniversalGenericNormalDebug.*kapt' kapt-task-list.log || true
+
+      - name: Diagnose KAPT stub generation only
+        shell: bash
+        run: |
+          set -euo pipefail
+          date -u
+          timeout --signal=TERM --kill-after=60s 20m \
+            ./gradlew :app:kaptGenerateStubsUniversalGenericNormalDebugKotlin \
+            --no-daemon --stacktrace --info --console=plain --profile
+
+      - name: Diagnose KAPT annotation processing only
+        shell: bash
+        run: |
+          set -euo pipefail
+          date -u
+          timeout --signal=TERM --kill-after=60s 20m \
+            ./gradlew :app:kaptUniversalGenericNormalDebugKotlin \
+            --no-daemon --stacktrace --info --console=plain --profile
+
+      - name: Upload diagnostic logs and Gradle profiles
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fongmi-kapt-diagnostics
+          path: |
+            kapt-task-list.log
+            app/build/reports/profile/
+            /home/runner/.gradle/daemon/8.7/daemon-*.out.log
+          if-no-files-found: warn
+          retention-days: 7
