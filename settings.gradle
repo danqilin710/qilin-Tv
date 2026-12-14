@@ -2,3 +2,4 @@ rootProject.name = "YiWanTV"
 include ':app'
 include ':quickjs'
 include ':pyramid'
+include ':qilin-playback-engine'
