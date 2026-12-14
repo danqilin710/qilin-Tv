@@ -36,7 +36,6 @@ public final class LiveRequestCoordinator implements AutoCloseable {
     private final ExecutorService workers;
     private final ScheduledExecutorService timer;
     private final Executor callbackExecutor;
-    private final boolean ownsExecutors;
 
     private long nextRequestId = 1L;
     private RequestToken current;
@@ -46,7 +45,7 @@ public final class LiveRequestCoordinator implements AutoCloseable {
     public LiveRequestCoordinator() {
         this(Executors.newCachedThreadPool(namedFactory("qilin-live-resolve")),
                 Executors.newSingleThreadScheduledExecutor(namedFactory("qilin-live-timeout")),
-                Runnable::run, true);
+                Runnable::run);
     }
 
     /**
@@ -58,14 +57,13 @@ public final class LiveRequestCoordinator implements AutoCloseable {
             ScheduledExecutorService timer,
             Executor callbackExecutor
     ) {
-        this(workers, timer, callbackExecutor, false);
+        this(workers, timer, callbackExecutor);
     }
 
     private LiveRequestCoordinator(
             ExecutorService workers,
             ScheduledExecutorService timer,
-            Executor callbackExecutor,
-            boolean ownsExecutors
+            Executor callbackExecutor
     ) {
         if (workers == null || timer == null || callbackExecutor == null) {
             throw new IllegalArgumentException("Executors must not be null");
@@ -73,7 +71,6 @@ public final class LiveRequestCoordinator implements AutoCloseable {
         this.workers = workers;
         this.timer = timer;
         this.callbackExecutor = callbackExecutor;
-        this.ownsExecutors = ownsExecutors;
     }
 
     /** Starts a new latest-wins resolution request and returns its opaque ID. */
@@ -103,11 +100,8 @@ public final class LiveRequestCoordinator implements AutoCloseable {
                     throw new IllegalStateException("Resolver returned no playback request");
                 }
                 finishResolved(token, result, callback);
-            } catch (Throwable error) {
-                if (!(error instanceof InterruptedException)) {
-                    finishFailed(token, error, callback);
-                }
-                if (Thread.currentThread().isInterrupted()) Thread.currentThread().interrupt();
+            } catch (Exception error) {
+                finishFailed(token, error, callback);
             }
         });
         return token.id;
@@ -142,10 +136,8 @@ public final class LiveRequestCoordinator implements AutoCloseable {
             closed = true;
             cancelCurrentLocked();
         }
-        if (ownsExecutors) {
-            workers.shutdownNow();
-            timer.shutdownNow();
-        }
+        workers.shutdownNow();
+        timer.shutdownNow();
     }
 
     private void finishResolved(
