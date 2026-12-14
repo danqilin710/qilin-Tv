@@ -200,7 +200,7 @@ jobs:
           sed -i 's/\r$//' ./gradlew
           chmod +x ./gradlew
           ./gradlew -p .github/fongmi-media3-verification \
-            verifyDebugAarMetadata compileDebugJavaWithJavac --no-daemon --stacktrace
+            checkDebugAarMetadata compileDebugJavaWithJavac --no-daemon --stacktrace
 
       - name: Compile existing QilinTV debug variant without changing playback code
         run: ./gradlew :app:compileUniversalGenericNormalDebugJavaWithJavac --no-daemon --stacktrace
