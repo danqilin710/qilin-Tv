@@ -8,80 +8,49 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 
-/**
- * A small, host-agnostic facade over the native Media3 ExoPlayer.
- *
- * The engine owns its ExoPlayer instance. The host may attach player to a
- * Media3 PlayerView, but must call release() when the playback session ends.
- */
-class QilinPlaybackEngine(
-    context: Context,
-    config: PlaybackConfig = PlaybackConfig()
-) {
+/** Host-agnostic facade over Media3. The host must call release() at session end. */
+class QilinPlaybackEngine(context: Context, config: PlaybackConfig = PlaybackConfig()) {
     val player: Player
-
     private val exoPlayer: ExoPlayer
-
-    @Volatile
-    private var released: Boolean = false
+    @Volatile private var released = false
 
     init {
-        val dataSourceFactory = DefaultHttpDataSource.Factory()
+        val upstreamFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(config.userAgent)
             .setConnectTimeoutMs(config.connectTimeoutMs)
             .setReadTimeoutMs(config.readTimeoutMs)
             .setAllowCrossProtocolRedirects(config.allowCrossProtocolRedirects)
             .setDefaultRequestProperties(config.requestHeaders)
 
-        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+        // Transparent observation only: no request, buffering, retry, or byte changes.
+        val dataSourceFactory = config.dataSourceEventListener?.let {
+            DiagnosticDataSourceFactory(upstreamFactory, it)
+        } ?: upstreamFactory
 
         exoPlayer = ExoPlayer.Builder(context.applicationContext)
-            .setMediaSourceFactory(mediaSourceFactory)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .build()
-
         player = exoPlayer
     }
 
     fun setMedia(uri: Uri, mimeType: String? = null, autoPlay: Boolean = false) {
         check(!released) { "QilinPlaybackEngine has been released" }
-
-        val itemBuilder = MediaItem.Builder().setUri(uri)
-        if (!mimeType.isNullOrBlank()) {
-            itemBuilder.setMimeType(mimeType)
-        }
-
-        exoPlayer.setMediaItem(itemBuilder.build())
+        val builder = MediaItem.Builder().setUri(uri)
+        if (!mimeType.isNullOrBlank()) builder.setMimeType(mimeType)
+        exoPlayer.setMediaItem(builder.build())
         exoPlayer.playWhenReady = autoPlay
         exoPlayer.prepare()
     }
 
-    fun play() {
-        check(!released) { "QilinPlaybackEngine has been released" }
-        exoPlayer.play()
-    }
-
-    fun pause() {
-        check(!released) { "QilinPlaybackEngine has been released" }
-        exoPlayer.pause()
-    }
-
+    fun play() { check(!released); exoPlayer.play() }
+    fun pause() { check(!released); exoPlayer.pause() }
     fun seekTo(positionMs: Long) {
-        check(!released) { "QilinPlaybackEngine has been released" }
+        check(!released)
         require(positionMs >= 0L) { "positionMs must not be negative" }
         exoPlayer.seekTo(positionMs)
     }
-
-    fun addListener(listener: Player.Listener) {
-        check(!released) { "QilinPlaybackEngine has been released" }
-        exoPlayer.addListener(listener)
-    }
-
-    fun removeListener(listener: Player.Listener) {
-        if (!released) {
-            exoPlayer.removeListener(listener)
-        }
-    }
-
+    fun addListener(listener: Player.Listener) { check(!released); exoPlayer.addListener(listener) }
+    fun removeListener(listener: Player.Listener) { if (!released) exoPlayer.removeListener(listener) }
     fun release() {
         if (!released) {
             released = true
