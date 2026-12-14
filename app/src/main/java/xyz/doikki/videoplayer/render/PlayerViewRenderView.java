@@ -21,6 +21,7 @@ import com.github.tvbox.osc.player.EXOmPlayer;
 import com.lzy.okgo.utils.OkLogger;
 
 import xyz.doikki.videoplayer.player.AbstractPlayer;
+import xyz.doikki.videoplayer.player.Media3PlayerProvider;
 
 
 @SuppressLint("ViewConstructor")
