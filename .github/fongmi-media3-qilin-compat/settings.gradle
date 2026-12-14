@@ -14,8 +14,8 @@ dependencyResolutionManagement {
         maven { url = uri("../../third_party/fongmi-maven") }
         google()
         maven { url "https://maven.aliyun.com/repository/google" }
-        mavenCentral()
         maven { url "https://maven.aliyun.com/repository/central" }
+        mavenCentral()
         maven { url "https://maven.aliyun.com/repository/public" }
     }
 }

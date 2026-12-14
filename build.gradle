@@ -2,8 +2,10 @@
 buildscript {
     ext.kotlin_version = "2.4.20"
     repositories {
-        // Official repositories and JitPack first; Aliyun mirrors are fallback only.
+        // Keep Google artifacts on Google's repository; route Maven Central dependencies through
+        // the mirror first to avoid transient Central HTTP 429 throttling in CI.
         google()
+        maven { url "https://maven.aliyun.com/repository/central" }
         mavenCentral()
         gradlePluginPortal()
         maven { url "https://jitpack.io" }
@@ -30,6 +32,7 @@ allprojects {
         maven { url uri("$rootDir/third_party/fongmi-maven") }
         // Resolve JitPack-hosted libraries directly before trying mirrors.
         google()
+        maven { url "https://maven.aliyun.com/repository/central" }
         mavenCentral()
         maven { url "https://jitpack.io" }
         maven { url "https://maven.aliyun.com/repository/public" }
