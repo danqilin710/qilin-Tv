@@ -262,9 +262,12 @@ public final class PlaybackTracingRenderer implements Renderer {
     @Override public void maybeThrowStreamError() throws IOException { delegate.maybeThrowStreamError(); }
     @Override public void release() { delegate.release(); }
     @Override public void reset() { delegate.reset(); }
-    @Override public void resetPosition(long positionUs) throws ExoPlaybackException {
+    @Override public void resetPosition(long positionUs, boolean sampleStreamIsResetToKeyFrame) throws ExoPlaybackException {
         resetStreamWindow("position_reset");
-        delegate.resetPosition(positionUs);
+        delegate.resetPosition(positionUs, sampleStreamIsResetToKeyFrame);
+    }
+    @Override public boolean supportsResetPositionWithoutKeyFrameReset(long positionUs) {
+        return delegate.supportsResetPositionWithoutKeyFrameReset(positionUs);
     }
     @Override public void setCurrentStreamFinal() { delegate.setCurrentStreamFinal(); }
     @Override public void setPlaybackSpeed(float currentSpeed, float targetSpeed) throws ExoPlaybackException {
