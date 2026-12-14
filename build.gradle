@@ -1,6 +1,6 @@
 // Top-level build file where you can add configuration options common to all sub-projects/modules.
 buildscript {
-    ext.kotlin_version = "1.9.25"
+    ext.kotlin_version = "2.4.0"
     repositories {
         // Official repositories and JitPack first; Aliyun mirrors are fallback only.
         google()
@@ -16,17 +16,18 @@ buildscript {
         maven { url "https://maven.aliyun.com/repository/gradle-plugin" }
     }
     dependencies {
-        classpath 'com.android.tools.build:gradle:8.5.2'
+        classpath 'com.android.tools.build:gradle:9.1.0'
         classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
         // NOTE: Do not place your application dependencies here; they belong
         // in the individual module build.gradle files
-        classpath("com.android.tools:r8:8.5.35")
-        classpath "com.chaquo.python:gradle:15.0.1"
+        // Use the R8 version bundled with AGP 9.1.0.
+        classpath "com.chaquo.python:gradle:17.2.0"
     }
 }
 
 allprojects {
     repositories {
+        maven { url uri("$rootDir/third_party/fongmi-maven") }
         // Resolve JitPack-hosted libraries directly before trying mirrors.
         google()
         mavenCentral()

@@ -20,10 +20,11 @@ def hasReleaseSigning = releaseStoreFilePath &&
 
 android {
     namespace 'com.github.tvbox.osc'
-    compileSdk 34
+    compileSdk 37
 
     defaultConfig {
         applicationId 'com.qilin.tv'
+        minSdkVersion 24
         targetSdkVersion 34
         versionCode appVersionCode
         versionName appVersionName
@@ -121,12 +122,12 @@ android {
         }
         normal {
             dimension = "mode"
-            minSdkVersion 21
+            minSdkVersion 24
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
         python {
             dimension = "mode"
-            minSdkVersion 21
+            minSdkVersion 24
             // Python 版本需要额外的 Proguard 规则
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro', 'proguard-python.pro'
         }
@@ -149,13 +150,13 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_1_8
-        targetCompatibility JavaVersion.VERSION_1_8
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
     }
 
     // Keep Kotlin/KAPT bytecode target aligned with the existing Java 8 target.
     kotlinOptions {
-        jvmTarget = '1.8'
+        jvmTarget = '17'
     }
 
     lintOptions {
@@ -204,8 +205,8 @@ dependencies {
     implementation 'com.github.alidili:FlowLayout:v1.5'
     implementation 'androidx.room:room-runtime:2.6.1'
     implementation 'androidx.multidex:multidex:2.0.1'
-    implementation 'com.squareup.okhttp3:okhttp:3.12.11'
-    implementation 'com.squareup.okio:okio:3.3.0'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'com.squareup.okio:okio:3.6.0'
     implementation 'com.github.CymChad:BaseRecyclerViewAdapterHelper:2.9.49-androidx'
     implementation 'com.kingja.loadsir:loadsir:1.3.8'
     implementation 'com.google.code.gson:gson:2.10.1'
@@ -219,14 +220,24 @@ dependencies {
     implementation 'com.orhanobut:hawk:2.0.1'
     implementation 'net.sourceforge.streamsupport:android-retrofuture:1.7.4'
     implementation 'androidx.annotation:annotation:1.8.2'
-    implementation "androidx.media3:media3-exoplayer:1.3.1"
-    implementation "androidx.media3:media3-ui:1.3.1"
-    implementation "androidx.media3:media3-exoplayer-dash:1.3.1"
-    implementation "androidx.media3:media3-exoplayer-hls:1.3.1"
-    implementation "androidx.media3:media3-exoplayer-rtsp:1.3.1"
-    implementation "androidx.media3:media3-datasource-rtmp:1.3.1"
-    implementation 'androidx.media3:media3-common:1.3.1'
-    implementation "com.github.anilbeesetti.nextlib:nextlib-media3ext:0.7.1"
+    implementation "androidx.media3:media3-exoplayer:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-container:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-database:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-datasource:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-datasource-okhttp:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-decoder:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-effect:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-extractor:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-session:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-exoplayer-smoothstreaming:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-ui-danmaku:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-ui:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-exoplayer-dash:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-exoplayer-hls:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-exoplayer-rtsp:1.11.0-alpha01-fongmi"
+    implementation "androidx.media3:media3-datasource-rtmp:1.11.0-alpha01-fongmi"
+    implementation 'androidx.media3:media3-common:1.11.0-alpha01-fongmi'
+    implementation "io.github.anilbeesetti:nextlib-media3ext:1.10.0-0.12.1-fongmi-softload-av3a-r1"
 
     // 阿里云播放器已移除：native 库未打包、设置项已删，编译依赖一并去除（xyz.doikki.videoplayer.aliplayer 同步删除）
     implementation 'xyz.doikki.android.dkplayer:dkplayer-ui:3.3.7'

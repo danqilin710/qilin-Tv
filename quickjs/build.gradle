@@ -4,10 +4,10 @@ plugins {
 
 android {
     namespace 'com.whl.quickjs.android'
-    compileSdk 34
+    compileSdk 37
 
     defaultConfig {
-        minSdk 21
+        minSdk 24
         targetSdk 28
     }
 }
