@@ -6,6 +6,7 @@ import com.blankj.utilcode.util.ToastUtils;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.bean.IJKCode;
 import com.github.tvbox.osc.player.EXOmPlayer;
+import com.qilin.tv.livekernel.fongmi.FongMiLiveKernel;
 import com.qilin.tv.livekernel.fongmi.FongMiLiveKernelSession;
 import com.github.tvbox.osc.player.IjkmPlayer;
 import com.github.tvbox.osc.player.render.SurfaceRenderViewFactory;
@@ -107,7 +108,7 @@ public class PlayerHelper {
             playerFactory = new PlayerFactory<FongMiLiveKernelSession>() {
                 @Override
                 public FongMiLiveKernelSession createPlayer(Context context) {
-                    FongMiLiveKernelSession player = new FongMiLiveKernelSession(context);
+                    FongMiLiveKernelSession player = new FongMiLiveKernel(context).createPlayer();
                     player.setPreferSoftwareDecoder(preferSw);
                     return player;
                 }

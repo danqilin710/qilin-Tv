@@ -22,6 +22,11 @@ public final class FongMiLiveKernel implements LiveKernel {
         this.appContext = context.getApplicationContext();
     }
 
+    /** Creates the lazy session shell used by the Doikki VideoView factory. */
+    public FongMiLiveKernelSession createPlayer() {
+        return new FongMiLiveKernelSession(appContext);
+    }
+
     @Override
     public LiveKernelSession createSession(LivePlaybackRequest request, LiveKernelListener listener) {
         if (request == null) throw new IllegalArgumentException("request must not be null");

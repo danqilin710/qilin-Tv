@@ -177,6 +177,7 @@ public final class FongMiLiveKernelSession extends EXOmPlayer implements LiveKer
     }
 
     private void notifyState(LivePlaybackState state) {
+        if (released && state != LivePlaybackState.RELEASED) return;
         LiveKernelListener listener = kernelListener;
         if (listener == null) return;
         try {
@@ -187,6 +188,7 @@ public final class FongMiLiveKernelSession extends EXOmPlayer implements LiveKer
     }
 
     private void notifyError(int code, String message, Throwable cause) {
+        if (released) return;
         LiveKernelListener listener = kernelListener;
         if (listener == null) return;
         try {
