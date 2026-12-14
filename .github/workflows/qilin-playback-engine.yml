@@ -1,0 +1,47 @@
+name: Qilin Playback Engine - Isolated Validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - experiment/qilin-playback-engine
+    paths:
+      - '.github/workflows/qilin-playback-engine.yml'
+      - 'qilin-playback-engine/**'
+      - 'settings.gradle'
+      - 'build.gradle'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - 'gradlew'
+
+permissions:
+  contents: read
+
+jobs:
+  library:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Configure Android SDK
+        run: echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      - name: Run isolated library tests and build
+        run: |
+          sed -i 's/\r$//' ./gradlew
+          chmod +x ./gradlew
+          ./gradlew :qilin-playback-engine:testDebugUnitTest :qilin-playback-engine:assembleDebug --no-daemon
+
+      - name: Upload library AAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: qilin-playback-engine-debug-aar
+          path: qilin-playback-engine/build/outputs/aar/*.aar
+          if-no-files-found: error
+          retention-days: 14
