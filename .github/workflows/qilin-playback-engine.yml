@@ -8,6 +8,7 @@ on:
     paths:
       - '.github/workflows/qilin-playback-engine.yml'
       - 'qilin-playback-engine/**'
+      - 'qilin-playback-lab/**'
       - 'settings.gradle'
       - 'build.gradle'
       - 'gradle.properties'
@@ -18,9 +19,9 @@ permissions:
   contents: read
 
 jobs:
-  library:
+  library-and-lab:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -32,16 +33,24 @@ jobs:
       - name: Configure Android SDK
         run: echo "sdk.dir=$ANDROID_HOME" > local.properties
 
-      - name: Run isolated library tests and build
+      - name: Run engine tests and assemble isolated artifacts
         run: |
           sed -i 's/\r$//' ./gradlew
           chmod +x ./gradlew
-          ./gradlew :qilin-playback-engine:testDebugUnitTest :qilin-playback-engine:assembleDebug --no-daemon
+          ./gradlew :qilin-playback-engine:testDebugUnitTest :qilin-playback-engine:assembleDebug :qilin-playback-lab:assembleDebug --no-daemon
 
-      - name: Upload library AAR
+      - name: Upload engine AAR
         uses: actions/upload-artifact@v4
         with:
           name: qilin-playback-engine-debug-aar
           path: qilin-playback-engine/build/outputs/aar/*.aar
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload standalone Lab APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: qilin-playback-lab-debug-apk
+          path: qilin-playback-lab/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
