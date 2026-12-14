@@ -206,6 +206,7 @@ jobs:
 
       - name: Compile existing QilinTV debug variant without changing playback code
         run: |
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
           sed -i 's/\r$//' ./gradlew
           chmod +x ./gradlew
           ./gradlew :app:compileUniversalGenericNormalDebugJavaWithJavac --no-daemon --stacktrace
