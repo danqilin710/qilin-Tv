@@ -43,7 +43,7 @@ jobs:
           set +o pipefail
           yes | "$SDKMANAGER" --licenses >/dev/null
           set -o pipefail
-          "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0"
+          "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0"
           echo "sdk.dir=$ANDROID_HOME" > local.properties
 
       - name: Compile pinned FongMi Media3 and NextLib with QilinTV toolchain

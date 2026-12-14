@@ -38,7 +38,7 @@ jobs:
           fi
           test -x "$SDKMANAGER"
           yes 2>/dev/null | "$SDKMANAGER" --licenses >/dev/null
-          "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0"
+          "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0"
           echo "sdk.dir=$ANDROID_HOME" > local.properties
 
       - name: Record environment and KAPT task graph
