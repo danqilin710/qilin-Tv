@@ -350,6 +350,11 @@ public class WarmMediaCacheAndSharedStreamTest {
         consumer.start();
 
         assertTrue(readStarted.await(2, TimeUnit.SECONDS));
+        long waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (consumer.getState() != Thread.State.WAITING && System.nanoTime() < waitDeadline) {
+            Thread.yield();
+        }
+        assertEquals("Reader must be waiting before cancellation", Thread.State.WAITING, consumer.getState());
         g1.abort();
         assertTrue("abort must signal a blocked Reader", readFinished.await(2, TimeUnit.SECONDS));
         assertTrue(readFailed.get());
@@ -382,7 +387,7 @@ public class WarmMediaCacheAndSharedStreamTest {
         boolean failed = false;
         try {
             ds.read(out, 0, out.length);
-        } catch (HttpDataSourceException expected) {
+        } catch (HttpDataSource.HttpDataSourceException expected) {
             failed = true;
         } finally {
             ds.close();
