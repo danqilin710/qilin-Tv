@@ -28,6 +28,7 @@ import androidx.media3.ui.PlayerView
 import com.qilin.playback.engine.PlaybackConfig
 import com.qilin.playback.engine.PlaybackDataSourceEvent
 import com.qilin.playback.engine.PlaybackDataSourceEventListener
+import com.qilin.playback.engine.PlaybackHttpTransport
 import com.qilin.playback.engine.QilinPlaybackEngine
 import java.io.File
 import java.util.Locale
@@ -43,6 +44,8 @@ class PlaybackLabActivity : Activity() {
     private lateinit var eventLog: TextView
     private lateinit var seekBar: SeekBar
     private lateinit var sessionLogFile: File
+    private lateinit var transportButton: Button
+    private var selectedTransport = PlaybackHttpTransport.OKHTTP
 
     private val handler = Handler(Looper.getMainLooper())
     private val logWriter = Executors.newSingleThreadExecutor()
@@ -112,15 +115,12 @@ class PlaybackLabActivity : Activity() {
         super.onCreate(savedInstanceState)
         sessionLogFile = File(filesDir, "qilin-playback-${System.currentTimeMillis()}.log")
         sessionLogFile.writeText("# Qilin Playback Lab diagnostic session\n")
-        engine = QilinPlaybackEngine(applicationContext, PlaybackConfig(
-            dataSourceEventListener = PlaybackDataSourceEventListener { logDataSourceEvent(it) }
-        ))
-        engine.addListener(listener)
-        (engine.player as? ExoPlayer)?.addAnalyticsListener(analyticsListener)
+        engine = createEngine()
+        attachEngineListeners()
         buildUi()
         playerView.player = engine.player
         handler.post(ticker)
-        log("Lab ready; engine=Media3 ExoPlayer; fullLog=${sessionLogFile.name}")
+        log("Lab ready; engine=Media3 ExoPlayer; transport=${selectedTransport.name}; fullLog=${sessionLogFile.name}")
     }
 
     private fun buildUi() {
@@ -161,8 +161,13 @@ class PlaybackLabActivity : Activity() {
         controls.addView(actionButton("Pause") { engine.pause() })
         controls.addView(actionButton("Resume") { engine.play() })
         controls.addView(actionButton("Stop") { engine.player.stop(); log("stop requested") })
-        controls.addView(actionButton("Export log") { exportLog() })
         root.addView(controls, matchWrap())
+
+        val diagnosticsControls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        transportButton = actionButton("Transport: OkHttp") { toggleTransport() }
+        diagnosticsControls.addView(transportButton)
+        diagnosticsControls.addView(actionButton("Export log") { exportLog() })
+        root.addView(diagnosticsControls, matchWrap())
 
         seekBar = SeekBar(this).apply {
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -193,6 +198,39 @@ class PlaybackLabActivity : Activity() {
 
     private fun actionButton(label: String, action: () -> Unit): Button =
         Button(this).apply { text = label; textSize = 11f; isAllCaps = false; setOnClickListener { action() } }
+
+    private fun createEngine(): QilinPlaybackEngine = QilinPlaybackEngine(
+        applicationContext,
+        PlaybackConfig(
+            httpTransport = selectedTransport,
+            dataSourceEventListener = PlaybackDataSourceEventListener { logDataSourceEvent(it) }
+        )
+    )
+
+    private fun attachEngineListeners() {
+        engine.addListener(listener)
+        (engine.player as? ExoPlayer)?.addAnalyticsListener(analyticsListener)
+    }
+
+    private fun toggleTransport() {
+        val next = if (selectedTransport == PlaybackHttpTransport.OKHTTP) {
+            PlaybackHttpTransport.DEFAULT
+        } else {
+            PlaybackHttpTransport.OKHTTP
+        }
+        val previous = selectedTransport
+        playerView.player = null
+        engine.player.stop()
+        engine.removeListener(listener)
+        (engine.player as? ExoPlayer)?.removeAnalyticsListener(analyticsListener)
+        engine.release()
+        selectedTransport = next
+        engine = createEngine()
+        attachEngineListeners()
+        playerView.player = engine.player
+        transportButton.text = if (next == PlaybackHttpTransport.OKHTTP) "Transport: OkHttp" else "Transport: Default"
+        log("HTTP_TRANSPORT_SWITCH previous=${previous.name} selected=${next.name}; old session stopped; press Load / Play to start a fresh session")
+    }
 
     private fun loadMedia() {
         val raw = urlInput.text.toString().trim()
