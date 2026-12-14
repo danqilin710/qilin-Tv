@@ -1,5 +1,11 @@
 package com.qilin.playback.engine
 
+/** HTTP implementations available to the isolated transport comparison. */
+enum class PlaybackHttpTransport {
+    OKHTTP,
+    DEFAULT
+}
+
 /** Buffer values intentionally retain Media3 defaults until measurements justify tuning. */
 data class PlaybackConfig(
     val userAgent: String = "QilinPlaybackEngine",
@@ -7,6 +13,7 @@ data class PlaybackConfig(
     val readTimeoutMs: Int = 30_000,
     val allowCrossProtocolRedirects: Boolean = true,
     val requestHeaders: Map<String, String> = emptyMap(),
+    val httpTransport: PlaybackHttpTransport = PlaybackHttpTransport.OKHTTP,
     /** Optional in-process diagnostics. URI query strings and request headers are never emitted. */
     val dataSourceEventListener: PlaybackDataSourceEventListener? = null
 ) {
