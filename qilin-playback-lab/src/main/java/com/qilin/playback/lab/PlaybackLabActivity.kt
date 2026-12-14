@@ -32,7 +32,9 @@ import com.qilin.playback.engine.PlaybackHttpTransport
 import com.qilin.playback.engine.QilinPlaybackEngine
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Standalone validation host. URLs and diagnostic logs remain on-device unless exported by the user. */
 class PlaybackLabActivity : Activity() {
@@ -49,7 +51,29 @@ class PlaybackLabActivity : Activity() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val logWriter = Executors.newSingleThreadExecutor()
+    private val pendingFileLines = ConcurrentLinkedQueue<String>()
+    private val pendingUiLines = ConcurrentLinkedQueue<String>()
+    private val fileFlushScheduled = AtomicBoolean(false)
+    private val uiFlushScheduled = AtomicBoolean(false)
     private var userSeeking = false
+
+    private val uiLogFlush = object : Runnable {
+        override fun run() {
+            if (!::eventLog.isInitialized) {
+                uiFlushScheduled.set(false)
+                return
+            }
+            val batch = ArrayList<String>()
+            while (true) batch.add(pendingUiLines.poll() ?: break)
+            if (batch.isNotEmpty()) {
+                val combined = (eventLog.text.toString().split('\\n') + batch)
+                    .takeLast(MAX_VISIBLE_LOG_LINES)
+                eventLog.text = combined.joinToString("\\n")
+            }
+            uiFlushScheduled.set(false)
+            if (pendingUiLines.isNotEmpty()) scheduleUiLogFlush()
+        }
+    }
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -305,13 +329,45 @@ class PlaybackLabActivity : Activity() {
     }
 
     private fun log(message: String) {
-        if (!::eventLog.isInitialized) return
+        if (!::sessionLogFile.isInitialized) return
         val line = "${System.currentTimeMillis()} monoMs=${SystemClock.elapsedRealtime()}  $message"
-        runCatching { logWriter.execute { runCatching { sessionLogFile.appendText(line + "\n") } } }
-        handler.post {
-            if (!::eventLog.isInitialized) return@post
-            val tail = eventLog.text.toString().split('\n').takeLast(299)
-            eventLog.text = (tail + line).joinToString("\n")
+        pendingFileLines.add(line)
+        scheduleFileLogFlush()
+        if (::eventLog.isInitialized) {
+            pendingUiLines.add(line)
+            scheduleUiLogFlush()
+        }
+    }
+
+    /** Coalesce high-frequency read events into one bounded UI update. */
+    private fun scheduleUiLogFlush() {
+        if (uiFlushScheduled.compareAndSet(false, true)) {
+            handler.postDelayed(uiLogFlush, UI_LOG_FLUSH_INTERVAL_MS)
+        }
+    }
+
+    /** Persist queued events in batches; the full diagnostic stream remains lossless. */
+    private fun scheduleFileLogFlush() {
+        if (!fileFlushScheduled.compareAndSet(false, true)) return
+        runCatching {
+            logWriter.execute {
+                try {
+                    drainFileLogQueue()
+                } finally {
+                    fileFlushScheduled.set(false)
+                    if (pendingFileLines.isNotEmpty()) scheduleFileLogFlush()
+                }
+            }
+        }.onFailure {
+            fileFlushScheduled.set(false)
+        }
+    }
+
+    private fun drainFileLogQueue() {
+        val batch = ArrayList<String>()
+        while (true) batch.add(pendingFileLines.poll() ?: break)
+        if (batch.isNotEmpty()) {
+            sessionLogFile.appendText(batch.joinToString("\\n", postfix = "\\n"))
         }
     }
 
@@ -352,5 +408,9 @@ class PlaybackLabActivity : Activity() {
         return super.onKeyDown(keyCode, event)
     }
 
-    private companion object { const val REQUEST_EXPORT_LOG = 4107 }
+    private companion object {
+        const val REQUEST_EXPORT_LOG = 4107
+        const val UI_LOG_FLUSH_INTERVAL_MS = 250L
+        const val MAX_VISIBLE_LOG_LINES = 300
+    }
 }
