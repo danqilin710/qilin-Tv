@@ -4,7 +4,9 @@ import android.content.Context
 import android.net.Uri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 
@@ -15,11 +17,16 @@ class QilinPlaybackEngine(context: Context, config: PlaybackConfig = PlaybackCon
     @Volatile private var released = false
 
     init {
-        val upstreamFactory = DefaultHttpDataSource.Factory()
+        // Reuse one OkHttpClient for all DataSources created by this engine.
+        // This is an isolated transport experiment; buffering and load control remain Media3 defaults.
+        val httpClient = OkHttpClient.Builder()
+            .connectTimeout(config.connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            .readTimeout(config.readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            .followRedirects(true)
+            .followSslRedirects(config.allowCrossProtocolRedirects)
+            .build()
+        val upstreamFactory = OkHttpDataSource.Factory(httpClient)
             .setUserAgent(config.userAgent)
-            .setConnectTimeoutMs(config.connectTimeoutMs)
-            .setReadTimeoutMs(config.readTimeoutMs)
-            .setAllowCrossProtocolRedirects(config.allowCrossProtocolRedirects)
             .setDefaultRequestProperties(config.requestHeaders)
 
         // Transparent observation only: no request, buffering, retry, or byte changes.
