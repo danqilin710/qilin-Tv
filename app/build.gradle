@@ -153,6 +153,11 @@ android {
         targetCompatibility JavaVersion.VERSION_1_8
     }
 
+    // Keep Kotlin/KAPT bytecode target aligned with the existing Java 8 target.
+    kotlinOptions {
+        jvmTarget = '1.8'
+    }
+
     lintOptions {
         checkReleaseBuilds false
         abortOnError false
