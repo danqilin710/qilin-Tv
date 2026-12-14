@@ -18,7 +18,7 @@ android {
                 install "ujson"
                 install "pyquery==2.0.0"
                 install "requests"
-                install "jsonpath"
+                // JSONPath 0.82.2 is vendored under src/python; keep its upstream API and avoid pip sdist installation.
                 install "cachetools"
                 install "pycryptodome"
                 install "beautifulsoup4"
