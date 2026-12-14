@@ -141,6 +141,9 @@ jobs:
             third_party/fongmi-media-artifacts.sha256 \
             third_party/build_fongmi_media_deps.sh \
             third_party/fongmi-media-patches
+          # The QilinTV .gitignore excludes *.aar globally; explicitly stage the
+          # verified Maven AARs so the dependency snapshot is actually complete.
+          find third_party/fongmi-maven -type f -name '*.aar' -print0 | xargs -0 -r git add -f --
           if git diff --cached --quiet; then
             echo "Pinned dependency snapshot is already present; no commit needed."
           else
