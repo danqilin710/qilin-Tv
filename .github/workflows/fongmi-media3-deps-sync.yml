@@ -53,9 +53,11 @@ jobs:
           test -s "$SOURCE_DIR/third_party/fongmi-repositories-lock.json"
           test -s "$SOURCE_DIR/scripts/build_media_deps.sh"
 
-          mkdir -p third_party/fongmi-maven/androidx third_party/fongmi-maven/io/github/anilbeesetti
+          mkdir -p third_party/fongmi-maven/androidx third_party/fongmi-maven/io/github/anilbeesetti/nextlib-media3ext
           cp -a "$SOURCE_DIR/third_party/maven/androidx/media3" third_party/fongmi-maven/androidx/
-          cp -a "$SOURCE_DIR/third_party/maven/io/github/anilbeesetti/nextlib-media3ext" third_party/fongmi-maven/io/github/anilbeesetti/
+          NEXTLIB_VERSION="$(jq -r '.nextlib.version' "$SOURCE_DIR/third_party/media-lock.json")"
+          test -n "$NEXTLIB_VERSION" && test "$NEXTLIB_VERSION" != "null"
+          cp -a "$SOURCE_DIR/third_party/maven/io/github/anilbeesetti/nextlib-media3ext/$NEXTLIB_VERSION" third_party/fongmi-maven/io/github/anilbeesetti/nextlib-media3ext/
           cp "$SOURCE_DIR/third_party/media-lock.json" third_party/fongmi-media-lock.json
           cp "$SOURCE_DIR/third_party/fongmi-repositories-lock.json" third_party/fongmi-repositories-lock.json
           cp "$SOURCE_DIR/scripts/build_media_deps.sh" third_party/build_fongmi_media_deps.sh
@@ -70,8 +72,11 @@ jobs:
         run: |
           set -euo pipefail
           ROOT="third_party/fongmi-maven"
+          MEDIA3_ROOT="$ROOT/androidx/media3"
           : > third_party/fongmi-media-artifacts.sha256
           checked=0
+
+          # Media3 fork artifacts ship upstream .sha256 sidecars; verify each one.
           while IFS= read -r -d '' sidecar; do
             artifact="${sidecar%.sha256}"
             test -s "$artifact" || {
@@ -85,29 +90,43 @@ jobs:
               echo "expected=$expected actual=$actual" >&2
               exit 1
             }
-            printf '%s  %s\n' "$actual" "$artifact" >> third_party/fongmi-media-artifacts.sha256
             checked=$((checked + 1))
-          done < <(find "$ROOT" -type f -name '*.sha256' -print0 | sort -z)
+          done < <(find "$MEDIA3_ROOT" -type f -name '*.sha256' -print0 | sort -z)
 
           test "$checked" -gt 0 || {
-            echo "No SHA-256 sidecars found; refusing to import unverified artifacts" >&2
+            echo "No Media3 SHA-256 sidecars found; refusing to import" >&2
             exit 1
           }
 
+          # Every Media3 binary/module/POM must have its upstream SHA-256 sidecar.
           while IFS= read -r artifact; do
             case "$artifact" in
               *.aar|*.jar|*.pom|*.module)
                 test -s "$artifact.sha256" || {
-                  echo "Missing SHA-256 sidecar: $artifact.sha256" >&2
+                  echo "Missing Media3 SHA-256 sidecar: $artifact.sha256" >&2
                   exit 1
                 }
                 ;;
             esac
-          done < <(find "$ROOT" -type f)
+          done < <(find "$MEDIA3_ROOT" -type f)
 
-          artifact_count="$(find "$ROOT" -type f | grep -E '\.(aar|jar|pom|module)$' | wc -l)"
-          echo "Verified $checked SHA-256 sidecars."
-          echo "Artifact files: $artifact_count"
+          # The pinned NextLib Maven version has no published .sha256 sidecars.
+          # Its bytes are bound to the pinned source Git commit; calculate and
+          # record SHA-256 for every imported artifact for subsequent verification.
+          while IFS= read -r artifact; do
+            case "$artifact" in
+              *.aar|*.jar|*.pom|*.module)
+                sha256sum "$artifact" >> third_party/fongmi-media-artifacts.sha256
+                ;;
+            esac
+          done < <(find "$ROOT" -type f | sort)
+
+          artifact_count="$(awk 'END {print NR+0}' third_party/fongmi-media-artifacts.sha256)"
+          test "$artifact_count" -gt 0
+          echo "Verified $checked upstream Media3 SHA-256 sidecars."
+          echo "Recorded SHA-256 for $artifact_count imported artifacts."
+          echo "Media3 artifact files: $(find "$MEDIA3_ROOT" -type f | grep -E '\\.(aar|jar|pom|module)$' | wc -l)"
+          echo "NextLib artifact files: $(find "$ROOT/io/github/anilbeesetti/nextlib-media3ext" -type f | grep -E '\\.(aar|jar|pom|module)$' | wc -l)"
 
       - name: Commit dependency snapshot to isolated branch
         shell: bash
