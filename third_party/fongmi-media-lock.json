@@ -31,8 +31,8 @@
     "version": "1.10.0-0.12.1-fongmi-softload-av3a-r1",
     "upstream_version": "1.10.0-0.12.1",
     "patches": [
-      "third_party/patches/nextlib-ffmpeg-soft-load-shedding.patch",
-      "third_party/patches/nextlib-av3a.patch"
+      "third_party/fongmi-media-patches/nextlib-ffmpeg-soft-load-shedding.patch",
+      "third_party/fongmi-media-patches/nextlib-av3a.patch"
     ],
     "ffmpeg_repo": "https://github.com/FongMi/FFmpeg.git",
     "ffmpeg_commit": "04482c8d13ac27b2a9fe93f5d388929eef8af5f4",

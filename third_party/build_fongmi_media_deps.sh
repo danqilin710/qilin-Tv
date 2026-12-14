@@ -4,13 +4,13 @@ set -euo pipefail
 usage() {
   cat <<'USAGE'
 Usage:
-  scripts/build_media_deps.sh [--clean] [--with-nextlib|--nextlib-only] [--use-aliyun-mirrors]
+  third_party/build_fongmi_media_deps.sh [--clean] [--with-nextlib|--nextlib-only] [--use-aliyun-mirrors]
 
-Builds the locked FongMi Media3 artifacts into third_party/maven so the app can
+Builds the locked FongMi Media3 artifacts into third_party/fongmi-maven so the app can
 depend on normal Maven coordinates instead of embedding external source trees.
 
 Options:
-  --clean          Remove generated third_party/maven before publishing.
+  --clean          Remove generated third_party/fongmi-maven before publishing.
   --with-nextlib   Also build and publish the locked nextlib FFmpeg extension.
                   This rebuilds FFmpeg/libarcdav3a for both Android ARM ABIs.
   --nextlib-only   Build and publish only nextlib-media3ext.
@@ -22,10 +22,10 @@ USAGE
 }
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-LOCK_FILE="$ROOT_DIR/third_party/media-lock.json"
+LOCK_FILE="$ROOT_DIR/third_party/fongmi-media-lock.json"
 THIRD_PARTY_DIR="$ROOT_DIR/third_party"
 SOURCE_DIR="$THIRD_PARTY_DIR/sources"
-LOCAL_MAVEN="$THIRD_PARTY_DIR/maven"
+LOCAL_MAVEN="$THIRD_PARTY_DIR/fongmi-maven"
 MEDIA_DIR="$SOURCE_DIR/media"
 NEXTLIB_DIR="$SOURCE_DIR/nextlib"
 
@@ -108,7 +108,9 @@ resolve_android_sdk() {
 
 version_catalog_value() {
   local key="$1"
-  awk -F'"' -v key="$key" '$1 ~ "^" key " *= *" { print $2; exit }' "$ROOT_DIR/gradle/libs.versions.toml"
+  if [[ "$key" == "compileSdk" ]]; then
+    awk '/^[[:space:]]*compileSdk[[:space:]]+[0-9]+/ { print $2; exit }' "$ROOT_DIR/app/build.gradle"
+  fi
 }
 
 platform_api_exists() {
