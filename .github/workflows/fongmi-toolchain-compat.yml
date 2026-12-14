@@ -78,7 +78,7 @@ jobs:
               except UnicodeDecodeError:
                   report.append("[non-UTF-8 file; retained in extracted artifact]")
           report_path = pathlib.Path("audit/jsonpath/audit-report.txt")
-          report_path.write_text("\\n".join(report), encoding="utf-8")
+          report_path.write_text("\n".join(report), encoding="utf-8")
           print(report_path.read_text(encoding="utf-8"))
           PY
 
