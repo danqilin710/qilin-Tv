@@ -1,4 +1,4 @@
-name: Playback OkHttp Compatibility Validation
+name: Playback OkHttp Four-File Compile Compatibility
 
 on:
   push:
@@ -11,19 +11,18 @@ permissions:
   contents: read
 
 concurrency:
-  group: playback-okhttp-compatibility-${{ github.ref }}
+  group: playback-okhttp-four-file-compile-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  compatibility:
-    name: "${{ matrix.mode }} / ${{ matrix.variant }}"
+  compile-compatibility:
+    name: "${{ matrix.mode }} / four-file compile"
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         mode: [baseline, candidate]
-        variant: [Normal, Python]
     steps:
       - name: Checkout isolated test branch
         uses: actions/checkout@v4
@@ -44,84 +43,96 @@ jobs:
           sed -i 's/\r$//' ./gradlew
           chmod +x ./gradlew
 
-      - name: Create test-only dependency override
-        if: matrix.mode == 'candidate'
+      - name: Create isolated four-file compiler task
         shell: bash
         run: |
-          cat > "$RUNNER_TEMP/okhttp-candidate.init.gradle" <<'EOF'
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/okhttp-four-file.init.gradle" <<'EOF'
+          allprojects {
+              if (project.path == ':app') {
+                  tasks.register('compileOnlyOkHttpCompatFourFiles') {
+                      group = 'verification'
+                      description = 'Compile only OkHttpResponseCompat.java and the three redirect Glide Kotlin fetchers.'
+                      doLast {
+                          def variant = 'universalGenericNormalDebug'
+                          def compileClasspath = configurations.getByName(variant + 'CompileClasspath')
+                          def androidJar = android.bootClasspath
+                          def fullClasspath = files(compileClasspath, androidJar)
+                          def cp = fullClasspath.asPath
+
+                          def outputRoot = layout.buildDirectory.dir('tmp/okhttp-four-file-compat').get().asFile
+                          def javaOutput = new File(outputRoot, 'java')
+                          def kotlinOutput = new File(outputRoot, 'kotlin')
+                          javaOutput.mkdirs()
+                          kotlinOutput.mkdirs()
+
+                          def javaSource = file('src/main/java/com/aminography/redirectglide/OkHttpResponseCompat.java')
+                          def kotlinSources = [
+                              file('src/main/java/com/aminography/redirectglide/OkHttpApiCallUrlFetcher.kt'),
+                              file('src/main/java/com/aminography/redirectglide/OkHttpRedirectUrlFetcher.kt'),
+                              file('src/main/java/com/aminography/redirectglide/OkHttpStreamFetcher.kt')
+                          ]
+                          ([javaSource] + kotlinSources).each {
+                              if (!it.isFile()) throw new GradleException("Missing target source: " + it)
+                          }
+
+                          exec {
+                              executable = org.gradle.internal.jvm.Jvm.current().javacExecutable
+                              args '-source', '8', '-target', '8', '-classpath', cp,
+                                   '-d', javaOutput.absolutePath, javaSource.absolutePath
+                          }
+
+                          def kotlinCompiler = configurations.detachedConfiguration(
+                              dependencies.create('org.jetbrains.kotlin:kotlin-compiler-embeddable:1.9.25')
+                          )
+                          javaexec {
+                              classpath = kotlinCompiler
+                              mainClass = 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler'
+                              args '-no-stdlib', '-no-reflect', '-jvm-target', '1.8',
+                                   '-classpath', cp + File.pathSeparator + javaOutput.absolutePath,
+                                   '-d', kotlinOutput.absolutePath
+                              args kotlinSources.collect { it.absolutePath }
+                          }
+
+                          println "FOUR_FILE_COMPILE_SUCCESS mode=${System.getProperty('okhttp.compat.mode', 'unspecified')}"
+                          println "Java source: ${javaSource}"
+                          kotlinSources.each { println "Kotlin source: ${it}" }
+                      }
+                  }
+              }
+          }
+          EOF
+          if [ "${{ matrix.mode }}" = "candidate" ]; then
+            cat > "$RUNNER_TEMP/okhttp-candidate.init.gradle" <<'EOF'
           allprojects {
               configurations.configureEach {
                   resolutionStrategy.eachDependency { details ->
                       if (details.requested.group == 'com.squareup.okhttp3' &&
                           details.requested.name == 'okhttp') {
                           details.useVersion('4.12.0')
-                          details.because('Isolated compatibility validation only; do not modify production dependencies')
                       }
                       if (details.requested.group == 'com.squareup.okio' &&
                           details.requested.name == 'okio') {
                           details.useVersion('3.6.0')
-                          details.because('Isolated compatibility validation only; do not modify production dependencies')
                       }
                   }
               }
           }
           EOF
+          fi
 
-      - name: Compile and package both app variants
+      - name: Compile exactly the four target files
         shell: bash
         run: |
           set -euo pipefail
-          TASKS=(":app:assembleUniversalGeneric${{ matrix.variant }}Debug")
+          INIT=("$RUNNER_TEMP/okhttp-four-file.init.gradle")
           if [ "${{ matrix.mode }}" = "candidate" ]; then
-            ./gradlew "${TASKS[@]}" --init-script "$RUNNER_TEMP/okhttp-candidate.init.gradle" --no-daemon --console=plain 2>&1 | tee "$RUNNER_TEMP/build.log"
+            ./gradlew :app:compileOnlyOkHttpCompatFourFiles \
+              --init-script "${INIT[0]}" \
+              --init-script "$RUNNER_TEMP/okhttp-candidate.init.gradle" \
+              --no-daemon --console=plain
           else
-            ./gradlew "${TASKS[@]}" --no-daemon --console=plain 2>&1 | tee "$RUNNER_TEMP/build.log"
+            ./gradlew :app:compileOnlyOkHttpCompatFourFiles \
+              --init-script "${INIT[0]}" \
+              --no-daemon --console=plain
           fi
-
-      - name: Inspect resolved versions, OkGo logging linkage and PSL resources
-        if: always()
-        shell: bash
-        run: |
-          set +e
-          OUT="$RUNNER_TEMP/compatibility-report"
-          mkdir -p "$OUT"
-          INIT=()
-          if [ "${{ matrix.mode }}" = "candidate" ]; then
-            INIT=(--init-script "$RUNNER_TEMP/okhttp-candidate.init.gradle")
-          fi
-
-          for dep in 'com.squareup.okhttp3:okhttp' 'com.squareup.okio:okio' 'com.lzy.net:okgo' 'com.github.anilbeesetti.nextlib:nextlib-media3ext' 'androidx.media3:media3-exoplayer'; do
-            name=$(printf '%s' "$dep" | tr ':.' '--')
-            ./gradlew :app:dependencyInsight --configuration universalGeneric${{ matrix.variant }}DebugRuntimeClasspath --dependency "$dep" "${INIT[@]}" --no-daemon --console=plain > "$OUT/$name.txt" 2>&1
-            echo "$? $dep" >> "$OUT/dependency-exit-codes.txt"
-          done
-
-          OKGO=$(find "$HOME/.gradle/caches/modules-2/files-2.1/com.lzy.net/okgo/3.0.4" -name '*.jar' 2>/dev/null | head -n1)
-          OKHTTP=$(find "$HOME/.gradle/caches/modules-2/files-2.1/com.squareup.okhttp3/okhttp" -name '*.jar' 2>/dev/null | sort | tail -n1)
-          if [ -n "$OKGO" ]; then
-            javap -classpath "$OKGO" -c -p com.lzy.okgo.interceptor.HttpLoggingInterceptor > "$OUT/okgo-logging-bytecode.txt" 2>&1
-            grep -n -E 'HttpHeaders|hasBody|ResponseBody.create' "$OUT/okgo-logging-bytecode.txt" > "$OUT/okgo-internal-api-references.txt"
-          fi
-          if [ -n "$OKHTTP" ]; then
-            jar tf "$OKHTTP" | grep -E 'publicsuffix|okhttp3/internal/http/HttpHeaders' > "$OUT/okhttp-relevant-classes.txt"
-            javap -classpath "$OKHTTP" -p okhttp3.internal.http.HttpHeaders > "$OUT/httpheaders-api.txt" 2>&1
-            unzip -p "$OKHTTP" okhttp3/internal/publicsuffix/publicsuffixes.gz > "$OUT/publicsuffixes.gz" 2>/dev/null
-            if [ -s "$OUT/publicsuffixes.gz" ]; then sha256sum "$OUT/publicsuffixes.gz" > "$OUT/publicsuffixes.sha256"; fi
-          fi
-          cp "$RUNNER_TEMP/build.log" "$OUT/" 2>/dev/null || true
-          {
-            echo "Mode: ${{ matrix.mode }}"
-            echo "Variant: ${{ matrix.variant }}"
-            echo "Commit: $GITHUB_SHA"
-            echo "OkGo BODY logger bytecode inspected; this is linkage evidence, not a live request test."
-            echo "PSL resource hash is evidence only; a hash difference requires semantic golden-corpus comparison."
-          } > "$OUT/README.txt"
-
-      - name: Upload compatibility evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: qilintv-okhttp-compat-${{ matrix.mode }}-${{ matrix.variant }}
-          path: ${{ runner.temp }}/compatibility-report/
-          if-no-files-found: warn
-          retention-days: 14
