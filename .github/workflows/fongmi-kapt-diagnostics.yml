@@ -1,6 +1,11 @@
 name: Diagnose isolated FongMi KAPT build
 
 on:
+  push:
+    branches:
+      - experiment/fongmi-toolchain-compat
+    paths:
+      - '.github/workflows/fongmi-kapt-diagnostics.yml'
   workflow_dispatch:
 
 permissions:
