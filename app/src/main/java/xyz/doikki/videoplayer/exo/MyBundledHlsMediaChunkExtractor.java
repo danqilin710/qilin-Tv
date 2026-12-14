@@ -22,7 +22,7 @@ import androidx.media3.extractor.ts.Ac3Extractor;
 import androidx.media3.extractor.ts.Ac4Extractor;
 import androidx.media3.extractor.ts.AdtsExtractor;
 
-import androidx.media3.extractor.ts.TsExtractor;
+import com.google.androidx.media3.exoplayer.extractor.ts.MyTsExtractor;
 import com.github.tvbox.osc.util.PlaybackTraceLog;
 
 import java.io.IOException;
@@ -199,7 +199,7 @@ public class MyBundledHlsMediaChunkExtractor implements HlsMediaChunkExtractor {
 
     @Override
     public boolean isReusable() {
-        return extractor instanceof TsExtractor || extractor instanceof FragmentedMp4Extractor;
+        return extractor instanceof MyTsExtractor || extractor instanceof FragmentedMp4Extractor;
     }
 
     @Override
