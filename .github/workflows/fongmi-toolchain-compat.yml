@@ -25,6 +25,10 @@ jobs:
   audit-jsonpath:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
       - name: Download and audit pinned jsonpath 0.82.2 source
         shell: bash
         run: |
@@ -60,6 +64,14 @@ jobs:
                   report.append(f"{member.size:>8}  {member.name}")
               tf.extractall(root, members=members, filter="data")
 
+          source_file = root / "jsonpath-0.82.2" / "jsonpath.py"
+          source_hash = hashlib.sha256(source_file.read_bytes()).hexdigest()
+          expected_source_hash = "41a1d195649383e13efd72b8dbedebf66c68865a690a2aa3c6c62da52ee369fb"
+          print(f"jsonpath.py SHA256 expected={expected_source_hash}")
+          print(f"jsonpath.py SHA256 actual  ={source_hash}")
+          if source_hash != expected_source_hash:
+              raise SystemExit("jsonpath.py source SHA-256 mismatch")
+
           report.extend(["", "RELEVANT SOURCE / METADATA:"])
           candidates = []
           for path in root.rglob("*"):
@@ -80,6 +92,32 @@ jobs:
           report_path = pathlib.Path("audit/jsonpath/audit-report.txt")
           report_path.write_text("\n".join(report), encoding="utf-8")
           print(report_path.read_text(encoding="utf-8"))
+          PY
+
+      - name: Run upstream JSONPath regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import importlib.util
+          import inspect
+          import pathlib
+          import sys
+
+          root = pathlib.Path("audit/jsonpath/extracted/jsonpath-0.82.2")
+          sys.path[:0] = [str(root), str(root / "test")]
+          total = 0
+          for path in sorted((root / "test").glob("test*.py")):
+              spec = importlib.util.spec_from_file_location("upstream_" + path.stem, path)
+              module = importlib.util.module_from_spec(spec)
+              spec.loader.exec_module(module)
+              for name, test in vars(module).items():
+                  if name.startswith("test_") and inspect.isfunction(test):
+                      test()
+                      total += 1
+          print(f"Upstream JSONPath regression functions passed: {total}")
+          if total == 0:
+              raise SystemExit("No upstream regression tests were executed")
           PY
 
       - name: Upload verified source and audit report
@@ -119,6 +157,12 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null
           "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0"
           echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      - name: Run vendored JSONPath compatibility tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s pyramid/tests -p 'test_*.py' -v
 
       - name: Verify normal and Python variants
         shell: bash
