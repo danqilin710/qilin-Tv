@@ -281,6 +281,7 @@ class PlaybackLabActivity : Activity() {
         val destination = data?.data ?: return
         logWriter.execute {
             try {
+                drainFileLogQueue()
                 contentResolver.openOutputStream(destination)?.use { output ->
                     sessionLogFile.inputStream().use { it.copyTo(output) }
                 } ?: throw IllegalStateException("Unable to open destination")
