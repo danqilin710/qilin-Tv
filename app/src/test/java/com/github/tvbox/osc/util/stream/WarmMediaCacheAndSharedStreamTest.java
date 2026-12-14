@@ -5,6 +5,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import androidx.annotation.Nullable;
@@ -22,6 +23,9 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.lang.reflect.Proxy;
+
+import okhttp3.Call;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -260,15 +264,198 @@ public class WarmMediaCacheAndSharedStreamTest {
         assertTrue(ctx.preserveTimeline);
     }
 
+
+    @Test
+    public void delayedOldGenerationRegistrationMustNotReplaceNewGeneration() throws Exception {
+        WarmMediaCache cache = new WarmMediaCache(2 * 1024 * 1024, 180_000L, System::currentTimeMillis);
+        String url = "https://cdn.example.com/generation.ts";
+        SharedSegmentStream g1 = new SharedSegmentStream(url, null, "video/mp2t", -1);
+        SharedSegmentStream g2 = new SharedSegmentStream(url, null, "video/mp2t", -1);
+        CountDownLatch allowG1Register = new CountDownLatch(1);
+        CountDownLatch g1Registered = new CountDownLatch(1);
+
+        Thread delayedG1 = new Thread(() -> {
+            try {
+                assertTrue(allowG1Register.await(2, TimeUnit.SECONDS));
+                cache.registerShared(url, "G1", g1, null);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                g1Registered.countDown();
+            }
+        });
+        delayedG1.start();
+
+        cache.registerShared(url, "G2", g2, null);
+        allowG1Register.countDown();
+        assertTrue(g1Registered.await(2, TimeUnit.SECONDS));
+        assertSame("late G1 registration must not replace G2", g2, cache.getShared(url));
+        assertFalse("stale G1 must not remain active", g1.isFailed());
+    }
+
+    @Test
+    public void delayedOldGenerationUnregisterMustNotRemoveNewGeneration() {
+        WarmMediaCache cache = new WarmMediaCache(2 * 1024 * 1024, 180_000L, System::currentTimeMillis);
+        String url = "https://cdn.example.com/unregister.ts";
+        SharedSegmentStream g1 = new SharedSegmentStream(url, null, "video/mp2t", -1);
+        SharedSegmentStream g2 = new SharedSegmentStream(url, null, "video/mp2t", -1);
+
+        cache.registerShared(url, "G1", g1, null);
+        cache.registerShared(url, "G2", g2, null);
+        cache.unregisterShared(url, g1);
+
+        assertSame("G1 cleanup must not unregister G2", g2, cache.getShared(url));
+        assertFalse(g2.isFailed());
+    }
+
+    @Test
+    public void cancellingOldGenerationMustNotCancelNewGenerationCall() {
+        WarmMediaCache cache = new WarmMediaCache(2 * 1024 * 1024, 180_000L, System::currentTimeMillis);
+        String url = "https://cdn.example.com/cancel.ts";
+        SharedSegmentStream g1 = new SharedSegmentStream(url, null, "video/mp2t", -1);
+        SharedSegmentStream g2 = new SharedSegmentStream(url, null, "video/mp2t", -1);
+        AtomicInteger g1Cancels = new AtomicInteger();
+        AtomicInteger g2Cancels = new AtomicInteger();
+
+        cache.registerShared(url, "G1", g1, trackingCall(g1Cancels));
+        cache.registerShared(url, "G2", g2, trackingCall(g2Cancels));
+
+        // Replacement cancels only the displaced G1 flow; later G1 cleanup is idempotent.
+        g1.abort();
+        assertTrue(g1Cancels.get() > 0);
+        assertEquals("G2 Call must remain live", 0, g2Cancels.get());
+        assertSame(g2, cache.getShared(url));
+    }
+
+    @Test
+    public void abortWakesReaderBlockedOnEmptySharedStream() throws Exception {
+        SharedSegmentStream g1 = new SharedSegmentStream(
+                "https://cdn.example.com/wait.ts", null, "video/mp2t", -1);
+        SharedSegmentStream.Reader reader = g1.openReader();
+        CountDownLatch readStarted = new CountDownLatch(1);
+        CountDownLatch readFinished = new CountDownLatch(1);
+        AtomicBoolean readFailed = new AtomicBoolean(false);
+
+        Thread consumer = new Thread(() -> {
+            try {
+                readStarted.countDown();
+                reader.read(new byte[32], 0, 32);
+            } catch (IOException expected) {
+                readFailed.set(true);
+            } finally {
+                reader.close();
+                readFinished.countDown();
+            }
+        });
+        consumer.start();
+
+        assertTrue(readStarted.await(2, TimeUnit.SECONDS));
+        g1.abort();
+        assertTrue("abort must signal a blocked Reader", readFinished.await(2, TimeUnit.SECONDS));
+        assertTrue(readFailed.get());
+    }
+
+    @Test
+    public void partialSharedDeliveryMustNeverContinueFromNewGenerationOrDelegate() throws Exception {
+        WarmMediaCache cache = new WarmMediaCache(2 * 1024 * 1024, 180_000L, System::currentTimeMillis);
+        String url = "https://cdn.example.com/no-splice.ts";
+        SharedSegmentStream g1 = new SharedSegmentStream(url, null, "video/mp2t", -1);
+        SharedSegmentStream g2 = new SharedSegmentStream(url, null, "video/mp2t", -1);
+        cache.registerShared(url, "G1", g1, null);
+
+        byte[] first = "G1_PART".getBytes(StandardCharsets.UTF_8);
+        assertTrue(g1.write(first, 0, first.length));
+        AtomicInteger delegateOpens = new AtomicInteger();
+        StubHttpDataSource delegate = new StubHttpDataSource(
+                "DELEGATE".getBytes(StandardCharsets.UTF_8), delegateOpens);
+        WarmMediaDataSource ds = new WarmMediaDataSource(delegate, cache, () -> true);
+        ds.openForTest(url, true);
+
+        byte[] out = new byte[32];
+        int n = ds.read(out, 0, out.length);
+        assertEquals(first.length, n);
+        assertArrayEquals(first, copyOf(out, n));
+
+        // A newer generation replaces G1 and aborts its stream. The current reader
+        // has already emitted bytes, so it must fail rather than switch source.
+        cache.registerShared(url, "G2", g2, null);
+        boolean failed = false;
+        try {
+            ds.read(out, 0, out.length);
+        } catch (HttpDataSourceException expected) {
+            failed = true;
+        } finally {
+            ds.close();
+        }
+        assertTrue("post-delivery G1 failure must propagate", failed);
+        assertEquals("no DELEGATE fallback after partial SHARED delivery", 0, delegateOpens.get());
+        assertSame(g2, cache.getShared(url));
+    }
+
+    @Test
+    public void delegateOpenReadCloseContractRemainsUnchanged() throws Exception {
+        WarmMediaCache cache = new WarmMediaCache(2 * 1024 * 1024, 180_000L, System::currentTimeMillis);
+        byte[] payload = "DIRECT".getBytes(StandardCharsets.UTF_8);
+        AtomicInteger opens = new AtomicInteger();
+        AtomicInteger reads = new AtomicInteger();
+        AtomicInteger closes = new AtomicInteger();
+        StubHttpDataSource delegate = new StubHttpDataSource(payload, opens, reads, closes);
+        WarmMediaDataSource ds = new WarmMediaDataSource(delegate, cache, () -> true);
+
+        long length = ds.openForTest("https://cdn.example.com/direct.ts", true);
+        assertEquals(payload.length, length);
+        byte[] out = new byte[32];
+        int n = ds.read(out, 0, out.length);
+        assertEquals(payload.length, n);
+        assertArrayEquals(payload, copyOf(out, n));
+        assertEquals(C.RESULT_END_OF_INPUT, ds.read(out, 0, out.length));
+        ds.close();
+
+        assertEquals(1, opens.get());
+        assertEquals(2, reads.get());
+        assertEquals(1, closes.get());
+    }
+
+    private static byte[] copyOf(byte[] source, int length) {
+        byte[] result = new byte[length];
+        System.arraycopy(source, 0, result, 0, length);
+        return result;
+    }
+
+    private static Call trackingCall(AtomicInteger cancelCount) {
+        return (Call) Proxy.newProxyInstance(
+                Call.class.getClassLoader(),
+                new Class<?>[]{Call.class},
+                (proxy, method, args) -> {
+                    if ("cancel".equals(method.getName())) {
+                        cancelCount.incrementAndGet();
+                        return null;
+                    }
+                    if ("isCanceled".equals(method.getName())) return cancelCount.get() > 0;
+                    if ("isExecuted".equals(method.getName())) return false;
+                    if ("clone".equals(method.getName())) return proxy;
+                    if ("toString".equals(method.getName())) return "TrackingCall";
+                    return null;
+                });
+    }
+
     private static final class StubHttpDataSource extends BaseDataSource implements HttpDataSource {
         private final byte[] payload;
         private final AtomicInteger opens;
+        private final AtomicInteger reads;
+        private final AtomicInteger closes;
         private int pos = 0;
 
         StubHttpDataSource(byte[] payload, AtomicInteger opens) {
+            this(payload, opens, new AtomicInteger(), new AtomicInteger());
+        }
+
+        StubHttpDataSource(byte[] payload, AtomicInteger opens, AtomicInteger reads, AtomicInteger closes) {
             super(true);
             this.payload = payload;
             this.opens = opens;
+            this.reads = reads;
+            this.closes = closes;
         }
 
         @Override
@@ -280,6 +467,7 @@ public class WarmMediaCacheAndSharedStreamTest {
 
         @Override
         public int read(byte[] buffer, int offset, int length) {
+            reads.incrementAndGet();
             if (pos >= payload.length) return C.RESULT_END_OF_INPUT;
             int n = Math.min(length, payload.length - pos);
             System.arraycopy(payload, pos, buffer, offset, n);
@@ -287,7 +475,7 @@ public class WarmMediaCacheAndSharedStreamTest {
             return n;
         }
 
-        @Override public void close() {}
+        @Override public void close() { closes.incrementAndGet(); }
         @Override @Nullable public android.net.Uri getUri() { return null; }
         @Override public int getResponseCode() { return 200; }
         @Override public Map<String, List<String>> getResponseHeaders() { return Collections.emptyMap(); }
