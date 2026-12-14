@@ -48,6 +48,7 @@ jobs:
           test -d "$SOURCE_DIR/third_party/maven/io/github/anilbeesetti/nextlib-media3ext"
           test -s "$SOURCE_DIR/third_party/media-lock.json"
           test -s "$SOURCE_DIR/third_party/fongmi-repositories-lock.json"
+          test -s "$SOURCE_DIR/scripts/build_media_deps.sh"
 
           mkdir -p third_party/fongmi-maven/androidx third_party/fongmi-maven/io/github/anilbeesetti
           cp -a "$SOURCE_DIR/third_party/maven/androidx/media3" third_party/fongmi-maven/androidx/
@@ -56,7 +57,8 @@ jobs:
           cp "$SOURCE_DIR/third_party/fongmi-repositories-lock.json" third_party/fongmi-repositories-lock.json
           cp "$SOURCE_DIR/scripts/build_media_deps.sh" third_party/build_fongmi_media_deps.sh
           mkdir -p third_party/fongmi-media-patches
-          find "$SOURCE_DIR/third_party/patches" -maxdepth 1 -type f -name 'media3-*.patch' -exec cp {} third_party/fongmi-media-patches/ \\;\n          find "$SOURCE_DIR/third_party/patches" -maxdepth 1 -type f -name 'nextlib-*.patch' -exec cp {} third_party/fongmi-media-patches/ \\;
+          find "$SOURCE_DIR/third_party/patches" -maxdepth 1 -type f -name 'media3-*.patch' -exec cp {} third_party/fongmi-media-patches/ \;
+          find "$SOURCE_DIR/third_party/patches" -maxdepth 1 -type f -name 'nextlib-*.patch' -exec cp {} third_party/fongmi-media-patches/ \;
 
           echo "$UPSTREAM_COMMIT" > third_party/fongmi-media-upstream-commit.txt
 
@@ -80,7 +82,7 @@ jobs:
               echo "expected=$expected actual=$actual" >&2
               exit 1
             }
-            printf '%s  %s\n' "$actual" "$artifact" >> third_party/fongmi-media-artifacts.sha256
+            printf '%s  %s\\n' "$actual" "$artifact" >> third_party/fongmi-media-artifacts.sha256
             checked=$((checked + 1))
           done < <(find "$ROOT" -type f -name '*.sha256' -print0 | sort -z)
 
@@ -89,7 +91,7 @@ jobs:
             exit 1
           }
 
-          while IFS= read -r -d '' artifact; do
+          while IFS= read -r artifact; do
             case "$artifact" in
               *.aar|*.jar|*.pom|*.module)
                 test -s "$artifact.sha256" || {
@@ -98,10 +100,11 @@ jobs:
                 }
                 ;;
             esac
-          done < <(find "$ROOT" -type f \\( -name '*.aar' -o -name '*.jar' -o -name '*.pom' -o -name '*.module' \\) -print0)
+          done < <(find "$ROOT" -type f)
 
+          artifact_count="$(find "$ROOT" -type f | grep -E '\\.(aar|jar|pom|module)$' | wc -l)"
           echo "Verified $checked SHA-256 sidecars."
-          echo "Artifact files: $(find "$ROOT" -type f \\( -name '*.aar' -o -name '*.jar' -o -name '*.pom' -o -name '*.module' \\) | wc -l)"
+          echo "Artifact files: $artifact_count"
 
       - name: Commit dependency snapshot to isolated branch
         shell: bash
