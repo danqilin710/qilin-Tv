@@ -6,6 +6,7 @@ import com.blankj.utilcode.util.ToastUtils;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.bean.IJKCode;
 import com.github.tvbox.osc.player.EXOmPlayer;
+import com.qilin.tv.livekernel.fongmi.FongMiLiveKernelSession;
 import com.github.tvbox.osc.player.IjkmPlayer;
 import com.github.tvbox.osc.player.render.SurfaceRenderViewFactory;
 import com.orhanobut.hawk.Hawk;
@@ -73,6 +74,55 @@ public class PlayerHelper {
             renderViewFactory = PlayerViewRenderViewFactory.create(renderType);
         } else {
             renderViewFactory = (renderType == PlaybackCompatProfile.RENDER_SURFACE)
+                    ? SurfaceRenderViewFactory.create()
+                    : TextureRenderViewFactory.create();
+        }
+
+        videoView.setPlayerFactory(playerFactory);
+        videoView.setRenderViewFactory(renderViewFactory);
+        videoView.setScreenScaleType(scale);
+    }
+
+    /**
+     * Live-only player configuration. VOD keeps using updateCfg() and EXOmPlayer.
+     * The Exo live path receives an isolated FongMi-style session while retaining
+     * Qilin's existing Media3 source and WarmMediaDataSource implementation.
+     */
+    public static void updateLiveCfg(VideoView videoView, JSONObject playerCfg) {
+        int playerType = Hawk.get(HawkConfig.LIVE_PLAYER_TYPE, PlaybackCompatProfile.PLAYER_EXO_HW);
+        int renderType = Hawk.get(HawkConfig.PLAY_RENDER, PlaybackCompatProfile.RENDER_SURFACE);
+        int scale = Hawk.get(HawkConfig.PLAY_SCALE, 0);
+        if (playerCfg != null) {
+            playerType = playerCfg.optInt("pl", playerType);
+            renderType = playerCfg.optInt("pr", renderType);
+            scale = playerCfg.optInt("sc", scale);
+        }
+        playerType = availablePlayerType(playerType);
+        renderType = PlaybackCompatProfile.normalizeRenderType(renderType);
+
+        PlayerFactory playerFactory;
+        if (playerType == PlaybackCompatProfile.PLAYER_EXO_HW
+                || playerType == PlaybackCompatProfile.PLAYER_EXO_SW) {
+            final boolean preferSw = playerType == PlaybackCompatProfile.PLAYER_EXO_SW;
+            playerFactory = new PlayerFactory<FongMiLiveKernelSession>() {
+                @Override
+                public FongMiLiveKernelSession createPlayer(Context context) {
+                    FongMiLiveKernelSession player = new FongMiLiveKernelSession(context);
+                    player.setPreferSoftwareDecoder(preferSw);
+                    return player;
+                }
+            };
+        } else {
+            playerFactory = AndroidMediaPlayerFactory.create();
+        }
+
+        RenderViewFactory renderViewFactory;
+        if (playerType == PlaybackCompatProfile.PLAYER_EXO_HW
+                || playerType == PlaybackCompatProfile.PLAYER_EXO_SW) {
+            // PlayerView owns the Media3 surface lifecycle and detaches it on release.
+            renderViewFactory = PlayerViewRenderViewFactory.create(renderType);
+        } else {
+            renderViewFactory = renderType == PlaybackCompatProfile.RENDER_SURFACE
                     ? SurfaceRenderViewFactory.create()
                     : TextureRenderViewFactory.create();
         }
