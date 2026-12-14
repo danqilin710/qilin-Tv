@@ -76,7 +76,18 @@ public final class FongMiLiveKernelSession extends AbstractPlayer
         if (request == null) throw new IllegalArgumentException("request must not be null");
         kernelListener = listener;
         initPlayer();
-        setDataSource(request.getUrl(), request.getHeaders());
+        Map<String, String> requestHeaders = new HashMap<>(request.getHeaders());
+        if (request.getUserAgent() != null && !request.getUserAgent().trim().isEmpty()) {
+            boolean hasUserAgent = false;
+            for (String key : requestHeaders.keySet()) {
+                if ("User-Agent".equalsIgnoreCase(key)) {
+                    hasUserAgent = true;
+                    break;
+                }
+            }
+            if (!hasUserAgent) requestHeaders.put("User-Agent", request.getUserAgent());
+        }
+        setDataSource(request.getUrl(), requestHeaders);
     }
 
     public void setPreferSoftwareDecoder(boolean preferSoftwareDecoder) {
@@ -107,6 +118,7 @@ public final class FongMiLiveKernelSession extends AbstractPlayer
                 .build();
         created.addListener(this);
         player = created;
+        mediaSourceHelper.clearSocksProxy();
         created.setPlayWhenReady(true);
     }
 
