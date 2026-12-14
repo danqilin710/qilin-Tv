@@ -1,0 +1,162 @@
+name: Sync and verify FongMi Media3 dependencies
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type SYNC to import the pinned dependency set
+        required: true
+        default: SYNC
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fongmi-media3-deps-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/experiment/fongmi-media3-deps-sync' && inputs.confirm == 'SYNC'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout isolated experiment branch
+        uses: actions/checkout@v4
+        with:
+          ref: experiment/fongmi-media3-deps-sync
+          fetch-depth: 0
+
+      - name: Fetch exact upstream dependency snapshot
+        shell: bash
+        run: |
+          set -euo pipefail
+          UPSTREAM_COMMIT="296cb1887bff0a97fccfd7bc32e167c9ead4addd"
+          SOURCE_DIR="$RUNNER_TEMP/fongmi-media-source"
+          git init "$SOURCE_DIR"
+          git -C "$SOURCE_DIR" remote add origin https://upd.dev/dong/webhtv.git
+          git -C "$SOURCE_DIR" fetch --depth=1 origin "$UPSTREAM_COMMIT"
+          git -C "$SOURCE_DIR" checkout --detach FETCH_HEAD
+          ACTUAL="$(git -C "$SOURCE_DIR" rev-parse HEAD)"
+          test "$ACTUAL" = "$UPSTREAM_COMMIT" || {
+            echo "Upstream commit mismatch: expected $UPSTREAM_COMMIT, got $ACTUAL" >&2
+            exit 1
+          }
+          echo "Pinned upstream commit verified: $ACTUAL"
+
+          test -d "$SOURCE_DIR/third_party/maven/androidx/media3"
+          test -d "$SOURCE_DIR/third_party/maven/io/github/anilbeesetti/nextlib-media3ext"
+          test -s "$SOURCE_DIR/third_party/media-lock.json"
+          test -s "$SOURCE_DIR/third_party/fongmi-repositories-lock.json"
+
+          mkdir -p third_party/fongmi-maven/androidx third_party/fongmi-maven/io/github/anilbeesetti
+          cp -a "$SOURCE_DIR/third_party/maven/androidx/media3" third_party/fongmi-maven/androidx/
+          cp -a "$SOURCE_DIR/third_party/maven/io/github/anilbeesetti/nextlib-media3ext" third_party/fongmi-maven/io/github/anilbeesetti/
+          cp "$SOURCE_DIR/third_party/media-lock.json" third_party/fongmi-media-lock.json
+          cp "$SOURCE_DIR/third_party/fongmi-repositories-lock.json" third_party/fongmi-repositories-lock.json
+          cp "$SOURCE_DIR/scripts/build_media_deps.sh" third_party/build_fongmi_media_deps.sh
+          mkdir -p third_party/fongmi-media-patches
+          find "$SOURCE_DIR/third_party/patches" -maxdepth 1 -type f \\( -name 'media3-*.patch' -o -name 'nextlib-*.patch' \\) -exec cp {} third_party/fongmi-media-patches/ \\;
+
+          echo "$UPSTREAM_COMMIT" > third_party/fongmi-media-upstream-commit.txt
+
+      - name: Verify every Maven artifact SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROOT="third_party/fongmi-maven"
+          : > third_party/fongmi-media-artifacts.sha256
+          checked=0
+          while IFS= read -r -d '' sidecar; do
+            artifact="${sidecar%.sha256}"
+            test -s "$artifact" || {
+              echo "Missing artifact for checksum: $sidecar" >&2
+              exit 1
+            }
+            expected="$(awk 'NR==1 {print $1}' "$sidecar")"
+            actual="$(sha256sum "$artifact" | awk '{print $1}')"
+            test "$expected" = "$actual" || {
+              echo "SHA-256 mismatch: $artifact" >&2
+              echo "expected=$expected actual=$actual" >&2
+              exit 1
+            }
+            printf '%s  %s\\n' "$actual" "$artifact" >> third_party/fongmi-media-artifacts.sha256
+            checked=$((checked + 1))
+          done < <(find "$ROOT" -type f -name '*.sha256' -print0 | sort -z)
+
+          test "$checked" -gt 0 || {
+            echo "No SHA-256 sidecars found; refusing to import unverified artifacts" >&2
+            exit 1
+          }
+
+          while IFS= read -r -d '' artifact; do
+            case "$artifact" in
+              *.aar|*.jar|*.pom|*.module)
+                test -s "$artifact.sha256" || {
+                  echo "Missing SHA-256 sidecar: $artifact.sha256" >&2
+                  exit 1
+                }
+                ;;
+            esac
+          done < <(find "$ROOT" -type f \\( -name '*.aar' -o -name '*.jar' -o -name '*.pom' -o -name '*.module' \\) -print0)
+
+          echo "Verified $checked SHA-256 sidecars."
+          echo "Artifact files: $(find "$ROOT" -type f \\( -name '*.aar' -o -name '*.jar' -o -name '*.pom' -o -name '*.module' \\) | wc -l)"
+
+      - name: Commit dependency snapshot to isolated branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add third_party/fongmi-maven \
+            third_party/fongmi-media-lock.json \
+            third_party/fongmi-repositories-lock.json \
+            third_party/fongmi-media-upstream-commit.txt \
+            third_party/fongmi-media-artifacts.sha256 \
+            third_party/build_fongmi_media_deps.sh \
+            third_party/fongmi-media-patches
+          if git diff --cached --quiet; then
+            echo "Pinned dependency snapshot is already present; no commit needed."
+          else
+            git commit -m "Import pinned FongMi Media3 dependency artifacts"
+            git push origin HEAD:experiment/fongmi-media3-deps-sync
+          fi
+
+  verify:
+    needs: sync
+    if: needs.sync.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout imported dependency snapshot
+        uses: actions/checkout@v4
+        with:
+          ref: experiment/fongmi-media3-deps-sync
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android API 34
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Recheck imported artifact hashes
+        run: sha256sum --check third_party/fongmi-media-artifacts.sha256
+
+      - name: Resolve and compile FongMi Media3 probe
+        run: |
+          sed -i 's/\\r$//' ./gradlew
+          chmod +x ./gradlew
+          ./gradlew -p .github/fongmi-media3-verification \
+            verifyDebugAarMetadata compileDebugJavaWithJavac --no-daemon --stacktrace
+
+      - name: Compile existing QilinTV debug variant without changing playback code
+        run: ./gradlew :app:compileUniversalGenericNormalDebugJavaWithJavac --no-daemon --stacktrace
