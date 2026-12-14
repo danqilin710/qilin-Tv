@@ -33,6 +33,7 @@ import java.util.Map;
 import xyz.doikki.videoplayer.controller.BaseVideoController;
 import xyz.doikki.videoplayer.controller.MediaPlayerControl;
 import xyz.doikki.videoplayer.render.IRenderView;
+import xyz.doikki.videoplayer.player.Media3PlayerProvider;
 import xyz.doikki.videoplayer.render.RenderViewFactory;
 import xyz.doikki.videoplayer.util.L;
 import xyz.doikki.videoplayer.util.PlayerUtils;
@@ -373,6 +374,12 @@ public class BaseVideoView<P extends AbstractPlayer> extends FrameLayout
      */
     public void release() {
         if (!isInIdleState()) {
+            // Independent live Media3 sessions must detach PlayerView before release.
+            // Legacy and VOD player release ordering remains unchanged.
+            boolean detachBeforePlayerRelease = mMediaPlayer instanceof Media3PlayerProvider;
+            if (detachBeforePlayerRelease && mRenderView != null) {
+                mRenderView.release();
+            }
             //释放播放器
             if (mMediaPlayer != null) {
                 mMediaPlayer.release();
@@ -381,7 +388,7 @@ public class BaseVideoView<P extends AbstractPlayer> extends FrameLayout
             //释放renderView
             if (mRenderView != null) {
                 mPlayerContainer.removeView(mRenderView.getView());
-                mRenderView.release();
+                if (!detachBeforePlayerRelease) mRenderView.release();
                 mRenderView = null;
             }
             //释放Assets资源
