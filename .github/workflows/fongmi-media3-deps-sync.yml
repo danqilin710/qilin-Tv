@@ -56,7 +56,7 @@ jobs:
           cp "$SOURCE_DIR/third_party/fongmi-repositories-lock.json" third_party/fongmi-repositories-lock.json
           cp "$SOURCE_DIR/scripts/build_media_deps.sh" third_party/build_fongmi_media_deps.sh
           mkdir -p third_party/fongmi-media-patches
-          find "$SOURCE_DIR/third_party/patches" -maxdepth 1 -type f \\( -name 'media3-*.patch' -o -name 'nextlib-*.patch' \\) -exec cp {} third_party/fongmi-media-patches/ \\;
+          find "$SOURCE_DIR/third_party/patches" -maxdepth 1 -type f -name 'media3-*.patch' -exec cp {} third_party/fongmi-media-patches/ \\;\n          find "$SOURCE_DIR/third_party/patches" -maxdepth 1 -type f -name 'nextlib-*.patch' -exec cp {} third_party/fongmi-media-patches/ \\;
 
           echo "$UPSTREAM_COMMIT" > third_party/fongmi-media-upstream-commit.txt
 
@@ -80,7 +80,7 @@ jobs:
               echo "expected=$expected actual=$actual" >&2
               exit 1
             }
-            printf '%s  %s\\n' "$actual" "$artifact" >> third_party/fongmi-media-artifacts.sha256
+            printf '%s  %s\n' "$actual" "$artifact" >> third_party/fongmi-media-artifacts.sha256
             checked=$((checked + 1))
           done < <(find "$ROOT" -type f -name '*.sha256' -print0 | sort -z)
 
