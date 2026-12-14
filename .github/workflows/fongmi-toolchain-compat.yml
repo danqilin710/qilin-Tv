@@ -164,6 +164,16 @@ jobs:
           set -euo pipefail
           python3 -m unittest discover -s pyramid/tests -p 'test_*.py' -v
 
+      - name: Audit resolved OkHttp, Okio, and Brotli dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sed -i 's/\r$//' ./gradlew
+          chmod +x ./gradlew
+          ./gradlew :app:dependencyInsight --configuration universalGenericNormalDebugCompileClasspath --dependency com.squareup.okhttp3:okhttp --console=plain
+          ./gradlew :app:dependencyInsight --configuration universalGenericNormalDebugCompileClasspath --dependency com.squareup.okio:okio --console=plain
+          ./gradlew :app:dependencyInsight --configuration universalGenericNormalDebugCompileClasspath --dependency org.brotli:dec --console=plain
+
       - name: Verify normal and Python variants
         shell: bash
         run: |
