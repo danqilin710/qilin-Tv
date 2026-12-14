@@ -22,6 +22,74 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  audit-jsonpath:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download and audit pinned jsonpath 0.82.2 source
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p audit/jsonpath
+          python3 - <<'PY'
+          import hashlib
+          import pathlib
+          import tarfile
+          import urllib.request
+
+          url = "https://files.pythonhosted.org/packages/cf/a1/693351acd0a9edca4de9153372a65e75398898ea7f8a5c722ab00f464929/jsonpath-0.82.2.tar.gz"
+          expected = "d87ef2bcbcded68ee96bc34c1809b69457ecec9b0c4dd471658a12bd391002d1"
+          archive = pathlib.Path("audit/jsonpath/jsonpath-0.82.2.tar.gz")
+          request = urllib.request.Request(url, headers={"User-Agent": "QilinTV-jsonpath-audit/1.0"})
+          with urllib.request.urlopen(request, timeout=60) as response:
+              archive.write_bytes(response.read())
+          actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+          print(f"SHA256 expected={expected}")
+          print(f"SHA256 actual  ={actual}")
+          if actual != expected:
+              raise SystemExit("jsonpath sdist SHA-256 mismatch")
+
+          root = pathlib.Path("audit/jsonpath/extracted")
+          root.mkdir(parents=True, exist_ok=True)
+          report = ["jsonpath 0.82.2 source audit", f"URL: {url}", f"SHA256: {actual}", "", "ARCHIVE CONTENTS:"]
+          with tarfile.open(archive, "r:gz") as tf:
+              members = tf.getmembers()
+              for member in members:
+                  target = (root / member.name).resolve()
+                  if not target.is_relative_to(root.resolve()):
+                      raise SystemExit(f"Unsafe archive path: {member.name}")
+                  report.append(f"{member.size:>8}  {member.name}")
+              tf.extractall(root, members=members, filter="data")
+
+          report.extend(["", "RELEVANT SOURCE / METADATA:"])
+          candidates = []
+          for path in root.rglob("*"):
+              if path.is_file() and (
+                  path.name.lower() in {"jsonpath.py", "setup.py", "setup.cfg", "pyproject.toml",
+                                        "license", "license.txt", "copying", "readme", "readme.md"}
+                  or path.name.lower().startswith("license")
+              ):
+                  candidates.append(path)
+          if not candidates:
+              raise SystemExit("No expected source/metadata files found in sdist")
+          for path in sorted(candidates):
+              report.extend(["", f"===== {path.relative_to(root)} ====="])
+              try:
+                  report.append(path.read_text(encoding="utf-8"))
+              except UnicodeDecodeError:
+                  report.append("[non-UTF-8 file; retained in extracted artifact]")
+          report_path = pathlib.Path("audit/jsonpath/audit-report.txt")
+          report_path.write_text("\\n".join(report), encoding="utf-8")
+          print(report_path.read_text(encoding="utf-8"))
+          PY
+
+      - name: Upload verified source and audit report
+        uses: actions/upload-artifact@v4
+        with:
+          name: jsonpath-0.82.2-source-audit
+          path: audit/jsonpath/
+          if-no-files-found: error
+          retention-days: 7
+
   build:
     runs-on: ubuntu-latest
     steps:
