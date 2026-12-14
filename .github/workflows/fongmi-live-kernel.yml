@@ -1,0 +1,54 @@
+name: QilinTV FongMi Live Kernel P3
+
+on:
+  push:
+    branches:
+      - experiment/fongmi-live-kernel
+    paths:
+      - '.github/workflows/fongmi-live-kernel.yml'
+      - 'app/**'
+      - 'build.gradle'
+      - 'settings.gradle'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - 'gradlew'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fongmi-live-kernel-p3-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Create local.properties
+        run: echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      - name: Prepare Gradle wrapper
+        run: |
+          sed -i 's/\r$//' ./gradlew
+          chmod +x ./gradlew
+
+      - name: Run unit tests
+        run: ./gradlew :app:testUniversalGenericNormalDebugUnitTest --no-daemon --stacktrace
+
+      - name: Build universal debug APK
+        run: ./gradlew :app:assembleUniversalGenericNormalDebug --no-daemon --stacktrace
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: qilintv-fongmi-live-kernel-p3-debug
+          path: app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          retention-days: 14
