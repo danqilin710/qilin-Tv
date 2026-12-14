@@ -1,6 +1,9 @@
 name: Sync and verify FongMi Media3 dependencies
 
 on:
+  push:
+    branches:
+      - experiment/fongmi-media3-deps-sync
   workflow_dispatch:
     inputs:
       confirm:
