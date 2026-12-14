@@ -7,6 +7,11 @@ on:
     paths:
       - '.github/fongmi-media3-qilin-compat/**'
       - '.github/workflows/fongmi-media3-qilin-compat.yml'
+      - 'build.gradle'
+      - 'gradle/wrapper/**'
+      - 'gradle.properties'
+      - 'app/build.gradle'
+      - 'third_party/fongmi-maven/**'
   workflow_dispatch:
 
 permissions:
@@ -27,7 +32,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install QilinTV Android SDK 34
+      - name: Install QilinTV Android SDK 37
         shell: bash
         run: |
           set -euo pipefail
@@ -38,7 +43,7 @@ jobs:
           set +o pipefail
           yes | "$SDKMANAGER" --licenses >/dev/null
           set -o pipefail
-          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0"
+          "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0"
           echo "sdk.dir=$ANDROID_HOME" > local.properties
 
       - name: Compile pinned FongMi Media3 and NextLib with QilinTV toolchain

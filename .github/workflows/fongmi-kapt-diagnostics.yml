@@ -27,7 +27,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Android SDK 34
+      - name: Install Android SDK 37
         shell: bash
         run: |
           set -eu
@@ -38,7 +38,7 @@ jobs:
           fi
           test -x "$SDKMANAGER"
           yes 2>/dev/null | "$SDKMANAGER" --licenses >/dev/null
-          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0"
+          "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0"
           echo "sdk.dir=$ANDROID_HOME" > local.properties
 
       - name: Record environment and KAPT task graph
@@ -81,6 +81,6 @@ jobs:
           path: |
             kapt-task-list.log
             app/build/reports/profile/
-            /home/runner/.gradle/daemon/8.7/daemon-*.out.log
+            /home/runner/.gradle/daemon/9.4.1/daemon-*.out.log
           if-no-files-found: warn
           retention-days: 7
