@@ -52,7 +52,9 @@ public class PlayerViewRenderView extends PlayerView implements IRenderView {
     @UnstableApi
     @Override
     public void attachToPlayer(AbstractPlayer player) {
-        if (player instanceof EXOmPlayer) {
+        if (player instanceof Media3PlayerProvider) {
+            setPlayer(((Media3PlayerProvider) player).getMedia3Player());
+        } else if (player instanceof EXOmPlayer) {
             ((EXOmPlayer) player).setPlayerView(this);
         }
     }
