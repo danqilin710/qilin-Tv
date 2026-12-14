@@ -25,7 +25,10 @@ android {
 }
 
 dependencies {
-    // Align with the host application's currently resolved Media3 baseline.
+    // Player and Player.Listener are part of the public facade contract.
+    api 'androidx.media3:media3-common:1.3.1'
+
+    // Align the implementation with the host application's resolved baseline.
     // Upgrade only after a separate compatibility and playback regression pass.
     implementation 'androidx.media3:media3-exoplayer:1.3.1'
     implementation 'androidx.media3:media3-exoplayer-hls:1.3.1'
