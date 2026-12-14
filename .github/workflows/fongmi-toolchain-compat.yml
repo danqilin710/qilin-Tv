@@ -39,7 +39,9 @@ jobs:
       - name: Install Android SDK 34
         shell: bash
         run: |
-          set -euo pipefail
+          # Do not enable pipefail here: sdkmanager may close the license
+          # input after accepting all prompts, causing yes to exit with SIGPIPE.
+          set -eu
           SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
           if [ ! -x "$SDKMANAGER" ]; then
             SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
