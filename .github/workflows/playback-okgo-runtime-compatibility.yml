@@ -1,0 +1,262 @@
+name: Playback OkGo 3.0.4 Runtime Compatibility
+
+on:
+  push:
+    branches:
+      - test/playback-buffer-optimization
+    paths:
+      - '.github/workflows/playback-okgo-runtime-compatibility.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: playback-okgo-runtime-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  okgo-runtime:
+    name: "${{ matrix.mode }} / OkGo BODY runtime"
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [baseline, candidate]
+    steps:
+      - name: Checkout isolated test branch
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Prepare Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-34"
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          sed -i 's/\r$//' ./gradlew
+          chmod +x ./gradlew
+
+      - name: Create isolated OkGo runtime probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/okgo-probe/src"
+          cat > "$RUNNER_TEMP/okgo-probe/src/OkGoLoggingRuntimeProbe.java" <<'JAVA'
+          import com.lzy.okgo.interceptor.HttpLoggingInterceptor;
+          import okhttp3.OkHttpClient;
+          import okhttp3.Request;
+          import okhttp3.RequestBody;
+          import okhttp3.Response;
+          import okhttp3.MediaType;
+          import okhttp3.mockwebserver.MockResponse;
+          import okhttp3.mockwebserver.MockWebServer;
+          import java.io.IOException;
+          import java.util.concurrent.CopyOnWriteArrayList;
+          import java.util.logging.Handler;
+          import java.util.logging.LogRecord;
+          import java.util.logging.Logger;
+          import java.util.logging.Level;
+
+          public final class OkGoLoggingRuntimeProbe {
+              private static final class Capture extends Handler {
+                  final CopyOnWriteArrayList<String> messages = new CopyOnWriteArrayList<>();
+                  @Override public void publish(LogRecord record) {
+                      if (record != null) messages.add(record.getMessage());
+                  }
+                  @Override public void flush() {}
+                  @Override public void close() {}
+                  boolean contains(String fragment) {
+                      for (String message : messages) if (message != null && message.contains(fragment)) return true;
+                      return false;
+                  }
+              }
+
+              private static Capture capture(String tag) {
+                  Logger logger = Logger.getLogger(tag);
+                  logger.setUseParentHandlers(false);
+                  logger.setLevel(Level.ALL);
+                  for (Handler handler : logger.getHandlers()) logger.removeHandler(handler);
+                  Capture capture = new Capture();
+                  capture.setLevel(Level.ALL);
+                  logger.addHandler(capture);
+                  return capture;
+              }
+
+              private static HttpLoggingInterceptor bodyLogger(String tag) {
+                  HttpLoggingInterceptor interceptor = new HttpLoggingInterceptor(tag);
+                  interceptor.setPrintLevel(HttpLoggingInterceptor.Level.BODY);
+                  interceptor.setColorLevel(Level.INFO);
+                  return interceptor;
+              }
+
+              private static void require(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              private static void testBodyLoggingAndBodyReplay() throws Exception {
+                  String tag = "Qilin.OkGo.BodyProbe";
+                  Capture logs = capture(tag);
+                  MockWebServer server = new MockWebServer();
+                  server.enqueue(new MockResponse()
+                      .addHeader("Content-Type", "application/json; charset=utf-8")
+                      .setBody("{\"ok\":true,\"source\":\"mock\"}"));
+                  server.start();
+                  try {
+                      OkHttpClient client = new OkHttpClient.Builder()
+                          .addInterceptor(bodyLogger(tag))
+                          .build();
+                      Request request = new Request.Builder().url(server.url("/body"))
+                          .post(RequestBody.create(MediaType.parse("application/json"), "{\"request\":true}"))
+                          .build();
+                      Response response = client.newCall(request).execute();
+                      String body = response.body().string();
+                      response.close();
+                      require(body.equals("{\"ok\":true,\"source\":\"mock\"}"),
+                          "BODY logger did not preserve/replay response body: " + body);
+                      require(logs.contains("body:{\"ok\":true,\"source\":\"mock\"}"),
+                          "BODY logger did not emit response body");
+                      require(logs.contains("body:{\"request\":true}"),
+                          "BODY logger did not emit request body");
+                  } finally {
+                      server.shutdown();
+                  }
+                  System.out.println("OKGO_BODY_LOGGING_AND_BODY_REPLAY_PASS");
+              }
+
+              private static void testBodylessResponse() throws Exception {
+                  String tag = "Qilin.OkGo.NoBodyProbe";
+                  Capture logs = capture(tag);
+                  MockWebServer server = new MockWebServer();
+                  server.enqueue(new MockResponse().setResponseCode(204));
+                  server.start();
+                  try {
+                      OkHttpClient client = new OkHttpClient.Builder()
+                          .addInterceptor(bodyLogger(tag))
+                          .build();
+                      Request request = new Request.Builder().url(server.url("/empty")).build();
+                      Response response = client.newCall(request).execute();
+                      require(response.code() == 204, "Expected HTTP 204");
+                      require(response.body() != null, "OkHttp response body wrapper unexpectedly null");
+                      require(response.body().contentLength() == 0L, "204 response should expose empty body");
+                      response.close();
+                      require(logs.contains("<-- 204"), "BODY logger did not log 204 response");
+                  } finally {
+                      server.shutdown();
+                  }
+                  System.out.println("OKGO_BODYLESS_RESPONSE_PASS");
+              }
+
+              private static void testNoneLevel() throws Exception {
+                  String tag = "Qilin.OkGo.NoneProbe";
+                  Capture logs = capture(tag);
+                  HttpLoggingInterceptor interceptor = new HttpLoggingInterceptor(tag);
+                  interceptor.setPrintLevel(HttpLoggingInterceptor.Level.NONE);
+                  interceptor.setColorLevel(Level.INFO);
+                  MockWebServer server = new MockWebServer();
+                  server.enqueue(new MockResponse().setBody("none-level-ok"));
+                  server.start();
+                  try {
+                      OkHttpClient client = new OkHttpClient.Builder().addInterceptor(interceptor).build();
+                      Response response = client.newCall(new Request.Builder().url(server.url("/none")).build()).execute();
+                      String body = response.body().string();
+                      response.close();
+                      require(body.equals("none-level-ok"), "NONE level changed response body");
+                      require(logs.messages.isEmpty(), "NONE level unexpectedly emitted logs");
+                  } finally {
+                      server.shutdown();
+                  }
+                  System.out.println("OKGO_NONE_LEVEL_PASS");
+              }
+
+              public static void main(String[] args) throws Exception {
+                  testBodyLoggingAndBodyReplay();
+                  testBodylessResponse();
+                  testNoneLevel();
+                  System.out.println("OKGO_RUNTIME_PROBE_SUCCESS");
+              }
+          }
+          JAVA
+
+          cat > "$RUNNER_TEMP/okgo-runtime.init.gradle" <<'GRADLE'
+          allprojects {
+              if (project.path == ':app') {
+                  tasks.register('verifyOkGoRuntimeCompatibility') {
+                      group = 'verification'
+                      description = 'Execute the real OkGo 3.0.4 BODY logger against the selected OkHttp runtime.'
+                      doLast {
+                          def mode = System.getenv('OKGO_PROBE_MODE')
+                          def okhttpVersion = mode == 'candidate' ? '4.12.0' : '3.12.11'
+                          def okioVersion = mode == 'candidate' ? '3.6.0' : '3.3.0'
+
+                          def okgoAar = configurations.detachedConfiguration(
+                              dependencies.create('com.lzy.net:okgo:3.0.4@aar')
+                          )
+                          def okhttpRuntime = configurations.detachedConfiguration(
+                              dependencies.create("com.squareup.okhttp3:okhttp:${okhttpVersion}"),
+                              dependencies.create("com.squareup.okio:okio:${okioVersion}")
+                          )
+                          def mockWebServer = configurations.detachedConfiguration(
+                              dependencies.create("com.squareup.okhttp3:mockwebserver:${okhttpVersion}")
+                          )
+
+                          def aar = okgoAar.singleFile
+                          def outputRoot = layout.buildDirectory.dir("tmp/okgo-runtime-${mode}").get().asFile
+                          def extracted = new File(outputRoot, 'okgo')
+                          def classesJar = new File(extracted, 'classes.jar')
+                          def javaOutput = new File(outputRoot, 'classes')
+                          extracted.mkdirs()
+                          javaOutput.mkdirs()
+                          copy {
+                              from zipTree(aar)
+                              include 'classes.jar'
+                              into extracted
+                          }
+                          if (!classesJar.isFile()) throw new GradleException("OkGo AAR did not contain classes.jar: ${aar}")
+
+                          def source = new File(System.getenv('RUNNER_TEMP'), 'okgo-probe/src/OkGoLoggingRuntimeProbe.java')
+                          if (!source.isFile()) throw new GradleException("Missing runtime probe source: ${source}")
+
+                          def runtimeClasspath = files(classesJar, okhttpRuntime, mockWebServer, android.bootClasspath)
+                          def javac = new File(System.getProperty('java.home'), 'bin/javac')
+                          exec {
+                              executable = javac.absolutePath
+                              args '-source', '8', '-target', '8',
+                                   '-classpath', runtimeClasspath.asPath,
+                                   '-d', javaOutput.absolutePath, source.absolutePath
+                          }
+
+                          def resolved = okhttpRuntime.resolvedConfiguration.resolvedArtifacts.collect {
+                              "${it.moduleVersion.id.group}:${it.name}:${it.moduleVersion.id.version}"
+                          }.sort()
+                          println "OkGo artifact: ${aar.name}"
+                          println "Selected runtime: okhttp=${okhttpVersion}, okio=${okioVersion}"
+                          println "Resolved runtime artifacts: ${resolved}"
+                          javaexec {
+                              classpath = files(javaOutput, runtimeClasspath)
+                              mainClass = 'OkGoLoggingRuntimeProbe'
+                          }
+                          println 'OKGO_RUNTIME_PROBE_SUCCESS'
+                      }
+                  }
+              }
+          }
+          GRADLE
+        env:
+          OKGO_PROBE_MODE: ${{ matrix.mode }}
+
+      - name: Execute real OkGo 3.0.4 BODY logger
+        shell: bash
+        env:
+          OKGO_PROBE_MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          ./gradlew :app:verifyOkGoRuntimeCompatibility \
+            --init-script "$RUNNER_TEMP/okgo-runtime.init.gradle" \
+            --no-daemon --console=plain
