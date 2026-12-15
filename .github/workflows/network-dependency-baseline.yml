@@ -24,14 +24,14 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Make Gradle wrapper executable
-        run: chmod +x ./gradlew
+      - name: Normalize Gradle wrapper line endings
+        run: sed -i 's/\r$//' ./gradlew
 
       - name: Resolve all app dependency configurations
         shell: bash
         run: |
           set -o pipefail
-          ./gradlew :app:dependencies --console=plain --no-daemon | tee dependency-tree.txt
+          bash ./gradlew :app:dependencies --console=plain --no-daemon | tee dependency-tree.txt
 
       - name: Capture focused dependency insight
         shell: bash
@@ -39,7 +39,7 @@ jobs:
           set -o pipefail
           {
             echo "=== Resolvable configurations containing RuntimeClasspath ==="
-            ./gradlew :app:resolvableConfigurations --console=plain --no-daemon || true
+            bash ./gradlew :app:tasks --all --console=plain --no-daemon | grep -i -E 'dependencies|dependencyInsight' || true
             echo
             echo "=== OkHttp / Okio / OkGo occurrences in resolved dependency report ==="
             grep -n -i -E 'okhttp|okio|okgo|brotli|publicsuffix|public-suffix' dependency-tree.txt || true
