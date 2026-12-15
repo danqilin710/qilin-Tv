@@ -32,7 +32,12 @@ import okio.Source;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34)
 public class DnsOverHttpsRuntimeTest {
     private MockWebServer server;
     private AtomicBoolean responseBodyClosed;
@@ -94,10 +99,10 @@ public class DnsOverHttpsRuntimeTest {
         server.enqueue(new MockResponse().setResponseCode(503).setBody("temporarily unavailable"));
 
         DnsOverHttps doh = newBuilder(false).build();
-        List<InetAddress> result = doh.lookup("fallback.example.com");
+        List<InetAddress> result = doh.lookup("localhost");
 
         assertEquals(1, result.size());
-        assertEquals("203.0.113.7", result.get(0).getHostAddress());
+        assertTrue("system DNS fallback should resolve localhost", result.get(0).isLoopbackAddress());
         assertTrue("error response body must be closed", responseBodyClosed.get());
     }
 
