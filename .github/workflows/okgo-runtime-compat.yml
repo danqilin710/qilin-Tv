@@ -1,0 +1,54 @@
+name: OkGo runtime compatibility validation
+
+on:
+  push:
+    branches:
+      - experiment/network-dependency-stability-2026-12-15
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  okgo-runtime:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - okhttp: '3.12.11'
+            okio: '3.3.0'
+            label: 'formal-baseline'
+          - okhttp: '4.12.0'
+            okio: '3.6.0'
+            label: 'upgrade-candidate'
+    name: OkGo runtime (${{ matrix.label }})
+    steps:
+      - name: Checkout experiment branch
+        uses: actions/checkout@v4
+        with:
+          ref: experiment/network-dependency-stability-2026-12-15
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Normalize Gradle wrapper line endings
+        run: python3 -c "from pathlib import Path; p=Path('./gradlew'); p.write_bytes(p.read_bytes().replace(bytes([13, 10]), bytes([10])))"
+
+      - name: Run OkGo 3.0.4 runtime tests against selected OkHttp and Okio
+        run: |
+          bash ./gradlew -p compat-validation clean test \
+            -PokhttpVersion=${{ matrix.okhttp }} \
+            -PokioVersion=${{ matrix.okio }} \
+            --no-daemon --stacktrace --console=plain
+
+      - name: Verify selected runtime dependency versions
+        run: |
+          bash ./gradlew -p compat-validation dependencies \
+            --configuration runtimeClasspath \
+            -PokhttpVersion=${{ matrix.okhttp }} \
+            -PokioVersion=${{ matrix.okio }} \
+            --no-daemon --console=plain
