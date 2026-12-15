@@ -27,11 +27,19 @@ jobs:
       - name: Normalize Gradle wrapper line endings
         run: sed -i 's/\r$//' ./gradlew
 
+      - name: Create runner-local Android SDK configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${ANDROID_HOME:-}" || { echo "ANDROID_HOME is not set on this runner"; exit 1; }
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+          echo "Created runner-local local.properties (not committed or uploaded)."
+
       - name: Resolve all app dependency configurations
         shell: bash
         run: |
           set -o pipefail
-          bash ./gradlew :app:dependencies --console=plain --no-daemon | tee dependency-tree.txt
+          bash ./gradlew :app:dependencies --console=plain --no-daemon --stacktrace | tee dependency-tree.txt
 
       - name: Capture focused dependency insight
         shell: bash
