@@ -127,6 +127,7 @@ public final class PublicNetworkDns implements Dns {
 
     @Override
     public List<InetAddress> lookup(String hostname) throws UnknownHostException {
+        DnsHostObserver.record(hostname);
         if (hostname == null || hostname.trim().isEmpty()) {
             throw new UnknownHostException("empty hostname");
         }
