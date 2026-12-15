@@ -358,7 +358,7 @@ jobs:
                           println "OkGo artifact: ${aar.name}"
                           println "Selected runtime: okhttp=${okhttpVersion}, okio=${okioVersion}"
                           javaexec {
-                              classpath = files(javaOutput, classesJar, okhttpRuntime, mockWebServer, robolectricRuntime)
+                              classpath = files(javaOutput, classesJar, okhttpRuntime, mockWebServer, robolectricRuntime, android.bootClasspath)
                               mainClass = 'org.junit.runner.JUnitCore'
                               args 'OkGoFacadeCompatibilityTest'
                               systemProperty 'robolectric.logging', 'stdout'
