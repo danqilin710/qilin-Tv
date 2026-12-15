@@ -129,9 +129,9 @@ jobs:
               }
 
               @After public void tearDown() throws Exception {
-                  for (MockWebServer server : servers) server.shutdown();
                   OkGo.getInstance().cancelAll();
                   client.dispatcher().executorService().shutdown();
+                  for (MockWebServer server : servers) server.shutdown();
                   client.dispatcher().executorService().awaitTermination(3, TimeUnit.SECONDS);
                   client.connectionPool().evictAll();
               }
@@ -189,7 +189,7 @@ jobs:
                   } finally { response.close(); }
                   RecordedRequest request = server.takeRequest(3, TimeUnit.SECONDS);
                   assertNotNull(request);
-                  assertEquals("value", request.getRequestUrl().queryParameter("query"));
+                  assertEquals("/sync?query=value", request.getPath());
                   assertEquals("sync-header", request.getHeader("X-Qilin-Facade"));
                   System.out.println("OKGO_FACADE_SINGLETON_SYNC_GET_PASS");
               }
@@ -326,7 +326,7 @@ jobs:
                               dependencies.create("com.squareup.okhttp3:mockwebserver:${okhttpVersion}")
                           )
                           def robolectricRuntime = configurations.detachedConfiguration(
-                              dependencies.create('org.robolectric:robolectric:4.13.2'),
+                              dependencies.create('org.robolectric:robolectric:4.14.1'),
                               dependencies.create('junit:junit:4.13.2')
                           )
 
