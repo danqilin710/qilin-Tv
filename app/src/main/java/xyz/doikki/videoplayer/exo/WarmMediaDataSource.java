@@ -82,6 +82,7 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
     private SharedSegmentStream.Reader sharedReader;
     private long sharedBytesDelivered = 0;
     private long requestId;
+    private String requestUrlKey = "none";
     private long memoryBytesDelivered = 0;
     private long delegateBytesDelivered = 0;
     private boolean sharedFallback = false;
@@ -116,6 +117,19 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
 
     private long openInternal(String url, boolean isFullRequest, @Nullable DataSpec dataSpec) throws HttpDataSourceException {
         this.requestId = REQUEST_IDS.incrementAndGet();
+        this.requestUrlKey = PlaybackPerfLog.urlKey(url);
+        boolean warmCacheHit = false;
+        boolean sharedLookupHit = false;
+        boolean sharedReaderRejected = false;
+        long requestedPosition = dataSpec == null ? 0L : dataSpec.position;
+        long requestedLength = dataSpec == null ? C.LENGTH_UNSET : dataSpec.length;
+        int requestedMethod = dataSpec == null ? DataSpec.HTTP_METHOD_GET : dataSpec.httpMethod;
+        PlaybackPerfLog.event("data_source_request",
+                "request=" + requestId + ",urlKey=" + requestUrlKey
+                        + ",fullGet=" + isFullRequest
+                        + ",position=" + requestedPosition
+                        + ",length=" + requestedLength
+                        + ",method=" + requestedMethod);
         this.memoryBytesDelivered = 0;
         this.delegateBytesDelivered = 0;
         this.sharedFallback = false;
@@ -135,6 +149,7 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
         if (isFullRequest && !url.isEmpty()) {
             // 1. 尝试命中预热缓存（清单 / Key / 已完成首片）
             WarmMediaCache.WarmEntry warmed = cache.getWarmed(url, true);
+            warmCacheHit = warmed != null;
             if (warmed != null) {
                 if (dataSpec != null) transferInitializing(dataSpec);
                 byte[] payload = maybeFilterManifest(url, warmed.finalUrl, warmed.contentType, warmed.bytes);
@@ -145,13 +160,18 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
                 this.responseCode = 200;
                 this.responseHeaders = contentTypeHeader(warmed.contentType);
                 this.opened = true;
-                PlaybackPerfLog.event("data_source_open", "request=" + requestId + ",mode=MEMORY,origin=warm_cache,bytes=" + payload.length);
+                PlaybackPerfLog.event("data_source_open",
+                        "request=" + requestId + ",urlKey=" + requestUrlKey
+                                + ",finalUrlKey=" + PlaybackPerfLog.urlKey(warmed.finalUrl)
+                                + ",mode=MEMORY,origin=warm_cache,fullGet=true,warmHit=true,sharedHit=not_checked"
+                                + ",bytes=" + payload.length);
                 if (dataSpec != null) transferStarted(dataSpec);
                 return payload.length;
             }
 
             // 2. 尝试接管正在下载中的首片共享流
             SharedSegmentStream flow = cache.getShared(url);
+            sharedLookupHit = flow != null;
             if (flow != null) {
                 SharedSegmentStream.Reader reader = flow.openReader();
                 if (reader != null) {
@@ -162,17 +182,33 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
                     this.responseCode = 200;
                     this.responseHeaders = contentTypeHeader(flow.getContentType());
                     this.opened = true;
-                    PlaybackPerfLog.event("data_source_open", "request=" + requestId + ",mode=SHARED,readyBytes=" + flow.getTotalWritten());
+                    PlaybackPerfLog.event("data_source_open",
+                            "request=" + requestId + ",urlKey=" + requestUrlKey
+                                    + ",finalUrlKey=" + PlaybackPerfLog.urlKey(flow.getFinalUrl())
+                                    + ",mode=SHARED,fullGet=true,warmHit=false,sharedHit=true"
+                                    + ",readyBytes=" + flow.getTotalWritten()
+                                    + ",readers=" + flow.getActiveReaderCount());
                     if (dataSpec != null) transferStarted(dataSpec);
                     return flow.getContentLength() > 0 ? flow.getContentLength() : C.LENGTH_UNSET;
+                } else {
+                    sharedReaderRejected = true;
                 }
             }
         }
 
         // 3. 未命中或 Range 请求：走底层 OkHttpDataSource
         long delegateLen = openDelegate(dataSpec);
-        PlaybackPerfLog.event("data_source_open", "request=" + requestId + ",mode=DELEGATE,origin=network");
         String redirectedUrl = delegate.getUri() != null ? delegate.getUri().toString() : null;
+        PlaybackPerfLog.event("data_source_open",
+                "request=" + requestId + ",urlKey=" + requestUrlKey
+                        + ",finalUrlKey=" + PlaybackPerfLog.urlKey(redirectedUrl)
+                        + ",mode=DELEGATE,origin=network"
+                        + ",fullGet=" + isFullRequest
+                        + ",warmHit=" + (isFullRequest ? String.valueOf(warmCacheHit) : "not_checked")
+                        + ",sharedHit=" + (isFullRequest ? String.valueOf(sharedLookupHit) : "not_checked")
+                        + ",readerRejected=" + sharedReaderRejected
+                        + ",http=" + delegate.getResponseCode()
+                        + ",contentType=" + safeMediaType(firstHeader(delegate.getResponseHeaders(), "Content-Type")));
         if (isFullRequest && purifyToggle.isEnabled()
                 && looksLikeManifestRequest(url, redirectedUrl, delegate.getResponseHeaders())
                 && (delegateLen == C.LENGTH_UNSET || delegateLen <= MAX_MANIFEST_BUFFER_BYTES)) {
@@ -242,7 +278,9 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
                 // 尚未向播放器吐出任何字节时，静默回退到内部 delegate 重拉，零感知兜底
                 if (sharedBytesDelivered == 0) {
                     sharedFallback = true;
-                    PlaybackPerfLog.event("shared_fallback", "request=" + requestId + ",reason=" + e.getClass().getSimpleName() + ",sharedBytes=0");
+                    PlaybackPerfLog.event("shared_fallback",
+                            "request=" + requestId + ",urlKey=" + requestUrlKey
+                                    + ",reason=" + e.getClass().getSimpleName() + ",sharedBytes=0");
                     closeSharedReaderQuietly();
                     delegate.open(openedSpec);
                     this.mode = Mode.DELEGATE;
@@ -282,6 +320,8 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
             }
         } finally {
             PlaybackPerfLog.event("data_source_close", "request=" + requestId
+                    + ",urlKey=" + requestUrlKey
+                    + ",finalUrlKey=" + PlaybackPerfLog.urlKey(resolvedUri == null ? null : resolvedUri.toString())
                     + ",finalMode=" + mode
                     + ",memoryBytes=" + memoryBytesDelivered
                     + ",sharedBytes=" + sharedBytesDelivered
@@ -412,6 +452,13 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
             delegate.close();
         } catch (Throwable ignored) {
         }
+    }
+
+    private static String safeMediaType(String contentType) {
+        if (contentType == null || contentType.isEmpty()) return "unknown";
+        String value = contentType.toLowerCase(Locale.ROOT);
+        int semicolon = value.indexOf(';');
+        return semicolon >= 0 ? value.substring(0, semicolon).trim() : value.trim();
     }
 
     private static boolean looksLikeManifestRequest(String url, @Nullable String finalUrl, Map<String, List<String>> headers) {

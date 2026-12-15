@@ -30,6 +30,22 @@ public final class PlaybackPerfLog {
                 + (result == null || result.isEmpty() ? "" : " result=" + result));
     }
 
+    /** Correlation fingerprint only: never emits a URL, query, header, or token. */
+    public static String urlKey(String url) {
+        if (url == null || url.isEmpty()) return "none";
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(url.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder out = new StringBuilder(16);
+            for (int i = 0; i < 8; i++) {
+                out.append(String.format(java.util.Locale.ROOT, "%02x", digest[i] & 0xff));
+            }
+            return out.toString();
+        } catch (Throwable ignored) {
+            return "unavailable";
+        }
+    }
+
     private static long elapsedRealtime() {
         // Keep Android's sleep-inclusive monotonic clock in production. Local
         // JVM unit tests use the host monotonic clock because android.jar

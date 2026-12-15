@@ -327,6 +327,10 @@ public final class SmartSourceResolver {
                                        String query, Map<String, Long> siteElapsed) {
         VodInfo vodInfo = hit.vodInfo;
         String sourceKey = hit.video.sourceKey;
+        PlaybackPerfLog.event("resolved_hit_launch",
+                "warmSegmentPresent=" + (hit.warmedSegmentUrl != null && !hit.warmedSegmentUrl.isEmpty())
+                        + ",warmSegmentKey=" + PlaybackPerfLog.urlKey(hit.warmedSegmentUrl)
+                        + ",matchedFlagPresent=" + !TextUtils.isEmpty(hit.matchedFlag));
         if (!TextUtils.isEmpty(hit.matchedFlag) && vodInfo.seriesMap != null
                 && vodInfo.seriesMap.containsKey(hit.matchedFlag)) {
             vodInfo.playFlag = hit.matchedFlag;

@@ -172,7 +172,10 @@ public final class WarmMediaCache {
         if (url == null || url.isEmpty() || stream == null) return;
         ActiveFlow flow = new ActiveFlow(url, probeGroupId, stream, call, clock.nowMs());
         ActiveFlow old = activeFlows.put(url, flow);
-        PlaybackPerfLog.event("shared_stream_registered", "active=true");
+        PlaybackPerfLog.event("shared_stream_registered",
+                "urlKey=" + PlaybackPerfLog.urlKey(url)
+                        + ",finalUrlKey=" + PlaybackPerfLog.urlKey(stream.getFinalUrl())
+                        + ",groupPresent=" + (probeGroupId != null && !probeGroupId.isEmpty()));
         if (old != null && old.stream != stream) {
             abortFlow(old);
         }
@@ -188,7 +191,11 @@ public final class WarmMediaCache {
             abortFlow(flow);
             return null;
         }
-        PlaybackPerfLog.event("shared_stream_lookup", "hit=true");
+        PlaybackPerfLog.event("shared_stream_lookup",
+                "urlKey=" + PlaybackPerfLog.urlKey(url)
+                        + ",hit=true,readyBytes=" + flow.stream.getTotalWritten()
+                        + ",readers=" + flow.stream.getActiveReaderCount()
+                        + ",failed=" + flow.stream.isFailed());
         return flow.stream;
     }
 
@@ -198,6 +205,12 @@ public final class WarmMediaCache {
         ActiveFlow flow = activeFlows.get(url);
         if (flow != null && flow.stream == stream) {
             activeFlows.remove(url, flow);
+            PlaybackPerfLog.event("shared_stream_unregistered",
+                    "urlKey=" + PlaybackPerfLog.urlKey(url)
+                            + ",writtenBytes=" + stream.getTotalWritten()
+                            + ",readers=" + stream.getActiveReaderCount()
+                            + ",completed=" + stream.isCompleted()
+                            + ",failed=" + stream.isFailed());
         }
     }
 

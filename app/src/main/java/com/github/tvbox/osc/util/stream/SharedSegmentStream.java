@@ -192,6 +192,16 @@ public final class SharedSegmentStream {
         }
     }
 
+    /** Diagnostic snapshot only; does not alter producer or Reader state. */
+    public int getActiveReaderCount() {
+        lock.lock();
+        try {
+            return activeReaders;
+        } finally {
+            lock.unlock();
+        }
+    }
+
     /** 打开一个消费者 Reader；若流在打开前已失败则直接返回 null。 */
     public Reader openReader() {
         lock.lock();

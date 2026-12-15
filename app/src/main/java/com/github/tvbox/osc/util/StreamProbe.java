@@ -428,6 +428,11 @@ public final class StreamProbe {
             final SharedSegmentStream shared = new SharedSegmentStream(firstSeg.url, finalUrl, contentType, contentLength);
             shared.setCancelHook(call::cancel);
             WarmMediaCache.get().registerShared(firstSeg.url, probeGroupId, shared, call);
+            PlaybackPerfLog.event("probe_shared_registered",
+                    "segmentKey=" + PlaybackPerfLog.urlKey(firstSeg.url)
+                            + ",finalKey=" + PlaybackPerfLog.urlKey(finalUrl)
+                            + ",contentType=" + safeMediaType(contentType)
+                            + ",expectedBytes=" + contentLength);
 
             ByteArrayOutputStream headBuf = new ByteArrayOutputStream(32 * 1024);
             byte[] chunk = new byte[8192];
@@ -463,6 +468,12 @@ public final class StreamProbe {
                 }
                 headBuf.write(chunk, 0, n);
                 if (!shared.write(chunk, 0, n)) {
+                    PlaybackPerfLog.event("probe_shared_write_stopped",
+                            "segmentKey=" + PlaybackPerfLog.urlKey(firstSeg.url)
+                                    + ",writtenBytes=" + shared.getTotalWritten()
+                                    + ",readers=" + shared.getActiveReaderCount()
+                                    + ",failed=" + shared.isFailed()
+                                    + ",reason=stream_write_rejected");
                     WarmMediaCache.get().unregisterShared(firstSeg.url, shared);
                     sharedStopped = true;
                     break;
@@ -491,6 +502,10 @@ public final class StreamProbe {
                     byte[] snap = headBuf.toByteArray();
                     quality = parseSegmentQuality(snap, snap.length, aesKey, firstSeg.aesIv);
                 }
+                PlaybackPerfLog.event("probe_warm_result",
+                        "segmentKey=" + PlaybackPerfLog.urlKey(firstSeg.url)
+                                + ",playable=true,warmable=false,reason=shared_stopped"
+                                + ",writtenBytes=" + shared.getTotalWritten());
                 return new Result(Status.PLAYABLE, System.currentTimeMillis() - startMs, "ok", null,
                         quality, resolvedPlayUrl, null);
             }
@@ -505,6 +520,10 @@ public final class StreamProbe {
                 if (completed != null && completed.length > 0) {
                     WarmMediaCache.get().putWarmed(firstSeg.url, finalUrl, contentType, completed, false);
                 }
+                PlaybackPerfLog.event("probe_warm_result",
+                        "segmentKey=" + PlaybackPerfLog.urlKey(firstSeg.url)
+                                + ",playable=true,warmable=" + (completed != null && completed.length > 0)
+                                + ",mode=completed_memory,bytes=" + (completed == null ? 0 : completed.length));
                 WarmMediaCache.get().unregisterShared(firstSeg.url, shared);
             } else {
                 // 后台继续补完该首片，播放器可立即通过 SharedSegmentStream 接管
@@ -521,8 +540,13 @@ public final class StreamProbe {
                 // response has already been drained/closed on this caller thread.
                 handoffToBackground = true;
                 PlaybackPerfLog.event("shared_drain_submitted",
-                        "active=" + DRAIN_POOL.getActiveCount()
+                        "segmentKey=" + PlaybackPerfLog.urlKey(firstSeg.url)
+                                + ",active=" + DRAIN_POOL.getActiveCount()
                                 + ",queued=" + DRAIN_POOL.getQueue().size());
+                PlaybackPerfLog.event("probe_warm_result",
+                        "segmentKey=" + PlaybackPerfLog.urlKey(firstSeg.url)
+                                + ",playable=true,warmable=true,mode=shared_flow"
+                                + ",readyBytes=" + shared.getTotalWritten());
             }
 
             return new Result(Status.PLAYABLE, System.currentTimeMillis() - startMs, "ok", null,
@@ -585,7 +609,12 @@ public final class StreamProbe {
         } finally {
             WarmMediaCache.get().unregisterShared(url, shared);
             PlaybackPerfLog.event("shared_drain_read_summary",
-                    "bytes=" + totalBytes
+                    "segmentKey=" + PlaybackPerfLog.urlKey(url)
+                            + ",bytes=" + totalBytes
+                            + ",sharedWrittenBytes=" + shared.getTotalWritten()
+                            + ",activeReaders=" + shared.getActiveReaderCount()
+                            + ",completed=" + shared.isCompleted()
+                            + ",failed=" + shared.isFailed()
                             + ",calls=" + readCalls
                             + ",readMs=" + totalReadMs
                             + ",maxReadMs=" + maxReadMs
@@ -601,6 +630,13 @@ public final class StreamProbe {
                         "end=" + endReason + ",bytes=" + totalBytes);
             }
         }
+    }
+
+    private static String safeMediaType(String contentType) {
+        if (contentType == null || contentType.isEmpty()) return "unknown";
+        String value = contentType.toLowerCase(Locale.ROOT);
+        int semicolon = value.indexOf(';');
+        return semicolon >= 0 ? value.substring(0, semicolon).trim() : value.trim();
     }
 
     private static Result probeDirectBinary(String url, Map<String, String> headers, AtomicBoolean cancelled, long startMs) {

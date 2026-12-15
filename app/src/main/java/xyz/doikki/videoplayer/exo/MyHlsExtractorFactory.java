@@ -28,6 +28,7 @@ import androidx.media3.extractor.ts.AdtsExtractor;
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory;
 
 import com.google.androidx.media3.exoplayer.extractor.ts.MyTsExtractor;
+import com.github.tvbox.osc.util.PlaybackPerfLog;
 import com.google.common.primitives.Ints;
 
 import java.io.EOFException;
@@ -36,9 +37,12 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @UnstableApi
 public final class MyHlsExtractorFactory implements HlsExtractorFactory {
+    private static final int MAX_DIAGNOSTIC_EVENTS = 128;
+    private static final AtomicInteger DIAGNOSTIC_EVENTS = new AtomicInteger();
     // Extractors order is optimized according to
     // https://docs.google.com/document/d/1w2mKaWMxfz2Ei8-LdxqbPs1VLe_oudB-eryXXw9OvQQ.
     private static final int[] DEFAULT_EXTRACTOR_ORDER =
@@ -202,13 +206,19 @@ public final class MyHlsExtractorFactory implements HlsExtractorFactory {
 
         // Extractor to be used if the type is not recognized.
         @Nullable Extractor fallBackExtractor = null;
+        StringBuilder attempts = new StringBuilder();
         sniffingExtractorInput.resetPeekPosition();
         for (int i = 0; i < fileTypeOrder.size(); i++) {
             int fileType = fileTypeOrder.get(i);
             Extractor extractor =
                     (Extractor) checkNotNull(
                             createExtractorByFileType(fileType, format, muxedCaptionFormats, timestampAdjuster));
-            if (sniffQuietly(extractor, sniffingExtractorInput)) {
+            boolean sniffed = sniffQuietly(extractor, sniffingExtractorInput);
+            if (attempts.length() > 0) attempts.append(',');
+            attempts.append(fileType).append(':').append(sniffed ? '1' : '0');
+            if (sniffed) {
+                logExtractorSelection(uri, formatInferredFileType, responseHeadersInferredFileType,
+                        uriInferredFileType, attempts, extractor, false);
                 return new MyBundledHlsMediaChunkExtractor(extractor, format, timestampAdjuster);
             }
             if (fallBackExtractor == null
@@ -222,8 +232,30 @@ public final class MyHlsExtractorFactory implements HlsExtractorFactory {
             }
         }
 
-        return new MyBundledHlsMediaChunkExtractor(
-                checkNotNull(fallBackExtractor), format, timestampAdjuster);
+        Extractor selected = checkNotNull(fallBackExtractor);
+        logExtractorSelection(uri, formatInferredFileType, responseHeadersInferredFileType,
+                uriInferredFileType, attempts, selected, true);
+        return new MyBundledHlsMediaChunkExtractor(selected, format, timestampAdjuster);
+    }
+
+    private static void logExtractorSelection(Uri uri, int formatType, int responseType,
+                                              int uriType, StringBuilder attempts,
+                                              Extractor selected, boolean fallback) {
+        int count = DIAGNOSTIC_EVENTS.incrementAndGet();
+        if (count <= MAX_DIAGNOSTIC_EVENTS) {
+            PlaybackPerfLog.event("hls_extractor_selected",
+                    "uriKey=" + PlaybackPerfLog.urlKey(uri == null ? null : uri.toString())
+                            + ",formatType=" + formatType
+                            + ",responseType=" + responseType
+                            + ",uriType=" + uriType
+                            + ",attempts=" + attempts
+                            + ",selected=" + selected.getClass().getSimpleName()
+                            + ",fallback=" + fallback
+                            + ",event=" + count);
+        } else if (count == MAX_DIAGNOSTIC_EVENTS + 1) {
+            PlaybackPerfLog.event("hls_extractor_events_suppressed",
+                    "limit=" + MAX_DIAGNOSTIC_EVENTS);
+        }
     }
 
     @SuppressLint("SwitchIntDef") // HLS only supports a small subset of the defined file types.
