@@ -45,6 +45,17 @@ jobs:
             -PokioVersion=${{ matrix.okio }} \
             --no-daemon --stacktrace --console=plain
 
+      - name: Upload JUnit test execution reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: doh-and-okgo-test-results-${{ matrix.label }}
+          path: |
+            compat-validation/build/test-results/test/*.xml
+            compat-validation/build/reports/tests/test/**
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Verify selected runtime dependency versions
         run: |
           bash ./gradlew -p compat-validation dependencies \
