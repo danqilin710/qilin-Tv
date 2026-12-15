@@ -65,8 +65,14 @@ sourceSets {
 }
 
 sourceSets.main.compileClasspath += files(okgoClassesJar)
+sourceSets.test.compileClasspath += files(okgoClassesJar)
+sourceSets.test.runtimeClasspath += files(okgoClassesJar)
 
 tasks.named('compileJava') {
+    dependsOn tasks.named('extractOkGoClasses')
+}
+
+tasks.named('compileTestJava') {
     dependsOn tasks.named('extractOkGoClasses')
 }
 
