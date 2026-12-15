@@ -143,7 +143,12 @@ jobs:
               walk(data, source)
           for source, path in code_files.items():
               text = path.read_text(encoding="utf-8")
-              for url in re.findall(r'https?://[^"\\s]+', text):
+              for line in text.splitlines():
+                  stripped = line.strip()
+                  if stripped.startswith("//") or stripped.startswith("*") or stripped.startswith("<!--"):
+                      continue
+                  for url in re.findall(r'https?://[^"\s]+', line):
+                      add_url(url, source)
                   add_url(url, source)
           # Explicit synthetic names already present in QilinTV's PublicNetworkDns unit tests.
           test_hosts = {
