@@ -25,14 +25,14 @@ jobs:
           java-version: '17'
 
       - name: Normalize Gradle wrapper line endings
-        run: sed -i 's/\\r$//' ./gradlew
+        run: sed -i 's/\r$//' ./gradlew
 
       - name: Create runner-local Android SDK configuration
         shell: bash
         run: |
           set -euo pipefail
           test -n "${ANDROID_HOME:-}" || { echo "ANDROID_HOME is not set on this runner"; exit 1; }
-          printf 'sdk.dir=%s\\n' "$ANDROID_HOME" > local.properties
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
 
       - name: Compile the existing app variant without changing dependencies
         run: |
