@@ -1,0 +1,239 @@
+name: Playback PSL Equivalence
+
+on:
+  push:
+    branches:
+      - test/playback-buffer-optimization
+    paths:
+      - '.github/workflows/playback-psl-equivalence.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: playback-psl-equivalence-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  compare-public-suffix-database:
+    name: OkHttp PSL baseline vs candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout isolated test branch
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Prepare Android SDK for project Gradle configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-34"
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          sed -i 's/\r$//' ./gradlew
+          chmod +x ./gradlew
+
+      - name: Resolve isolated OkHttp and Okio artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/psl.init.gradle" <<'GRADLE'
+          allprojects {
+              if (project.path == ':app') {
+                  tasks.register('resolvePslArtifacts') {
+                      doLast {
+                          def specs = [
+                              baseline: [
+                                  dependencies.create('com.squareup.okhttp3:okhttp:3.12.11'),
+                                  dependencies.create('com.squareup.okio:okio:3.3.0')
+                              ],
+                              candidate: [
+                                  dependencies.create('com.squareup.okhttp3:okhttp:4.12.0'),
+                                  dependencies.create('com.squareup.okio:okio:3.6.0')
+                              ]
+                          ]
+                          specs.each { mode, deps ->
+                              def cfg = configurations.detachedConfiguration(*deps)
+                              cfg.transitive = true
+                              def out = new File(System.getenv('RUNNER_TEMP'), "psl-artifacts/${mode}")
+                              out.mkdirs()
+                              cfg.resolvedConfiguration.resolvedArtifacts.each { artifact ->
+                                  if (artifact.file.name.endsWith('.jar')) {
+                                      copy {
+                                          from artifact.file
+                                          into out
+                                      }
+                                  }
+                              }
+                              if (fileTree(out).files.empty) {
+                                  throw new GradleException("No jars resolved for ${mode}")
+                              }
+                              println("PSL_ARTIFACTS_${mode.toUpperCase()}=" +
+                                  fileTree(out).files.collect { it.name }.sort().join(','))
+                          }
+                      }
+                  }
+              }
+          }
+          GRADLE
+          ./gradlew --no-daemon -I "$RUNNER_TEMP/psl.init.gradle" :app:resolvePslArtifacts
+
+      - name: Extract PSL resources, hashes, and full rule-derived corpus
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/psl-work"
+          cat > "$RUNNER_TEMP/psl-work/build_corpus.py" <<'PY'
+          import gzip, hashlib, pathlib, struct, sys, zipfile
+
+          root = pathlib.Path(sys.argv[1])
+          work = pathlib.Path(sys.argv[2])
+          all_rules = set()
+
+          for mode in ("baseline", "candidate"):
+              jars = sorted((root / mode).glob("*.jar"))
+              okhttp = next((p for p in jars if p.name.startswith("okhttp-")), None)
+              if okhttp is None:
+                  raise SystemExit(f"Missing okhttp jar for {mode}")
+              with zipfile.ZipFile(okhttp) as z:
+                  raw = z.read("okhttp3/internal/publicsuffix/publicsuffixes.gz")
+              (work / f"{mode}-publicsuffixes.gz").write_bytes(raw)
+              print(f"{mode.upper()}_PSL_SHA256={hashlib.sha256(raw).hexdigest()}")
+              data = gzip.decompress(raw)
+              offset = 0
+              rules_len = struct.unpack(">I", data[offset:offset+4])[0]
+              offset += 4
+              rules = data[offset:offset+rules_len].decode("utf-8").splitlines()
+              offset += rules_len
+              exceptions_len = struct.unpack(">I", data[offset:offset+4])[0]
+              offset += 4
+              exceptions = data[offset:offset+exceptions_len].decode("utf-8").splitlines()
+              if offset + exceptions_len != len(data):
+                  raise SystemExit(f"Unexpected PSL payload layout for {mode}")
+              all_rules.update(rules)
+              all_rules.update("!" + x for x in exceptions)
+              print(f"{mode.upper()}_RULES={len(rules)} EXCEPTIONS={len(exceptions)}")
+
+          hosts = {
+              "com", "example.com", "www.example.com", "co.uk", "example.co.uk",
+              "a.b.example.co.uk", "github.io", "example.github.io",
+              "foo.blogspot.com", "localhost", "intranet",
+              "127.0.0.1", "192.0.2.1", "2001:db8::1",
+              "xn--bcher-kva.example", "bücher.example",
+              "EXAMPLE.COM", "example.com.", "example.com..",
+              "食狮.com.cn", "xn--85x722f.com.cn",
+          }
+
+          for rule in all_rules:
+              exception = rule.startswith("!")
+              body = rule[1:] if exception else rule
+              if body.startswith("*."):
+                  suffix = body[2:]
+                  hosts.update({f"x.{suffix}", f"y.x.{suffix}", f"z.y.x.{suffix}"})
+              else:
+                  hosts.update({body, f"x.{body}", f"y.x.{body}"})
+                  if exception:
+                      hosts.add(f"z.{body}")
+
+          # Add deterministic label-depth variants for each rule suffix.
+          valid = sorted(h for h in hosts if h and not h.startswith("."))
+          (work / "hosts.txt").write_text("\n".join(valid) + "\n", encoding="utf-8")
+          print(f"CORPUS_HOSTS={len(valid)}")
+          PY
+          python3 "$RUNNER_TEMP/psl-work/build_corpus.py" "$RUNNER_TEMP/psl-artifacts" "$RUNNER_TEMP/psl-work"
+
+      - name: Compile isolated PSL invocation harness
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/psl-work/PslInvoke.java" <<'JAVA'
+          import java.io.*;
+          import java.lang.reflect.*;
+          import java.net.*;
+          import java.nio.charset.StandardCharsets;
+          import java.nio.file.*;
+          import java.util.*;
+          import java.util.Base64;
+
+          public final class PslInvoke {
+            public static void main(String[] args) throws Exception {
+              if (args.length != 2) throw new IllegalArgumentException("mode jars-dir hosts-file");
+              File jarDir = new File(args[0]);
+              File[] jars = jarDir.listFiles((d, n) -> n.endsWith(".jar"));
+              if (jars == null || jars.length == 0) throw new IllegalStateException("No jars in " + jarDir);
+              Arrays.sort(jars, Comparator.comparing(File::getName));
+              URL[] urls = new URL[jars.length];
+              for (int i = 0; i < jars.length; i++) urls[i] = jars[i].toURI().toURL();
+
+              try (URLClassLoader loader = new URLClassLoader(urls, ClassLoader.getPlatformClassLoader());
+                   BufferedReader input = Files.newBufferedReader(Paths.get(args[1]), StandardCharsets.UTF_8)) {
+                Class<?> dbClass = Class.forName("okhttp3.internal.publicsuffix.PublicSuffixDatabase", true, loader);
+                Object db = dbClass.getMethod("get").invoke(null);
+                Method method = dbClass.getMethod("getEffectiveTldPlusOne", String.class);
+                String host;
+                while ((host = input.readLine()) != null) {
+                  try {
+                    Object result = method.invoke(db, host);
+                    String value = result == null ? "<NULL>" : result.toString();
+                    System.out.println(enc(host) + "\t" + enc(value));
+                  } catch (InvocationTargetException e) {
+                    Throwable cause = e.getCause();
+                    System.out.println(enc(host) + "\t<ERROR:" + enc(cause.getClass().getName() + ":" + String.valueOf(cause.getMessage())) + ">");
+                  }
+                }
+              }
+            }
+            private static String enc(String s) {
+              return Base64.getEncoder().encodeToString(s.getBytes(StandardCharsets.UTF_8));
+            }
+          }
+          JAVA
+          javac --release 11 -d "$RUNNER_TEMP/psl-work" "$RUNNER_TEMP/psl-work/PslInvoke.java"
+
+      - name: Run both real PublicSuffixDatabase implementations
+        shell: bash
+        run: |
+          set -euo pipefail
+          java -cp "$RUNNER_TEMP/psl-work" PslInvoke "$RUNNER_TEMP/psl-artifacts/baseline" "$RUNNER_TEMP/psl-work/hosts.txt" > "$RUNNER_TEMP/psl-work/baseline.tsv"
+          java -cp "$RUNNER_TEMP/psl-work" PslInvoke "$RUNNER_TEMP/psl-artifacts/candidate" "$RUNNER_TEMP/psl-work/hosts.txt" > "$RUNNER_TEMP/psl-work/candidate.tsv"
+          python3 - "$RUNNER_TEMP/psl-work" <<'PY'
+          import base64, pathlib, sys
+          work = pathlib.Path(sys.argv[1])
+          def read(path):
+              out = {}
+              for line in path.read_text().splitlines():
+                  a, b = line.split("\t", 1)
+                  out[base64.b64decode(a).decode()] = base64.b64decode(b).decode()
+              return out
+          old, new = read(work / "baseline.tsv"), read(work / "candidate.tsv")
+          if old.keys() != new.keys():
+              raise SystemExit("Corpus result key sets differ")
+          diffs = [(h, old[h], new[h]) for h in sorted(old) if old[h] != new[h]]
+          (work / "psl-differences.tsv").write_text(
+              "hostname\tbaseline_3.12.11\tcandidate_4.12.0\n" +
+              "".join(f"{h}\t{a}\t{b}\n" for h,a,b in diffs), encoding="utf-8")
+          print(f"PSL_COMPARED_HOSTS={len(old)}")
+          print(f"PSL_DIFFERENCES={len(diffs)}")
+          if diffs:
+              for item in diffs[:50]:
+                  print("PSL_DIFF=" + repr(item))
+              raise SystemExit("PSL semantic mismatch: candidate is not equivalent")
+          print("PSL_EQUIVALENCE_PASS")
+          PY
+
+      - name: Upload PSL evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qilintv-psl-equivalence-evidence
+          path: |
+            ${{ runner.temp }}/psl-work/*
+          if-no-files-found: warn
+          retention-days: 14
