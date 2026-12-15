@@ -55,6 +55,18 @@ jobs:
           import okhttp3.RequestBody;
           import okhttp3.Response;
           import okhttp3.MediaType;
+          import okhttp3.Cookie;
+          import okhttp3.CookieJar;
+          import okhttp3.Call;
+          import okhttp3.Callback;
+          import okhttp3.HttpUrl;
+          import okhttp3.Headers;
+          import okhttp3.mockwebserver.RecordedRequest;
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.concurrent.CountDownLatch;
+          import java.util.concurrent.TimeUnit;
+          import java.util.concurrent.atomic.AtomicReference;
           import okhttp3.mockwebserver.MockResponse;
           import okhttp3.mockwebserver.MockWebServer;
           import java.io.IOException;
@@ -153,6 +165,131 @@ jobs:
                   System.out.println("OKGO_BODYLESS_RESPONSE_PASS");
               }
 
+
+              private static void testSyncGetHeadersAndRedirect() throws Exception {
+                  MockWebServer server = new MockWebServer();
+                  server.enqueue(new MockResponse().setResponseCode(302).addHeader("Location", "/final"));
+                  server.enqueue(new MockResponse().setBody("redirect-ok"));
+                  server.start();
+                  try {
+                      OkHttpClient client = new OkHttpClient.Builder().addInterceptor(bodyLogger("Qilin.OkGo.SyncProbe")).build();
+                      Response response = client.newCall(new Request.Builder().url(server.url("/start"))
+                          .header("X-Qilin-Probe", "header-ok").build()).execute();
+                      require("redirect-ok".equals(response.body().string()), "sync GET/redirect body mismatch");
+                      response.close();
+                      RecordedRequest first = server.takeRequest();
+                      RecordedRequest second = server.takeRequest();
+                      require("header-ok".equals(first.getHeader("X-Qilin-Probe")), "custom request header missing");
+                      require("/final".equals(second.getPath()), "redirect target was not followed");
+                  } finally { server.shutdown(); }
+                  System.out.println("OKGO_SYNC_GET_HEADERS_REDIRECT_PASS");
+              }
+
+              private static void testAsyncGet() throws Exception {
+                  MockWebServer server = new MockWebServer();
+                  server.enqueue(new MockResponse().setBody("async-ok"));
+                  server.start();
+                  try {
+                      final CountDownLatch done = new CountDownLatch(1);
+                      final AtomicReference<String> result = new AtomicReference<>();
+                      final AtomicReference<Throwable> error = new AtomicReference<>();
+                      OkHttpClient client = new OkHttpClient.Builder().addInterceptor(bodyLogger("Qilin.OkGo.AsyncProbe")).build();
+                      client.newCall(new Request.Builder().url(server.url("/async")).build()).enqueue(new Callback() {
+                          @Override public void onFailure(Call call, IOException e) { error.set(e); done.countDown(); }
+                          @Override public void onResponse(Call call, Response response) throws IOException {
+                              try { result.set(response.body().string()); } finally { response.close(); done.countDown(); }
+                          }
+                      });
+                      require(done.await(5, TimeUnit.SECONDS), "async callback timed out");
+                      require(error.get() == null, "async request failed: " + error.get());
+                      require("async-ok".equals(result.get()), "async response mismatch");
+                  } finally { server.shutdown(); }
+                  System.out.println("OKGO_ASYNC_GET_PASS");
+              }
+
+              private static void testCookieRoundTrip() throws Exception {
+                  final List<Cookie> saved = new ArrayList<>();
+                  CookieJar jar = new CookieJar() {
+                      @Override public void saveFromResponse(HttpUrl url, List<Cookie> cookies) { saved.addAll(cookies); }
+                      @Override public List<Cookie> loadForRequest(HttpUrl url) {
+                          List<Cookie> valid = new ArrayList<>();
+                          for (Cookie cookie : saved) if (cookie.matches(url)) valid.add(cookie);
+                          return valid;
+                      }
+                  };
+                  MockWebServer server = new MockWebServer();
+                  server.enqueue(new MockResponse().addHeader("Set-Cookie", "qilin=ok; path=/").setBody("cookie-set"));
+                  server.enqueue(new MockResponse().setBody("cookie-read"));
+                  server.start();
+                  try {
+                      OkHttpClient client = new OkHttpClient.Builder().cookieJar(jar).addInterceptor(bodyLogger("Qilin.OkGo.CookieProbe")).build();
+                      Response first = client.newCall(new Request.Builder().url(server.url("/set")).build()).execute();
+                      first.close();
+                      Response second = client.newCall(new Request.Builder().url(server.url("/read")).build()).execute();
+                      second.close();
+                      RecordedRequest ignored = server.takeRequest();
+                      RecordedRequest next = server.takeRequest();
+                      require(next.getHeader("Cookie") != null && next.getHeader("Cookie").contains("qilin=ok"),
+                          "cookie was not sent on the follow-up request");
+                  } finally { server.shutdown(); }
+                  System.out.println("OKGO_COOKIE_ROUND_TRIP_PASS");
+              }
+
+              private static void testCancellation() throws Exception {
+                  MockWebServer server = new MockWebServer();
+                  server.enqueue(new MockResponse().setBody("delayed-body").setBodyDelay(5, TimeUnit.SECONDS));
+                  server.start();
+                  try {
+                      final CountDownLatch failed = new CountDownLatch(1);
+                      final AtomicReference<IOException> failure = new AtomicReference<>();
+                      OkHttpClient client = new OkHttpClient.Builder().addInterceptor(bodyLogger("Qilin.OkGo.CancelProbe")).build();
+                      Call call = client.newCall(new Request.Builder().url(server.url("/cancel")).build());
+                      call.enqueue(new Callback() {
+                          @Override public void onFailure(Call c, IOException e) { failure.set(e); failed.countDown(); }
+                          @Override public void onResponse(Call c, Response response) throws IOException { response.close(); failed.countDown(); }
+                      });
+                      server.takeRequest(3, TimeUnit.SECONDS);
+                      call.cancel();
+                      require(failed.await(3, TimeUnit.SECONDS), "cancel did not complete callback");
+                      require(failure.get() != null, "cancel unexpectedly delivered a successful response");
+                  } finally { server.shutdown(); }
+                  System.out.println("OKGO_CALL_CANCEL_PASS");
+              }
+
+              private static void testReadTimeout() throws Exception {
+                  MockWebServer server = new MockWebServer();
+                  server.enqueue(new MockResponse().setHeadersDelay(2, TimeUnit.SECONDS).setBody("late"));
+                  server.start();
+                  try {
+                      OkHttpClient client = new OkHttpClient.Builder().readTimeout(200, TimeUnit.MILLISECONDS)
+                          .addInterceptor(bodyLogger("Qilin.OkGo.TimeoutProbe")).build();
+                      boolean timedOut = false;
+                      try {
+                          Response response = client.newCall(new Request.Builder().url(server.url("/timeout")).build()).execute();
+                          response.close();
+                      } catch (IOException expected) { timedOut = true; }
+                      require(timedOut, "read timeout did not fire");
+                  } finally { server.shutdown(); }
+                  System.out.println("OKGO_READ_TIMEOUT_PASS");
+              }
+
+              private static void testUploadDownload() throws Exception {
+                  MockWebServer server = new MockWebServer();
+                  server.enqueue(new MockResponse().setBody("download-ok"));
+                  server.start();
+                  try {
+                      OkHttpClient client = new OkHttpClient.Builder().addInterceptor(bodyLogger("Qilin.OkGo.TransferProbe")).build();
+                      Request request = new Request.Builder().url(server.url("/transfer"))
+                          .post(RequestBody.create(MediaType.parse("text/plain"), "upload-payload")).build();
+                      Response response = client.newCall(request).execute();
+                      require("download-ok".equals(response.body().string()), "download payload mismatch");
+                      response.close();
+                      RecordedRequest recorded = server.takeRequest();
+                      require("upload-payload".equals(recorded.getBody().readUtf8()), "upload payload mismatch");
+                  } finally { server.shutdown(); }
+                  System.out.println("OKGO_UPLOAD_DOWNLOAD_PASS");
+              }
+
               private static void testNoneLevel() throws Exception {
                   String tag = "Qilin.OkGo.NoneProbe";
                   Capture logs = capture(tag);
@@ -178,6 +315,12 @@ jobs:
               public static void main(String[] args) throws Exception {
                   testBodyLoggingAndBodyReplay();
                   testBodylessResponse();
+                  testSyncGetHeadersAndRedirect();
+                  testAsyncGet();
+                  testCookieRoundTrip();
+                  testCancellation();
+                  testReadTimeout();
+                  testUploadDownload();
                   testNoneLevel();
                   System.out.println("OKGO_RUNTIME_PROBE_SUCCESS");
               }
