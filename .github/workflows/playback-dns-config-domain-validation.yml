@@ -1,0 +1,260 @@
+name: Playback DNS Config Domain Validation
+
+on:
+  push:
+    branches:
+      - test/playback-buffer-optimization
+    paths:
+      - '.github/workflows/playback-dns-config-domain-validation.yml'
+      - 'app/src/main/res/raw/default_config_fast.json'
+      - 'app/src/main/java/com/github/tvbox/osc/api/ApiConfig.java'
+      - 'app/src/main/java/com/github/tvbox/osc/util/OkGoHelper.java'
+      - 'app/src/main/java/com/github/tvbox/osc/util/net/PublicNetworkDns.java'
+      - 'app/src/main/java/com/github/tvbox/osc/util/net/FakeIpFallbackInterceptor.java'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: playback-dns-config-domain-validation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  compare-configured-dns-hosts:
+    name: Compare configured DNS hosts and PSL decisions
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout QilinTV test branch
+        uses: actions/checkout@v4
+
+      - name: Checkout active QilinTV config
+        uses: actions/checkout@v4
+        with:
+          repository: danqilin710/tvbox-config
+          ref: main
+          path: tvbox-config
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Prepare Android SDK for project Gradle configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-34"
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          sed -i 's/\r$//' ./gradlew
+          chmod +x ./gradlew
+
+      - name: Resolve isolated OkHttp and Okio artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/dns.init.gradle" <<'GRADLE'
+          allprojects {
+              if (project.path == ':app') {
+                  tasks.register('resolveDnsPslArtifacts') {
+                      doLast {
+                          def specs = [
+                              baseline: [
+                                  dependencies.create('com.squareup.okhttp3:okhttp:3.12.11'),
+                                  dependencies.create('com.squareup.okio:okio:3.3.0')
+                              ],
+                              candidate: [
+                                  dependencies.create('com.squareup.okhttp3:okhttp:4.12.0'),
+                                  dependencies.create('com.squareup.okio:okio:3.6.0')
+                              ]
+                          ]
+                          specs.each { mode, deps ->
+                              def cfg = configurations.detachedConfiguration(*deps)
+                              cfg.transitive = true
+                              def out = new File(System.getenv('RUNNER_TEMP'), "dns-artifacts/${mode}")
+                              out.mkdirs()
+                              cfg.resolvedConfiguration.resolvedArtifacts.each { artifact ->
+                                  if (artifact.file.name.endsWith('.jar')) {
+                                      copy { from artifact.file; into out }
+                                  }
+                              }
+                              if (fileTree(out).files.empty) throw new GradleException("No jars resolved for ${mode}")
+                              println("DNS_PSL_ARTIFACTS_${mode.toUpperCase()}=" +
+                                  fileTree(out).files.collect { it.name }.sort().join(','))
+                          }
+                      }
+                  }
+              }
+          }
+          GRADLE
+          ./gradlew --no-daemon -I "$RUNNER_TEMP/dns.init.gradle" :app:resolveDnsPslArtifacts
+
+      - name: Extract configured source hosts and DNS provider hosts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/dns-work"
+          python3 - "$GITHUB_WORKSPACE" "$RUNNER_TEMP/dns-work" <<'PY'
+          import json, pathlib, re, sys
+          root, work = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+          sources = {
+              "active_qilintv_config": root / "tvbox-config/qilintv.json",
+              "bundled_default_config": root / "app/src/main/res/raw/default_config_fast.json",
+          }
+          code_files = {
+              "ApiConfig": root / "app/src/main/java/com/github/tvbox/osc/api/ApiConfig.java",
+              "OkGoHelper": root / "app/src/main/java/com/github/tvbox/osc/util/OkGoHelper.java",
+              "PublicNetworkDns": root / "app/src/main/java/com/github/tvbox/osc/util/net/PublicNetworkDns.java",
+          }
+          host_sources = {}
+          ip_literals = set()
+          def add_url(url, source):
+              if not isinstance(url, str):
+                  return
+              m = re.match(r"^https?://([^/?#]+)", url.strip(), re.I)
+              if not m:
+                  return
+              authority = m.group(1).rsplit("@", 1)[-1]
+              host = authority
+              if host.startswith("[") and "]" in host:
+                  host = host[1:host.index("]")]
+              elif ":" in host:
+                  host = host.rsplit(":", 1)[0]
+              host = host.rstrip(".").lower()
+              if not host:
+                  return
+              if re.fullmatch(r"[0-9.]+", host) or ":" in host:
+                  ip_literals.add(host)
+              else:
+                  host_sources.setdefault(host, set()).add(source)
+          def walk(value, source):
+              if isinstance(value, str):
+                  add_url(value, source)
+              elif isinstance(value, list):
+                  for item in value: walk(item, source)
+              elif isinstance(value, dict):
+                  for item in value.values(): walk(item, source)
+          for source, path in sources.items():
+              data = json.loads(path.read_text(encoding="utf-8"))
+              walk(data, source)
+          for source, path in code_files.items():
+              text = path.read_text(encoding="utf-8")
+              for url in re.findall(r'https?://[^"\\s]+', text):
+                  add_url(url, source)
+          # Explicit synthetic names already present in QilinTV's PublicNetworkDns unit tests.
+          test_hosts = {
+              "cdn.example.com", "vod.cdn.cn", "private.corp.example",
+              "overseas.video.example", "localhost", "nas.local", "github.com",
+              "raw.githubusercontent.com", "intranet"
+          }
+          for host in test_hosts:
+              host_sources.setdefault(host, set()).add("PublicNetworkDns_unit_test")
+          hosts = sorted(host_sources)
+          (work / "dns-hosts.txt").write_text("\n".join(hosts) + "\n", encoding="utf-8")
+          rows = ["hostname\tsources"]
+          rows += [h + "\t" + ",".join(sorted(host_sources[h])) for h in hosts]
+          (work / "dns-host-sources.tsv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+          (work / "dns-ip-endpoints.txt").write_text("\n".join(sorted(ip_literals)) + "\n", encoding="utf-8")
+          print("DNS_CONFIG_HOST_COUNT=" + str(len(hosts)))
+          print("DNS_IP_LITERAL_ENDPOINT_COUNT=" + str(len(ip_literals)))
+          print("DNS_HOST_SOURCES=" + ",".join(sorted({s for v in host_sources.values() for s in v})))
+          print("NOTE=Configured source/API hosts only; dynamic playback CDN hosts require device-observed request/DNS logs.")
+          PY
+          cat "$RUNNER_TEMP/dns-work/dns-hosts.txt"
+
+      - name: Compile isolated PSL decision harness
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/dns-work/DnsPslInvoke.java" <<'JAVA'
+          import java.io.*;
+          import java.lang.reflect.*;
+          import java.net.*;
+          import java.nio.charset.StandardCharsets;
+          import java.nio.file.*;
+          import java.util.*;
+          import java.util.Base64;
+
+          public final class DnsPslInvoke {
+            public static void main(String[] args) throws Exception {
+              File dir = new File(args[0]);
+              File[] jars = dir.listFiles((d, n) -> n.endsWith(".jar"));
+              if (jars == null || jars.length == 0) throw new IllegalStateException("No jars in " + dir);
+              Arrays.sort(jars, Comparator.comparing(File::getName));
+              URL[] urls = new URL[jars.length];
+              for (int i = 0; i < jars.length; i++) urls[i] = jars[i].toURI().toURL();
+              try (URLClassLoader loader = new URLClassLoader(urls, ClassLoader.getPlatformClassLoader());
+                   BufferedReader in = Files.newBufferedReader(Paths.get(args[1]), StandardCharsets.UTF_8)) {
+                Class<?> type = Class.forName("okhttp3.internal.publicsuffix.PublicSuffixDatabase", true, loader);
+                Object db;
+                try { db = type.getMethod("get").invoke(null); }
+                catch (NoSuchMethodException e) { db = type.getDeclaredConstructor().newInstance(); }
+                Method m = type.getMethod("getEffectiveTldPlusOne", String.class);
+                String host;
+                while ((host = in.readLine()) != null) {
+                  try {
+                    Object result = m.invoke(db, host);
+                    String etld = result == null ? "<NULL>" : result.toString();
+                    // DnsOverHttps.isPrivateHost(host) is exactly (eTLD+1 == null).
+                    String decision = result == null ? "PRIVATE_OR_NON_REGISTRABLE" : "PUBLIC";
+                    System.out.println(enc(host) + "\t" + enc(etld) + "\t" + decision);
+                  } catch (InvocationTargetException e) {
+                    Throwable cause = e.getCause();
+                    System.out.println(enc(host) + "\t" + enc("<ERROR:" + cause.getClass().getName() + ":" + String.valueOf(cause.getMessage()) + ">") + "\tERROR");
+                  }
+                }
+              }
+            }
+            private static String enc(String s) { return Base64.getEncoder().encodeToString(s.getBytes(StandardCharsets.UTF_8)); }
+          }
+          JAVA
+          javac --release 11 -d "$RUNNER_TEMP/dns-work" "$RUNNER_TEMP/dns-work/DnsPslInvoke.java"
+
+      - name: Compare real PSL decisions for configured hosts
+        shell: bash
+        run: |
+          set -euo pipefail
+          java -cp "$RUNNER_TEMP/dns-work" DnsPslInvoke "$RUNNER_TEMP/dns-artifacts/baseline" "$RUNNER_TEMP/dns-work/dns-hosts.txt" > "$RUNNER_TEMP/dns-work/baseline.tsv"
+          java -cp "$RUNNER_TEMP/dns-work" DnsPslInvoke "$RUNNER_TEMP/dns-artifacts/candidate" "$RUNNER_TEMP/dns-work/dns-hosts.txt" > "$RUNNER_TEMP/dns-work/candidate.tsv"
+          python3 - "$RUNNER_TEMP/dns-work" <<'PY'
+          import base64, pathlib, sys
+          w = pathlib.Path(sys.argv[1])
+          def read(p):
+              d = {}
+              for line in p.read_text().splitlines():
+                  h, result, decision = line.split("\t", 2)
+                  d[base64.b64decode(h).decode()] = (base64.b64decode(result).decode(), decision)
+              return d
+          old, new = read(w / "baseline.tsv"), read(w / "candidate.tsv")
+          source = {}
+          for line in (w / "dns-host-sources.tsv").read_text().splitlines()[1:]:
+              h, s = line.split("\t", 1); source[h] = s
+          rows = ["hostname\tsources\tbaseline_etld1\tbaseline_isPrivateHost\tcandidate_etld1\tcandidate_isPrivateHost\tdecision_changed"]
+          diffs = []
+          for h in sorted(old):
+              a, b = old[h], new[h]
+              changed = a[1] != b[1] or a[0] != b[0]
+              rows.append("\t".join([h, source.get(h, ""), a[0], a[1], b[0], b[1], str(changed).lower()]))
+              if changed: diffs.append((h, a, b))
+          (w / "dns-host-decisions.tsv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+          print("DNS_HOSTS_COMPARED=" + str(len(old)))
+          print("DNS_PSL_DECISION_DIFFERENCES=" + str(len(diffs)))
+          for h, a, b in diffs:
+              print(f"DNS_PSL_DIFF={h}: baseline={a[1]}({a[0]}), candidate={b[1]}({b[0]})")
+          if any(a[1] == "ERROR" or b[1] == "ERROR" for a,b in ((old[h],new[h]) for h in old)):
+              raise SystemExit("PSL evaluation error on configured host corpus")
+          print("DNS_CONFIG_HOST_PSL_COMPARISON_COMPLETE")
+          PY
+
+      - name: Upload DNS host and PSL evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qilintv-dns-config-host-validation
+          path: |
+            ${{ runner.temp }}/dns-work/*
+          if-no-files-found: warn
+          retention-days: 14
