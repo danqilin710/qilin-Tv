@@ -3,6 +3,7 @@ plugins {
 }
 
 repositories {
+    // AndroidX Test artifacts (including androidx.test:monitor) are published here.
     google()
     mavenCentral()
     maven { url "https://jitpack.io" }
@@ -29,6 +30,8 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     testImplementation "com.squareup.okhttp3:mockwebserver:${okhttpVersion}"
     testImplementation 'org.robolectric:robolectric:4.14.1'
+    // Robolectric's Android test environment calls InstrumentationRegistry at runtime.
+    testImplementation 'androidx.test:monitor:1.7.2'
     testRuntimeOnly 'org.robolectric:android-all:9-robolectric-4913185-2'
 }
 
@@ -97,4 +100,3 @@ tasks.withType(Test).configureEach {
         showStackTraces true
     }
 }
-
