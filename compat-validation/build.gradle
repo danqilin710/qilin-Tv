@@ -108,8 +108,8 @@ tasks.withType(Test).configureEach {
     // Robolectric downloads pre-instrumented Android SDK jars at test runtime,
     // independently of Gradle dependency resolution. Use its documented mirror
     // endpoint to avoid Maven Central HTTP 429 responses in CI.
-    systemProperty 'robolectric.dependency.repo.id', 'aliyun'
-    systemProperty 'robolectric.dependency.repo.url', 'https://maven.aliyun.com/repository'
+    systemProperty 'robolectric.dependency.repo.id', 'aliyun-public'
+    systemProperty 'robolectric.dependency.repo.url', 'https://maven.aliyun.com/repository/public'
 
     testLogging {
         events 'passed', 'skipped', 'failed'
