@@ -33,7 +33,7 @@ dependencies {
     testImplementation 'org.robolectric:robolectric:4.14.1'
     // Resolve the AndroidX Test AAR separately; this project uses the Java plugin, not the Android plugin.
     monitorAar('androidx.test:monitor:1.7.2@aar')
-    testRuntimeOnly 'org.robolectric:android-all:14-robolectric-10818077-2'
+    testRuntimeOnly 'org.robolectric:android-all:14-robolectric-10818077'
 }
 
 def okgoClassesJar = layout.buildDirectory.file('aar-libs/okgo-3.0.4-classes.jar')
