@@ -39,6 +39,7 @@ import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
 import okhttp3.internal.platform.Platform;
+import com.github.tvbox.osc.util.net.DnsHostObserver;
 import okhttp3.internal.publicsuffix.PublicSuffixDatabase;
 import okio.ByteString;
 
@@ -124,6 +125,7 @@ public class DnsOverHttps implements Dns {
 
     @Override
     public List<InetAddress> lookup(String hostname) throws UnknownHostException {
+        DnsHostObserver.record(hostname);
         if (this.url == null)
             return Dns.SYSTEM.lookup(hostname);
         if (!resolvePrivateAddresses || !resolvePublicAddresses) {
