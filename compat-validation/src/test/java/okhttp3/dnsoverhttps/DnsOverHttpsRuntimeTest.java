@@ -7,12 +7,16 @@ import static org.junit.Assert.assertTrue;
 
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
+import java.io.File;
+import java.nio.file.Files;
 import java.net.InetAddress;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
+import okhttp3.Cache;
 import okhttp3.Dns;
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
@@ -23,6 +27,7 @@ import okhttp3.ResponseBody;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
+import okhttp3.mockwebserver.SocketPolicy;
 import okio.Buffer;
 import okio.BufferedSource;
 import okio.ForwardingSource;
@@ -123,8 +128,106 @@ public class DnsOverHttpsRuntimeTest {
         assertTrue(request.getBodySize() > 12);
     }
 
+
+    @Test
+    public void requestWithoutResponseWaitsUntilInterruptedThenFallsBack() throws Exception {
+        server.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE));
+        DnsOverHttps doh = newBuilder(false, 0, null).build();
+        AtomicReference<List<InetAddress>> result = new AtomicReference<>();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        AtomicBoolean interruptRestored = new AtomicBoolean(false);
+
+        Thread lookupThread = new Thread(() -> {
+            try {
+                result.set(doh.lookup("localhost"));
+                interruptRestored.set(Thread.currentThread().isInterrupted());
+            } catch (Throwable t) {
+                failure.set(t);
+            }
+        }, "doh-no-response-test");
+        lookupThread.start();
+
+        RecordedRequest request = server.takeRequest(2, TimeUnit.SECONDS);
+        assertNotNull("DoH request should reach the server", request);
+        Thread.sleep(500);
+        assertTrue("lookup should still be waiting while the server sends no response",
+                lookupThread.isAlive());
+
+        lookupThread.interrupt();
+        lookupThread.join(3000);
+
+        assertFalse("interrupt should release the waiting lookup", lookupThread.isAlive());
+        assertEquals(null, failure.get());
+        assertNotNull("interrupted lookup should fall back to system DNS", result.get());
+        assertFalse(result.get().isEmpty());
+        for (InetAddress address : result.get()) {
+            assertTrue(address.isLoopbackAddress());
+        }
+        assertTrue("interrupt status should be restored after cancellation", interruptRestored.get());
+    }
+
+    @Test
+    public void configuredReadTimeoutReleasesLookupWhenServerNeverResponds() throws Exception {
+        server.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE));
+        DnsOverHttps doh = newBuilder(false, 250, null).build();
+
+        long startedAt = System.nanoTime();
+        List<InetAddress> result = doh.lookup("localhost");
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+
+        assertFalse(result.isEmpty());
+        for (InetAddress address : result) {
+            assertTrue(address.isLoopbackAddress());
+        }
+        assertTrue("configured OkHttp read timeout should bound the stalled request; elapsed="
+                + elapsedMs + "ms", elapsedMs < 3000);
+        assertNotNull(server.takeRequest(2, TimeUnit.SECONDS));
+    }
+
+    @Test
+    public void freshCacheHitAvoidsSecondNetworkRequest() throws Exception {
+        server.enqueue(dnsResponse(1, new byte[] {(byte) 203, 0, 113, 21})
+                .setHeader("Cache-Control", "public, max-age=60"));
+        File cacheDirectory = Files.createTempDirectory("doh-cache-hit").toFile();
+        Cache cache = new Cache(cacheDirectory, 1024 * 1024);
+        try {
+            DnsOverHttps doh = newBuilder(false, 10000, cache).build();
+            List<InetAddress> first = doh.lookup("cache.example.com");
+            List<InetAddress> second = doh.lookup("cache.example.com");
+
+            assertEquals("203.0.113.21", first.get(0).getHostAddress());
+            assertEquals("203.0.113.21", second.get(0).getHostAddress());
+            assertEquals("second lookup should be served from cache", 1, server.getRequestCount());
+        } finally {
+            cache.close();
+        }
+    }
+
+    @Test
+    public void cacheOnly504IsClosedBeforeNetworkFallback() throws Exception {
+        server.enqueue(dnsResponse(1, new byte[] {(byte) 192, 0, 2, 33}));
+        File cacheDirectory = Files.createTempDirectory("doh-cache-miss").toFile();
+        Cache cache = new Cache(cacheDirectory, 1024 * 1024);
+        try {
+            DnsOverHttps doh = newBuilder(false, 10000, cache).build();
+            List<InetAddress> result = doh.lookup("cache-miss.example.com");
+
+            assertEquals("192.0.2.33", result.get(0).getHostAddress());
+            assertEquals("cache miss should fall through to one network request", 1,
+                    server.getRequestCount());
+        } finally {
+            cache.close();
+        }
+    }
+
     private DnsOverHttps.Builder newBuilder(boolean includeIpv6) {
+        return newBuilder(includeIpv6, 10000, null);
+    }
+
+    private DnsOverHttps.Builder newBuilder(boolean includeIpv6, int readTimeoutMs, Cache cache) {
         OkHttpClient client = new OkHttpClient.Builder()
+                .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
+                .cache(cache)
                 .addNetworkInterceptor(chain -> {
                     Response response = chain.proceed(chain.request());
                     ResponseBody original = response.body();
