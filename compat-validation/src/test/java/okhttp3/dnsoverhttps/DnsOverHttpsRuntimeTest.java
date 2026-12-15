@@ -43,7 +43,10 @@ public class DnsOverHttpsRuntimeTest {
         server = new MockWebServer();
         server.start();
         responseBodyClosed = new AtomicBoolean(false);
-        systemDns = hostname -> {\n            if ("localhost".equals(hostname)) return Dns.SYSTEM.lookup(hostname);\n            return Collections.singletonList(InetAddress.getByName("203.0.113.7"));\n        };
+        systemDns = hostname -> {
+            if ("localhost".equals(hostname)) return Dns.SYSTEM.lookup(hostname);
+            return Collections.singletonList(InetAddress.getByName("203.0.113.7"));
+        };
     }
 
     @After
