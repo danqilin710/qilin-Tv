@@ -329,25 +329,38 @@ jobs:
                               dependencies.create('org.robolectric:robolectric:4.14.1'),
                               dependencies.create('junit:junit:4.13.2')
                           )
+                          def androidTestMonitor = configurations.detachedConfiguration(
+                              dependencies.create('androidx.test:monitor:1.7.2')
+                          )
 
                           def aar = okgoAar.singleFile
                           def outputRoot = layout.buildDirectory.dir("tmp/okgo-facade-${mode}").get().asFile
                           def extracted = new File(outputRoot, 'okgo')
                           def classesJar = new File(extracted, 'classes.jar')
                           def javaOutput = new File(outputRoot, 'classes')
+                          def monitorExtracted = new File(outputRoot, 'androidx-test-monitor')
+                          def monitorClassesJar = new File(monitorExtracted, 'classes.jar')
                           extracted.mkdirs()
                           javaOutput.mkdirs()
+                          monitorExtracted.mkdirs()
                           copy {
                               from zipTree(aar)
                               include 'classes.jar'
                               into extracted
                           }
                           if (!classesJar.isFile()) throw new GradleException("OkGo AAR did not contain classes.jar: ${aar}")
+                          def monitorAar = androidTestMonitor.singleFile
+                          copy {
+                              from zipTree(monitorAar)
+                              include 'classes.jar'
+                              into monitorExtracted
+                          }
+                          if (!monitorClassesJar.isFile()) throw new GradleException("AndroidX Test monitor AAR did not contain classes.jar: ${monitorAar}")
 
                           def source = new File(System.getenv('RUNNER_TEMP'), 'okgo-facade/src/OkGoFacadeCompatibilityTest.java')
                           if (!source.isFile()) throw new GradleException("Missing facade test source: ${source}")
 
-                          def compileClasspath = files(classesJar, okhttpRuntime, mockWebServer, robolectricRuntime, android.bootClasspath)
+                          def compileClasspath = files(classesJar, monitorClassesJar, okhttpRuntime, mockWebServer, robolectricRuntime, android.bootClasspath)
                           exec {
                               executable = new File(System.getProperty('java.home'), 'bin/javac').absolutePath
                               args '-source', '8', '-target', '8',
@@ -358,7 +371,7 @@ jobs:
                           println "OkGo artifact: ${aar.name}"
                           println "Selected runtime: okhttp=${okhttpVersion}, okio=${okioVersion}"
                           javaexec {
-                              classpath = files(javaOutput, classesJar, okhttpRuntime, mockWebServer, robolectricRuntime, android.bootClasspath)
+                              classpath = files(javaOutput, classesJar, monitorClassesJar, okhttpRuntime, mockWebServer, robolectricRuntime, android.bootClasspath)
                               mainClass = 'org.junit.runner.JUnitCore'
                               args 'OkGoFacadeCompatibilityTest'
                               systemProperty 'robolectric.logging', 'stdout'
