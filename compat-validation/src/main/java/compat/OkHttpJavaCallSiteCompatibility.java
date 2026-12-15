@@ -1,13 +1,13 @@
 package compat;
 import com.lzy.okgo.OkGo;
 import okhttp3.*;
-import okhttp3.internal.Version;
+import com.github.tvbox.osc.util.OkHttpCompatibility;
 import okio.*;
 import java.io.IOException;
 import java.util.concurrent.TimeUnit;
 /** Compile-only probes mirroring Java API call sites retained by QilinTV. */
 public final class OkHttpJavaCallSiteCompatibility {
-    public static String userAgent(){ return Version.userAgent(); }
+    public static String userAgent(){ return OkHttpCompatibility.userAgent(); }
     public static HttpUrl parseUrl(String value){ return HttpUrl.parse(value); }
     public static HttpUrl getUrl(String value){ return HttpUrl.get(value); }
     public static RequestBody dnsPostBody(MediaType type, ByteString query){ return RequestBody.create(type, query); }
