@@ -53,6 +53,20 @@ jobs:
             grep -n -i -E 'okhttp|okio|okgo|brotli|publicsuffix|public-suffix' dependency-tree.txt || true
           } | tee dependency-focus.txt
 
+      - name: Capture targeted release runtime dependency insight
+        shell: bash
+        run: |
+          set -euo pipefail
+          CONFIG="arm64GenericNormalReleaseRuntimeClasspath"
+          {
+            echo "=== Configuration: $CONFIG ==="
+            for DEP in okhttp okio okgo; do
+              echo
+              echo "=== dependencyInsight: $DEP ==="
+              bash ./gradlew :app:dependencyInsight --configuration "$CONFIG" --dependency "$DEP" --console=plain --no-daemon
+            done
+          } | tee dependency-insight-release.txt
+
       - name: Upload dependency reports
         uses: actions/upload-artifact@v4
         with:
@@ -60,5 +74,6 @@ jobs:
           path: |
             dependency-tree.txt
             dependency-focus.txt
+            dependency-insight-release.txt
           if-no-files-found: error
           retention-days: 14
