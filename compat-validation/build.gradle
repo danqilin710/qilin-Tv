@@ -47,6 +47,7 @@ sourceSets {
             include 'org/jetbrains/annotations/**'
             include 'com/github/catvod/net/SSLCompat.java'
             include 'com/github/tvbox/osc/base/App.java'
+            include 'com/github/tvbox/osc/util/OkHttpCompatibility.java'
             include 'com/github/tvbox/osc/util/net/DnsHostObserver.java'
             include 'com/github/tvbox/osc/util/net/PublicNetworkDns.java'
             include 'com/github/tvbox/osc/util/urlhttp/internal/BrotliSource.java'
