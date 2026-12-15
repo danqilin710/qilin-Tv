@@ -16,6 +16,7 @@
 package okhttp3.dnsoverhttps;
 
 import androidx.annotation.Nullable;
+import android.util.Log;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -38,7 +39,6 @@ import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
-import okhttp3.internal.platform.Platform;
 import com.github.tvbox.osc.util.net.DnsHostObserver;
 import okhttp3.internal.publicsuffix.PublicSuffixDatabase;
 import okio.ByteString;
@@ -188,7 +188,13 @@ public class DnsOverHttps implements Dns {
         if (response == null) {
             response = client.newCall(request).execute();
         }
-        return response.body().bytes();
+        try (Response closeableResponse = response) {
+            ResponseBody body = closeableResponse.body();
+            if (body == null) {
+                throw new IOException("DNS response body is null");
+            }
+            return body.bytes();
+        }
     }
 
     private void executeRequests(final String hostname, List<Call> networkRequests,
@@ -207,8 +213,11 @@ public class DnsOverHttps implements Dns {
 
                 @Override
                 public void onResponse(Call call, Response response) {
-                    processResponse(response, hostname, responses, failures);
-                    latch.countDown();
+                    try {
+                        processResponse(response, hostname, responses, failures);
+                    } finally {
+                        latch.countDown();
+                    }
                 }
             });
         }
@@ -216,7 +225,13 @@ public class DnsOverHttps implements Dns {
         try {
             latch.await();
         } catch (InterruptedException e) {
-            failures.add(e);
+            synchronized (failures) {
+                failures.add(e);
+            }
+            for (Call call : networkRequests) {
+                call.cancel();
+            }
+            Thread.currentThread().interrupt();
         }
     }
 
@@ -245,6 +260,7 @@ public class DnsOverHttps implements Dns {
                 if (cacheResponse.code() != 504) {
                     return cacheResponse;
                 }
+                cacheResponse.close();
             } catch (IOException ioe) {
                 // Failures are ignored as we can fallback to the network
                 // and hopefully repopulate the cache.
@@ -256,7 +272,7 @@ public class DnsOverHttps implements Dns {
 
     private List<InetAddress> readResponse(String hostname, Response response) throws Exception {
         if (response.cacheResponse() == null && response.protocol() != Protocol.HTTP_2) {
-            Platform.get().log(Platform.WARN, "Incorrect protocol: " + response.protocol(), null);
+            Log.w("DnsOverHttps", "Incorrect protocol: " + response.protocol());
         }
 
         try {
@@ -265,6 +281,9 @@ public class DnsOverHttps implements Dns {
             }
 
             ResponseBody body = response.body();
+            if (body == null) {
+                throw new IOException("DNS response body is null");
+            }
 
             if (body.contentLength() > MAX_RESPONSE_SIZE) {
                 throw new IOException("response size exceeds limit ("
