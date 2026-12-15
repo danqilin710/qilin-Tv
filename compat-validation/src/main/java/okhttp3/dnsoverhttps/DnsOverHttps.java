@@ -40,7 +40,7 @@ import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
 import com.github.tvbox.osc.util.net.DnsHostObserver;
-import okhttp3.internal.publicsuffix.PublicSuffixDatabase;
+import com.github.tvbox.osc.util.OkHttpCompatibility;
 import okio.ByteString;
 
 /**
@@ -319,7 +319,7 @@ public class DnsOverHttps implements Dns {
     }
 
     static boolean isPrivateHost(String host) {
-        return PublicSuffixDatabase.get().getEffectiveTldPlusOne(host) == null;
+        return OkHttpCompatibility.effectiveTldPlusOne(host) == null;
     }
 
     public static final class Builder {
