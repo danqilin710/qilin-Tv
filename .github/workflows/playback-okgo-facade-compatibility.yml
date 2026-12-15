@@ -72,7 +72,7 @@ jobs:
           import okhttp3.mockwebserver.RecordedRequest;
           import okhttp3.mockwebserver.SocketPolicy;
           import okhttp3.logging.HttpLoggingInterceptor;
-          import com.lzy.okgo.interceptor.HttpLoggingInterceptor as OkGoLogger;
+          import com.lzy.okgo.interceptor.HttpLoggingInterceptor;
 
           import org.junit.After;
           import org.junit.Before;
@@ -89,6 +89,7 @@ jobs:
           import java.util.Collections;
           import java.util.List;
           import java.util.concurrent.CopyOnWriteArrayList;
+          import java.util.concurrent.CountDownLatch;
           import java.util.concurrent.TimeUnit;
           import java.util.concurrent.atomic.AtomicReference;
           import java.util.logging.Level;
@@ -111,7 +112,7 @@ jobs:
               }
 
               private OkHttpClient.Builder clientBuilder() {
-                  OkGoLogger logger = new OkGoLogger("Qilin.OkGo.FacadeProbe");
+                  HttpLoggingInterceptor logger = new OkGoLogger("Qilin.OkGo.FacadeProbe");
                   logger.setPrintLevel(OkGoLogger.Level.BODY);
                   logger.setColorLevel(Level.INFO);
                   return new OkHttpClient.Builder().addInterceptor(logger);
@@ -302,7 +303,6 @@ jobs:
           }
           JAVA
           # Remove accidental import alias (Java does not support import aliases).
-          sed -i '/okhttp3.logging.HttpLoggingInterceptor/d' "$RUNNER_TEMP/okgo-facade/src/OkGoFacadeCompatibilityTest.java"
 
           cat > "$RUNNER_TEMP/okgo-facade.init.gradle" <<'GRADLE'
           allprojects {
