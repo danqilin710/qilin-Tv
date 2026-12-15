@@ -71,7 +71,6 @@ jobs:
           import okhttp3.mockwebserver.MockWebServer;
           import okhttp3.mockwebserver.RecordedRequest;
           import okhttp3.mockwebserver.SocketPolicy;
-          import okhttp3.logging.HttpLoggingInterceptor;
           import com.lzy.okgo.interceptor.HttpLoggingInterceptor;
 
           import org.junit.After;
@@ -112,8 +111,8 @@ jobs:
               }
 
               private OkHttpClient.Builder clientBuilder() {
-                  HttpLoggingInterceptor logger = new OkGoLogger("Qilin.OkGo.FacadeProbe");
-                  logger.setPrintLevel(OkGoLogger.Level.BODY);
+                  HttpLoggingInterceptor logger = new HttpLoggingInterceptor("Qilin.OkGo.FacadeProbe");
+                  logger.setPrintLevel(HttpLoggingInterceptor.Level.BODY);
                   logger.setColorLevel(Level.INFO);
                   return new OkHttpClient.Builder().addInterceptor(logger);
               }
