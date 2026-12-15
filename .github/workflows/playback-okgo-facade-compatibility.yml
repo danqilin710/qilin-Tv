@@ -349,7 +349,8 @@ jobs:
                               into extracted
                           }
                           if (!classesJar.isFile()) throw new GradleException("OkGo AAR did not contain classes.jar: ${aar}")
-                          def monitorAar = androidTestMonitor.singleFile
+                          def monitorAar = androidTestMonitor.files.find { it.name == 'monitor-1.7.2.aar' }
+                          if (monitorAar == null) throw new GradleException('AndroidX Test monitor 1.7.2 AAR was not resolved')
                           copy {
                               from zipTree(monitorAar)
                               include 'classes.jar'
