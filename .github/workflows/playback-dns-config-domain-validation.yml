@@ -149,7 +149,6 @@ jobs:
                       continue
                   for url in re.findall(r'https?://[^"\s]+', line):
                       add_url(url, source)
-                  add_url(url, source)
           # Explicit synthetic names already present in QilinTV's PublicNetworkDns unit tests.
           test_hosts = {
               "cdn.example.com", "vod.cdn.cn", "private.corp.example",
