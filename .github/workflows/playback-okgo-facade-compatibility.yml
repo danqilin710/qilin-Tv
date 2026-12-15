@@ -1,0 +1,404 @@
+name: Playback OkGo 3.0.4 Facade Compatibility
+
+on:
+  push:
+    branches:
+      - test/playback-buffer-optimization
+    paths:
+      - '.github/workflows/playback-okgo-facade-compatibility.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: playback-okgo-facade-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  facade-runtime:
+    name: "${{ matrix.mode }} / Android OkGo facade"
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [baseline, candidate]
+    steps:
+      - name: Checkout isolated test branch
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Prepare Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-34"
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          sed -i 's/\r$//' ./gradlew
+          chmod +x ./gradlew
+
+      - name: Create isolated Robolectric OkGo facade test
+        shell: bash
+        env:
+          OKGO_PROBE_MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/okgo-facade/src"
+          cat > "$RUNNER_TEMP/okgo-facade/src/OkGoFacadeCompatibilityTest.java" <<'JAVA'
+          import android.app.Application;
+          import android.os.Looper;
+
+          import com.lzy.okgo.OkGo;
+          import com.lzy.okgo.adapter.Call;
+          import com.lzy.okgo.cache.CacheMode;
+          import com.lzy.okgo.callback.StringCallback;
+          import com.lzy.okgo.db.CacheManager;
+          import com.lzy.okgo.model.Response;
+          import com.lzy.okgo.request.GetRequest;
+          import com.lzy.okgo.request.PostRequest;
+
+          import okhttp3.Cookie;
+          import okhttp3.CookieJar;
+          import okhttp3.HttpUrl;
+          import okhttp3.OkHttpClient;
+          import okhttp3.mockwebserver.MockResponse;
+          import okhttp3.mockwebserver.MockWebServer;
+          import okhttp3.mockwebserver.RecordedRequest;
+          import okhttp3.mockwebserver.SocketPolicy;
+          import okhttp3.logging.HttpLoggingInterceptor;
+          import com.lzy.okgo.interceptor.HttpLoggingInterceptor as OkGoLogger;
+
+          import org.junit.After;
+          import org.junit.Before;
+          import org.junit.Test;
+          import org.junit.runner.RunWith;
+          import org.robolectric.RobolectricTestRunner;
+          import org.robolectric.RuntimeEnvironment;
+          import org.robolectric.annotation.Config;
+          import org.robolectric.annotation.LooperMode;
+          import org.robolectric.Shadows;
+
+          import java.io.IOException;
+          import java.util.ArrayList;
+          import java.util.Collections;
+          import java.util.List;
+          import java.util.concurrent.CopyOnWriteArrayList;
+          import java.util.concurrent.TimeUnit;
+          import java.util.concurrent.atomic.AtomicReference;
+          import java.util.logging.Level;
+
+          import static org.junit.Assert.*;
+
+          @RunWith(RobolectricTestRunner.class)
+          @Config(manifest = Config.NONE, sdk = 28)
+          @LooperMode(LooperMode.Mode.PAUSED)
+          public class OkGoFacadeCompatibilityTest {
+              private Application application;
+              private OkHttpClient client;
+              private final List<MockWebServer> servers = new ArrayList<>();
+
+              private MockWebServer server() throws IOException {
+                  MockWebServer server = new MockWebServer();
+                  server.start();
+                  servers.add(server);
+                  return server;
+              }
+
+              private OkHttpClient.Builder clientBuilder() {
+                  OkGoLogger logger = new OkGoLogger("Qilin.OkGo.FacadeProbe");
+                  logger.setPrintLevel(OkGoLogger.Level.BODY);
+                  logger.setColorLevel(Level.INFO);
+                  return new OkHttpClient.Builder().addInterceptor(logger);
+              }
+
+              @Before public void setUp() {
+                  application = RuntimeEnvironment.getApplication();
+                  OkGo.getInstance().init(application);
+                  OkGo.getInstance().setRetryCount(0);
+                  OkGo.getInstance().setCacheMode(CacheMode.NO_CACHE);
+                  client = clientBuilder().build();
+                  OkGo.getInstance().setOkHttpClient(client);
+                  assertSame(application, OkGo.getInstance().getContext());
+                  assertSame(client, OkGo.getInstance().getOkHttpClient());
+              }
+
+              @After public void tearDown() throws Exception {
+                  for (MockWebServer server : servers) server.shutdown();
+                  OkGo.getInstance().cancelAll();
+                  client.dispatcher().executorService().shutdown();
+                  client.dispatcher().executorService().awaitTermination(3, TimeUnit.SECONDS);
+                  client.connectionPool().evictAll();
+              }
+
+              private static final class Events extends StringCallback {
+                  final List<String> events = new CopyOnWriteArrayList<>();
+                  final CountDownLatch done = new CountDownLatch(1);
+                  final AtomicReference<String> body = new AtomicReference<>();
+                  final AtomicReference<Throwable> error = new AtomicReference<>();
+                  final AtomicReference<Boolean> callbacksOnMain = new AtomicReference<>(true);
+
+                  private void record(String event) {
+                      events.add(event);
+                      if (Looper.myLooper() != Looper.getMainLooper()) callbacksOnMain.set(false);
+                  }
+                  @Override public void onStart(com.lzy.okgo.request.base.Request<String, ? extends com.lzy.okgo.request.base.Request> request) {
+                      record("start");
+                  }
+                  @Override public void onSuccess(Response<String> response) {
+                      record("success");
+                      body.set(response.body());
+                  }
+                  @Override public void onCacheSuccess(Response<String> response) {
+                      record("cache");
+                      body.set(response.body());
+                  }
+                  @Override public void onError(Response<String> response) {
+                      record("error");
+                      error.set(response.getException());
+                  }
+                  @Override public void onFinish() {
+                      record("finish");
+                      done.countDown();
+                  }
+              }
+
+              private static void await(Events events) throws Exception {
+                  long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12);
+                  while (events.done.getCount() != 0 && System.nanoTime() < deadline) {
+                      Shadows.shadowOf(Looper.getMainLooper()).idle();
+                      Thread.sleep(10);
+                  }
+                  Shadows.shadowOf(Looper.getMainLooper()).idle();
+                  assertEquals("OkGo callback sequence did not finish: " + events.events, 0L, events.done.getCount());
+              }
+
+              @Test public void singletonAndSynchronousGetUseConfiguredClient() throws Exception {
+                  MockWebServer server = server();
+                  server.enqueue(new MockResponse().setBody("sync-facade-ok"));
+                  okhttp3.Response response = OkGo.<String>get(server.url("/sync").toString())
+                      .client(client).headers("X-Qilin-Facade", "sync-header")
+                      .params("query", "value").execute();
+                  try {
+                      assertEquals("sync-facade-ok", response.body().string());
+                  } finally { response.close(); }
+                  RecordedRequest request = server.takeRequest(3, TimeUnit.SECONDS);
+                  assertNotNull(request);
+                  assertEquals("value", request.getRequestUrl().queryParameter("query"));
+                  assertEquals("sync-header", request.getHeader("X-Qilin-Facade"));
+                  System.out.println("OKGO_FACADE_SINGLETON_SYNC_GET_PASS");
+              }
+
+              @Test public void postParamsAndUiCallbackLifecycle() throws Exception {
+                  MockWebServer server = server();
+                  server.enqueue(new MockResponse().setBody("post-facade-ok"));
+                  Events events = new Events();
+                  OkGo.<String>post(server.url("/post").toString())
+                      .client(client).headers("X-Qilin-Facade", "post-header")
+                      .params("alpha", "beta").execute(events);
+                  await(events);
+                  assertEquals("post-facade-ok", events.body.get());
+                  assertNull(events.error.get());
+                  assertEquals(java.util.Arrays.asList("start", "success", "finish"), events.events);
+                  assertTrue("Callbacks must be delivered on Android main looper", events.callbacksOnMain.get());
+                  RecordedRequest request = server.takeRequest(3, TimeUnit.SECONDS);
+                  assertNotNull(request);
+                  assertEquals("POST", request.getMethod());
+                  assertEquals("post-header", request.getHeader("X-Qilin-Facade"));
+                  assertTrue(request.getBody().readUtf8().contains("alpha=beta"));
+                  System.out.println("OKGO_FACADE_POST_CALLBACK_MAIN_THREAD_PASS");
+              }
+
+              @Test public void cookieJarIsUsedByFacadeRequests() throws Exception {
+                  final List<Cookie> stored = new CopyOnWriteArrayList<>();
+                  CookieJar jar = new CookieJar() {
+                      @Override public void saveFromResponse(HttpUrl url, List<Cookie> cookies) { stored.addAll(cookies); }
+                      @Override public List<Cookie> loadForRequest(HttpUrl url) {
+                          List<Cookie> result = new ArrayList<>();
+                          for (Cookie cookie : stored) if (cookie.matches(url)) result.add(cookie);
+                          return result;
+                      }
+                  };
+                  client = clientBuilder().cookieJar(jar).build();
+                  OkGo.getInstance().setOkHttpClient(client);
+                  MockWebServer server = server();
+                  server.enqueue(new MockResponse().addHeader("Set-Cookie", "qilin_facade=ok; path=/").setBody("set"));
+                  server.enqueue(new MockResponse().setBody("read"));
+                  Events first = new Events();
+                  OkGo.<String>get(server.url("/set").toString()).execute(first);
+                  await(first);
+                  Events second = new Events();
+                  OkGo.<String>get(server.url("/read").toString()).execute(second);
+                  await(second);
+                  server.takeRequest(3, TimeUnit.SECONDS);
+                  RecordedRequest next = server.takeRequest(3, TimeUnit.SECONDS);
+                  assertNotNull(next);
+                  assertTrue(String.valueOf(next.getHeader("Cookie")).contains("qilin_facade=ok"));
+                  System.out.println("OKGO_FACADE_COOKIE_ROUND_TRIP_PASS");
+              }
+
+              @Test public void tagCancellationCancelsFacadeCall() throws Exception {
+                  MockWebServer server = server();
+                  server.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE));
+                  Object tag = "qilin-facade-cancel";
+                  GetRequest<String> request = OkGo.<String>get(server.url("/cancel").toString()).client(client).tag(tag);
+                  Call<String> call = request.adapt();
+                  Events events = new Events();
+                  call.execute(events);
+                  long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                  RecordedRequest received = null;
+                  while (received == null && System.nanoTime() < deadline) {
+                      Shadows.shadowOf(Looper.getMainLooper()).idle();
+                      received = server.takeRequest(20, TimeUnit.MILLISECONDS);
+                  }
+                  assertNotNull("tagged request did not reach server", received);
+                  OkGo.getInstance().cancelTag(tag);
+                  assertTrue("OkGo.cancelTag did not cancel adapter call", call.isCanceled());
+                  client.dispatcher().executorService().awaitTermination(100, TimeUnit.MILLISECONDS);
+                  System.out.println("OKGO_FACADE_TAG_CANCEL_PASS");
+              }
+
+              @Test public void timeoutRetryCountRetriesThroughFacade() throws Exception {
+                  MockWebServer server = server();
+                  server.enqueue(new MockResponse().setHeadersDelay(700, TimeUnit.MILLISECONDS).setBody("late"));
+                  server.enqueue(new MockResponse().setBody("retry-facade-ok"));
+                  client = clientBuilder().readTimeout(180, TimeUnit.MILLISECONDS).build();
+                  OkGo.getInstance().setOkHttpClient(client);
+                  Events events = new Events();
+                  OkGo.<String>get(server.url("/retry").toString()).retryCount(1).execute(events);
+                  await(events);
+                  assertNull(events.error.get());
+                  assertEquals("retry-facade-ok", events.body.get());
+                  assertEquals(2, server.getRequestCount());
+                  System.out.println("OKGO_FACADE_TIMEOUT_RETRY_PASS");
+              }
+
+              @Test public void cachePolicyPersistsAndServesCacheHit() throws Exception {
+                  CacheManager.getInstance().clear();
+                  MockWebServer server = server();
+                  server.enqueue(new MockResponse().setBody("cached-facade-value"));
+                  Events first = new Events();
+                  OkGo.<String>get(server.url("/cache").toString())
+                      .client(client).cacheMode(CacheMode.IF_NONE_CACHE_REQUEST)
+                      .cacheKey("qilin-okgo-facade-cache").cacheTime(-1).execute(first);
+                  await(first);
+                  assertEquals("cached-facade-value", first.body.get());
+                  Events second = new Events();
+                  OkGo.<String>get(server.url("/cache").toString())
+                      .client(client).cacheMode(CacheMode.IF_NONE_CACHE_REQUEST)
+                      .cacheKey("qilin-okgo-facade-cache").cacheTime(-1).execute(second);
+                  await(second);
+                  assertEquals("cached-facade-value", second.body.get());
+                  assertEquals(java.util.Arrays.asList("start", "cache", "finish"), second.events);
+                  assertEquals("cache hit should not issue another network request", 1, server.getRequestCount());
+                  CacheManager.getInstance().clear();
+                  System.out.println("OKGO_FACADE_SQLITE_CACHE_POLICY_PASS");
+              }
+          }
+          JAVA
+          # Remove accidental import alias (Java does not support import aliases).
+          sed -i '/okhttp3.logging.HttpLoggingInterceptor/d' "$RUNNER_TEMP/okgo-facade/src/OkGoFacadeCompatibilityTest.java"
+
+          cat > "$RUNNER_TEMP/okgo-facade.init.gradle" <<'GRADLE'
+          allprojects {
+              if (project.path == ':app') {
+                  tasks.register('verifyOkGoFacadeCompatibility') {
+                      group = 'verification'
+                      description = 'Run the real OkGo 3.0.4 facade under Robolectric against baseline/candidate OkHttp.'
+                      doLast {
+                          def mode = System.getenv('OKGO_PROBE_MODE')
+                          def okhttpVersion = mode == 'candidate' ? '4.12.0' : '3.12.11'
+                          def okioVersion = mode == 'candidate' ? '3.6.0' : '3.3.0'
+
+                          def okgoAar = configurations.detachedConfiguration(
+                              dependencies.create('com.lzy.net:okgo:3.0.4@aar')
+                          )
+                          def okhttpRuntime = configurations.detachedConfiguration(
+                              dependencies.create("com.squareup.okhttp3:okhttp:${okhttpVersion}"),
+                              dependencies.create("com.squareup.okio:okio:${okioVersion}"),
+                              dependencies.create('org.jetbrains.kotlin:kotlin-stdlib:1.9.25')
+                          )
+                          def mockWebServer = configurations.detachedConfiguration(
+                              dependencies.create("com.squareup.okhttp3:mockwebserver:${okhttpVersion}")
+                          )
+                          def robolectricRuntime = configurations.detachedConfiguration(
+                              dependencies.create('org.robolectric:robolectric:4.13.2'),
+                              dependencies.create('junit:junit:4.13.2')
+                          )
+
+                          def aar = okgoAar.singleFile
+                          def outputRoot = layout.buildDirectory.dir("tmp/okgo-facade-${mode}").get().asFile
+                          def extracted = new File(outputRoot, 'okgo')
+                          def classesJar = new File(extracted, 'classes.jar')
+                          def javaOutput = new File(outputRoot, 'classes')
+                          extracted.mkdirs()
+                          javaOutput.mkdirs()
+                          copy {
+                              from zipTree(aar)
+                              include 'classes.jar'
+                              into extracted
+                          }
+                          if (!classesJar.isFile()) throw new GradleException("OkGo AAR did not contain classes.jar: ${aar}")
+
+                          def source = new File(System.getenv('RUNNER_TEMP'), 'okgo-facade/src/OkGoFacadeCompatibilityTest.java')
+                          if (!source.isFile()) throw new GradleException("Missing facade test source: ${source}")
+
+                          def compileClasspath = files(classesJar, okhttpRuntime, mockWebServer, robolectricRuntime, android.bootClasspath)
+                          exec {
+                              executable = new File(System.getProperty('java.home'), 'bin/javac').absolutePath
+                              args '-source', '8', '-target', '8',
+                                   '-classpath', compileClasspath.asPath,
+                                   '-d', javaOutput.absolutePath, source.absolutePath
+                          }
+
+                          println "OkGo artifact: ${aar.name}"
+                          println "Selected runtime: okhttp=${okhttpVersion}, okio=${okioVersion}"
+                          javaexec {
+                              classpath = files(javaOutput, classesJar, okhttpRuntime, mockWebServer, robolectricRuntime)
+                              mainClass = 'org.junit.runner.JUnitCore'
+                              args 'OkGoFacadeCompatibilityTest'
+                              systemProperty 'robolectric.logging', 'stdout'
+                          }
+                          println 'OKGO_FACADE_RUNTIME_SUCCESS'
+                      }
+                  }
+              }
+          }
+          GRADLE
+
+          if [ "$OKGO_PROBE_MODE" = "candidate" ]; then
+            cat > "$RUNNER_TEMP/okgo-facade-candidate.init.gradle" <<'GRADLE'
+          allprojects {
+              configurations.configureEach {
+                  resolutionStrategy.eachDependency { details ->
+                      if (details.requested.group == 'com.squareup.okhttp3' &&
+                          details.requested.name == 'okhttp') details.useVersion('4.12.0')
+                      if (details.requested.group == 'com.squareup.okio' &&
+                          details.requested.name == 'okio') details.useVersion('3.6.0')
+                  }
+              }
+          }
+          GRADLE
+          fi
+
+      - name: Execute OkGo facade integration tests
+        shell: bash
+        env:
+          OKGO_PROBE_MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.mode }}" = "candidate" ]; then
+            ./gradlew :app:verifyOkGoFacadeCompatibility \
+              --init-script "$RUNNER_TEMP/okgo-facade.init.gradle" \
+              --init-script "$RUNNER_TEMP/okgo-facade-candidate.init.gradle" \
+              --no-daemon --console=plain
+          else
+            ./gradlew :app:verifyOkGoFacadeCompatibility \
+              --init-script "$RUNNER_TEMP/okgo-facade.init.gradle" \
+              --no-daemon --console=plain
+          fi
