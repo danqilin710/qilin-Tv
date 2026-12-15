@@ -15,13 +15,27 @@ repositories {
     maven { url "https://maven.aliyun.com/repository/gradle-plugin" }
 }
 
+configurations {
+    // The Java plugin does not put Android AAR classes.jar on compileClasspath.
+    okgoAar
+}
+
 dependencies {
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'com.squareup.okio:okio:3.6.0'
-    implementation('com.lzy.net:okgo:3.0.4') {
-        exclude group: 'com.squareup.okhttp3'
-    }
+    okgoAar('com.lzy.net:okgo:3.0.4@aar')
     testImplementation 'junit:junit:4.13.2'
+}
+
+def okgoClassesJar = layout.buildDirectory.file('aar-libs/okgo-3.0.4-classes.jar')
+
+tasks.register('extractOkGoClasses', Copy) {
+    from {
+        configurations.okgoAar.collect { zipTree(it) }
+    }
+    include 'classes.jar'
+    into layout.buildDirectory.dir('aar-libs')
+    rename 'classes.jar', 'okgo-3.0.4-classes.jar'
 }
 
 sourceSets {
@@ -43,6 +57,12 @@ sourceSets {
             include 'compat/**'
         }
     }
+}
+
+sourceSets.main.compileClasspath += files(okgoClassesJar)
+
+tasks.named('compileJava') {
+    dependsOn tasks.named('extractOkGoClasses')
 }
 
 java {
