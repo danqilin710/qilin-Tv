@@ -92,13 +92,14 @@ jobs:
                           def kotlinCompiler = configurations.detachedConfiguration(
                               dependencies.create('org.jetbrains.kotlin:kotlin-compiler-embeddable:1.9.25')
                           )
+                          def kotlinSourcePaths = (targetKotlinSources + supportKotlinSources).collect { source -> source.absolutePath }
                           javaexec {
                               classpath = kotlinCompiler
                               mainClass = 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler'
                               args '-no-stdlib', '-no-reflect', '-jvm-target', '1.8',
                                    '-classpath', cp + File.pathSeparator + javaOutput.absolutePath,
                                    '-d', kotlinOutput.absolutePath
-                              args (targetKotlinSources + supportKotlinSources).collect { it.absolutePath }
+                              args kotlinSourcePaths
                           }
 
                           println 'FOUR_FILE_COMPILE_SUCCESS'
