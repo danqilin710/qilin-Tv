@@ -220,6 +220,34 @@ public class DnsOverHttpsRuntimeTest {
         }
     }
 
+
+    @Test
+    public void malformedDnsPayloadFallsBackToSystemDnsAndClosesBody() throws Exception {
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", DnsOverHttps.DNS_MESSAGE.toString())
+                .setBody(new Buffer().write(new byte[] {0, 1, 2, 3})));
+
+        List<InetAddress> result = newBuilder(false).build().lookup("malformed.example.com");
+
+        assertEquals("203.0.113.7", result.get(0).getHostAddress());
+        assertTrue("malformed DNS response body must be closed", responseBodyClosed.get());
+    }
+
+    @Test
+    public void oversizedDnsPayloadFallsBackToSystemDnsAndClosesBody() throws Exception {
+        byte[] oversized = new byte[DnsOverHttps.MAX_RESPONSE_SIZE + 1];
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", DnsOverHttps.DNS_MESSAGE.toString())
+                .setBody(new Buffer().write(oversized)));
+
+        List<InetAddress> result = newBuilder(false).build().lookup("oversized.example.com");
+
+        assertEquals("203.0.113.7", result.get(0).getHostAddress());
+        assertTrue("oversized DNS response body must be closed", responseBodyClosed.get());
+    }
+
     private DnsOverHttps.Builder newBuilder(boolean includeIpv6) {
         return newBuilder(includeIpv6, 10000, null);
     }
