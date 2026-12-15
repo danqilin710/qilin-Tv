@@ -25,7 +25,7 @@ jobs:
           java-version: '17'
 
       - name: Normalize Gradle wrapper line endings
-        run: sed -i 's/\\r$//' ./gradlew
+        run: sed -i 's/\r$//' ./gradlew
 
       - name: Create runner-local Android SDK configuration
         shell: bash
