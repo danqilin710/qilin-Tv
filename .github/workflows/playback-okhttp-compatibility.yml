@@ -52,12 +52,11 @@ jobs:
               if (project.path == ':app') {
                   tasks.register('compileOnlyOkHttpCompatFourFiles') {
                       group = 'verification'
-                      description = 'Compile only OkHttpResponseCompat.java and the three redirect Glide Kotlin fetchers.'
+                      description = 'Compile four OkHttp compatibility targets with their unchanged local Kotlin type dependencies.'
                       doLast {
-                          def variant = 'universalGenericNormalDebug'
-                          def compileClasspath = configurations.getByName(variant + 'CompileClasspath')
-                          def androidJar = android.bootClasspath
-                          def fullClasspath = files(compileClasspath, androidJar)
+                          def kotlinTask = tasks.getByName('compileUniversalGenericNormalDebugKotlin')
+                          def compileLibraries = kotlinTask.libraries
+                          def fullClasspath = files(compileLibraries, android.bootClasspath)
                           def cp = fullClasspath.asPath
 
                           def outputRoot = layout.buildDirectory.dir('tmp/okhttp-four-file-compat').get().asFile
@@ -67,17 +66,25 @@ jobs:
                           kotlinOutput.mkdirs()
 
                           def javaSource = file('src/main/java/com/aminography/redirectglide/OkHttpResponseCompat.java')
-                          def kotlinSources = [
+                          def targetKotlinSources = [
                               file('src/main/java/com/aminography/redirectglide/OkHttpApiCallUrlFetcher.kt'),
                               file('src/main/java/com/aminography/redirectglide/OkHttpRedirectUrlFetcher.kt'),
                               file('src/main/java/com/aminography/redirectglide/OkHttpStreamFetcher.kt')
                           ]
-                          ([javaSource] + kotlinSources).each {
-                              if (!it.isFile()) throw new GradleException("Missing target source: " + it)
+                          // These three unchanged local types are required to type-check the target files.
+                          // BaseApiCallGlideUrl references DEFAULT_MAX_REDIRECT from OkHttpRedirectUrlFetcher,
+                          // so they are compiled together as support sources, not modified targets.
+                          def supportKotlinSources = [
+                              file('src/main/java/com/aminography/redirectglide/BaseApiCallGlideUrl.kt'),
+                              file('src/main/java/com/aminography/redirectglide/RedirectGlideUrl.kt'),
+                              file('src/main/java/com/aminography/redirectglide/RedirectException.kt')
+                          ]
+                          ([javaSource] + targetKotlinSources + supportKotlinSources).each {
+                              if (!it.isFile()) throw new GradleException("Missing compile input: " + it)
                           }
 
                           exec {
-                              executable = org.gradle.internal.jvm.Jvm.current().javacExecutable
+                              executable = new File(System.getProperty('java.home'), 'bin/javac').absolutePath
                               args '-source', '8', '-target', '8', '-classpath', cp,
                                    '-d', javaOutput.absolutePath, javaSource.absolutePath
                           }
@@ -91,12 +98,14 @@ jobs:
                               args '-no-stdlib', '-no-reflect', '-jvm-target', '1.8',
                                    '-classpath', cp + File.pathSeparator + javaOutput.absolutePath,
                                    '-d', kotlinOutput.absolutePath
-                              args kotlinSources.collect { it.absolutePath }
+                              args (targetKotlinSources + supportKotlinSources).collect { it.absolutePath }
                           }
 
-                          println "FOUR_FILE_COMPILE_SUCCESS mode=${System.getProperty('okhttp.compat.mode', 'unspecified')}"
-                          println "Java source: ${javaSource}"
-                          kotlinSources.each { println "Kotlin source: ${it}" }
+                          println 'FOUR_FILE_COMPILE_SUCCESS'
+                          println "OkHttp compile task classpath source: ${kotlinTask.path}.libraries"
+                          println "Java target: ${javaSource}"
+                          targetKotlinSources.each { println "Kotlin target: ${it}" }
+                          supportKotlinSources.each { println "Unchanged Kotlin support input: ${it}" }
                       }
                   }
               }
@@ -121,18 +130,17 @@ jobs:
           EOF
           fi
 
-      - name: Compile exactly the four target files
+      - name: Compile four target files and required unchanged local types
         shell: bash
         run: |
           set -euo pipefail
-          INIT=("$RUNNER_TEMP/okhttp-four-file.init.gradle")
           if [ "${{ matrix.mode }}" = "candidate" ]; then
             ./gradlew :app:compileOnlyOkHttpCompatFourFiles \
-              --init-script "${INIT[0]}" \
+              --init-script "$RUNNER_TEMP/okhttp-four-file.init.gradle" \
               --init-script "$RUNNER_TEMP/okhttp-candidate.init.gradle" \
               --no-daemon --console=plain
           else
             ./gradlew :app:compileOnlyOkHttpCompatFourFiles \
-              --init-script "${INIT[0]}" \
+              --init-script "$RUNNER_TEMP/okhttp-four-file.init.gradle" \
               --no-daemon --console=plain
           fi
