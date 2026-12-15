@@ -2,18 +2,36 @@ plugins {
     id 'java'
 }
 
-repositories {
-    google()
-    mavenCentral()
-}
+repositories { google(); mavenCentral() }
 
 dependencies {
-    implementation('com.squareup.okhttp3:okhttp:4.12.0')
-    implementation('com.squareup.okio:okio:3.6.0')
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'com.squareup.okio:okio:3.6.0'
     implementation('com.lzy.net:okgo:3.0.4') {
         exclude group: 'com.squareup.okhttp3'
     }
     testImplementation 'junit:junit:4.13.2'
+}
+
+sourceSets {
+    main {
+        java {
+            srcDirs = ['src/main/java', '../app/src/main/java']
+            include 'android/**'
+            include 'androidx/**'
+            include 'org/jetbrains/annotations/**'
+            include 'com/github/catvod/net/SSLCompat.java'
+            include 'com/github/tvbox/osc/base/App.java'
+            include 'com/github/tvbox/osc/util/net/DnsHostObserver.java'
+            include 'com/github/tvbox/osc/util/net/PublicNetworkDns.java'
+            include 'com/github/tvbox/osc/util/urlhttp/internal/BrotliSource.java'
+            include 'com/github/tvbox/osc/util/urlhttp/BrotliInterceptor.java'
+            include 'okhttp3/dnsoverhttps/BootstrapDns.java'
+            include 'okhttp3/dnsoverhttps/DnsRecordCodec.java'
+            include 'okhttp3/dnsoverhttps/DnsOverHttps.java'
+            include 'compat/**'
+        }
+    }
 }
 
 java {
@@ -21,6 +39,4 @@ java {
     targetCompatibility = JavaVersion.VERSION_1_8
 }
 
-tasks.withType(JavaCompile).configureEach {
-    options.encoding = 'UTF-8'
-}
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
