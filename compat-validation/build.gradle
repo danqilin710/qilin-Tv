@@ -29,6 +29,7 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     testImplementation "com.squareup.okhttp3:mockwebserver:${okhttpVersion}"
     testImplementation 'org.robolectric:robolectric:4.14.1'
+    testRuntimeOnly 'org.robolectric:android-all:9-robolectric-4913185-2'
 }
 
 def okgoClassesJar = layout.buildDirectory.file('aar-libs/okgo-3.0.4-classes.jar')
