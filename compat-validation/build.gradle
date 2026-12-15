@@ -6,8 +6,6 @@ repositories {
     google()
     mavenCentral()
     maven { url "https://jitpack.io" }
-
-    // Keep the same Aliyun repositories used by the main project as fallbacks.
     maven { url "https://maven.aliyun.com/repository/public" }
     maven { url "https://maven.aliyun.com/repository/central" }
     maven { url "https://maven.aliyun.com/repository/google" }
@@ -15,16 +13,22 @@ repositories {
     maven { url "https://maven.aliyun.com/repository/gradle-plugin" }
 }
 
+def okhttpVersion = providers.gradleProperty('okhttpVersion').getOrElse('4.12.0')
+def okioVersion = providers.gradleProperty('okioVersion').getOrElse('3.6.0')
+
 configurations {
-    // The Java plugin does not put Android AAR classes.jar on compileClasspath.
     okgoAar
 }
 
 dependencies {
-    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
-    implementation 'com.squareup.okio:okio:3.6.0'
+    implementation "com.squareup.okhttp3:okhttp:${okhttpVersion}"
+    implementation "com.squareup.okio:okio:${okioVersion}"
     okgoAar('com.lzy.net:okgo:3.0.4@aar')
+    runtimeOnly files(layout.buildDirectory.file('aar-libs/okgo-3.0.4-classes.jar'))
+
     testImplementation 'junit:junit:4.13.2'
+    testImplementation "com.squareup.okhttp3:mockwebserver:${okhttpVersion}"
+    testImplementation 'org.robolectric:robolectric:4.13.2'
 }
 
 def okgoClassesJar = layout.buildDirectory.file('aar-libs/okgo-3.0.4-classes.jar')
@@ -63,6 +67,10 @@ sourceSets {
 sourceSets.main.compileClasspath += files(okgoClassesJar)
 
 tasks.named('compileJava') {
+    dependsOn tasks.named('extractOkGoClasses')
+}
+
+tasks.named('test') {
     dependsOn tasks.named('extractOkGoClasses')
 }
 
