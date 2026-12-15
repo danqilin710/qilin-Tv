@@ -69,6 +69,9 @@ jobs:
                               candidate: [
                                   dependencies.create('com.squareup.okhttp3:okhttp:4.12.0'),
                                   dependencies.create('com.squareup.okio:okio:3.6.0')
+                              ],
+                              testlibs: [
+                                  dependencies.create('junit:junit:4.13.2')
                               ]
                           ]
                           specs.each { mode, deps ->
@@ -91,6 +94,72 @@ jobs:
           }
           GRADLE
           ./gradlew --no-daemon -I "$RUNNER_TEMP/dns.init.gradle" :app:resolveDnsPslArtifacts
+
+      - name: Run actual PublicNetworkDns fallback tests against both OkHttp versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/dns-work/fallback-src/com/github/catvod/net"
+          mkdir -p "$RUNNER_TEMP/dns-work/fallback-src/com/lzy/okgo/https"
+          mkdir -p "$RUNNER_TEMP/dns-work/fallback-src/okhttp3/dnsoverhttps"
+          cat > "$RUNNER_TEMP/dns-work/fallback-src/com/github/catvod/net/SSLCompat.java" <<'JAVA'
+          package com.github.catvod.net;
+          import java.net.*;
+          import javax.net.ssl.*;
+          import java.io.IOException;
+          public final class SSLCompat extends SSLSocketFactory {
+            private final SSLSocketFactory delegate = (SSLSocketFactory) SSLSocketFactory.getDefault();
+            public static final X509TrustManager TM = new X509TrustManager() {
+              public java.security.cert.X509Certificate[] getAcceptedIssuers() { return new java.security.cert.X509Certificate[0]; }
+              public void checkClientTrusted(java.security.cert.X509Certificate[] c, String a) {}
+              public void checkServerTrusted(java.security.cert.X509Certificate[] c, String a) {}
+            };
+            public String[] getDefaultCipherSuites() { return delegate.getDefaultCipherSuites(); }
+            public String[] getSupportedCipherSuites() { return delegate.getSupportedCipherSuites(); }
+            public Socket createSocket(Socket s, String h, int p, boolean a) throws IOException { return delegate.createSocket(s,h,p,a); }
+            public Socket createSocket(String h, int p) throws IOException { return delegate.createSocket(h,p); }
+            public Socket createSocket(String h, int p, InetAddress l, int lp) throws IOException { return delegate.createSocket(h,p,l,lp); }
+            public Socket createSocket(InetAddress h, int p) throws IOException { return delegate.createSocket(h,p); }
+            public Socket createSocket(InetAddress h, int p, InetAddress l, int lp) throws IOException { return delegate.createSocket(h,p,l,lp); }
+          }
+          JAVA
+          cat > "$RUNNER_TEMP/dns-work/fallback-src/com/lzy/okgo/https/HttpsUtils.java" <<'JAVA'
+          package com.lzy.okgo.https;
+          public final class HttpsUtils {
+            public static final javax.net.ssl.HostnameVerifier UnSafeHostnameVerifier = (host, session) -> true;
+          }
+          JAVA
+          cat > "$RUNNER_TEMP/dns-work/fallback-src/okhttp3/dnsoverhttps/DnsOverHttps.java" <<'JAVA'
+          package okhttp3.dnsoverhttps;
+          import java.net.*;
+          import java.util.*;
+          import okhttp3.*;
+          public final class DnsOverHttps {
+            public List<InetAddress> lookup(String host) throws UnknownHostException { return Dns.SYSTEM.lookup(host); }
+            public static final class Builder {
+              public Builder client(OkHttpClient c) { return this; }
+              public Builder url(HttpUrl u) { return this; }
+              public Builder bootstrapDnsHosts(InetAddress... a) { return this; }
+              public Builder includeIPv6(boolean b) { return this; }
+              public DnsOverHttps build() { return new DnsOverHttps(); }
+            }
+          }
+          JAVA
+          for mode in baseline candidate; do
+            jars="$RUNNER_TEMP/dns-artifacts/$mode"
+            cp="$jars/*:$RUNNER_TEMP/dns-artifacts/testlibs/*"
+            out="$RUNNER_TEMP/dns-work/fallback-$mode"
+            mkdir -p "$out"
+            javac --release 11 -cp "$cp" -d "$out" \
+              "$RUNNER_TEMP/dns-work/fallback-src/com/github/catvod/net/SSLCompat.java" \
+              "$RUNNER_TEMP/dns-work/fallback-src/com/lzy/okgo/https/HttpsUtils.java" \
+              "$RUNNER_TEMP/dns-work/fallback-src/okhttp3/dnsoverhttps/DnsOverHttps.java" \
+              app/src/main/java/com/github/tvbox/osc/util/net/PublicNetworkDns.java \
+              app/src/main/java/com/github/tvbox/osc/util/net/FakeIpFallbackInterceptor.java \
+              app/src/test/java/com/github/tvbox/osc/util/net/PublicNetworkDnsTest.java
+            java -cp "$out:$cp" org.junit.runner.JUnitCore com.github.tvbox.osc.util.net.PublicNetworkDnsTest
+            echo "PUBLIC_NETWORK_DNS_FALLBACK_TESTS_PASS_$mode"
+          done
 
       - name: Extract configured source hosts and DNS provider hosts
         shell: bash
