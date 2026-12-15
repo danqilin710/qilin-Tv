@@ -42,7 +42,7 @@ public final class DnsHostObserver {
         String host = hostname.trim().toLowerCase(Locale.ROOT);
         if (host.isEmpty() || host.length() > 253 || host.indexOf('/') >= 0
                 || host.indexOf('?') >= 0 || host.indexOf('@') >= 0
-                || host.indexOf('\\n') >= 0 || host.indexOf('\\r') >= 0) return;
+                || host.indexOf('\n') >= 0 || host.indexOf('\r') >= 0) return;
         if (SEEN.size() >= MAX_HOSTS || !SEEN.add(host)) return;
 
         WRITER.execute(() -> append(host));
