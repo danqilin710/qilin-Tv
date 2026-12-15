@@ -19,6 +19,7 @@ def okioVersion = providers.gradleProperty('okioVersion').getOrElse('3.6.0')
 
 configurations {
     okgoAar
+    monitorAar
 }
 
 dependencies {
@@ -30,12 +31,13 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     testImplementation "com.squareup.okhttp3:mockwebserver:${okhttpVersion}"
     testImplementation 'org.robolectric:robolectric:4.14.1'
-    // Robolectric's Android test environment calls InstrumentationRegistry at runtime.
-    testImplementation 'androidx.test:monitor:1.7.2'
+    // Resolve the AndroidX Test AAR separately; this project uses the Java plugin, not the Android plugin.
+    monitorAar('androidx.test:monitor:1.7.2@aar')
     testRuntimeOnly 'org.robolectric:android-all:9-robolectric-4913185-2'
 }
 
 def okgoClassesJar = layout.buildDirectory.file('aar-libs/okgo-3.0.4-classes.jar')
+def monitorClassesJar = layout.buildDirectory.file('aar-libs/androidx-test-monitor-1.7.2-classes.jar')
 
 tasks.register('extractOkGoClasses', Copy) {
     from {
@@ -68,9 +70,18 @@ sourceSets {
     }
 }
 
+tasks.register('extractAndroidXTestMonitor', Copy) {
+    from {
+        configurations.monitorAar.collect { zipTree(it) }
+    }
+    include 'classes.jar'
+    into layout.buildDirectory.dir('aar-libs')
+    rename 'classes.jar', 'androidx-test-monitor-1.7.2-classes.jar'
+}
+
 sourceSets.main.compileClasspath += files(okgoClassesJar)
-sourceSets.test.compileClasspath += files(okgoClassesJar)
-sourceSets.test.runtimeClasspath += files(okgoClassesJar)
+sourceSets.test.compileClasspath += files(okgoClassesJar, monitorClassesJar)
+sourceSets.test.runtimeClasspath += files(okgoClassesJar, monitorClassesJar)
 
 tasks.named('compileJava') {
     dependsOn tasks.named('extractOkGoClasses')
@@ -78,10 +89,12 @@ tasks.named('compileJava') {
 
 tasks.named('compileTestJava') {
     dependsOn tasks.named('extractOkGoClasses')
+    dependsOn tasks.named('extractAndroidXTestMonitor')
 }
 
 tasks.named('test') {
     dependsOn tasks.named('extractOkGoClasses')
+    dependsOn tasks.named('extractAndroidXTestMonitor')
 }
 
 java {
