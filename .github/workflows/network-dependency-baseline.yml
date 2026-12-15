@@ -25,55 +25,43 @@ jobs:
           java-version: '17'
 
       - name: Normalize Gradle wrapper line endings
-        run: sed -i 's/\r$//' ./gradlew
+        run: sed -i 's/\\r$//' ./gradlew
 
       - name: Create runner-local Android SDK configuration
         shell: bash
         run: |
           set -euo pipefail
           test -n "${ANDROID_HOME:-}" || { echo "ANDROID_HOME is not set on this runner"; exit 1; }
-          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+          printf 'sdk.dir=%s\\n' "$ANDROID_HOME" > local.properties
           echo "Created runner-local local.properties (not committed or uploaded)."
 
-      - name: Resolve all app dependency configurations
-        shell: bash
-        run: |
-          set -o pipefail
-          bash ./gradlew :app:dependencies --console=plain --no-daemon --stacktrace | tee dependency-tree.txt
-
-      - name: Capture focused dependency insight
-        shell: bash
-        run: |
-          set -o pipefail
-          {
-            echo "=== Resolvable configurations containing RuntimeClasspath ==="
-            bash ./gradlew :app:tasks --all --console=plain --no-daemon | grep -i -E 'dependencies|dependencyInsight' || true
-            echo
-            echo "=== OkHttp / Okio / OkGo occurrences in resolved dependency report ==="
-            grep -n -i -E 'okhttp|okio|okgo|brotli|publicsuffix|public-suffix' dependency-tree.txt || true
-          } | tee dependency-focus.txt
-
-      - name: Capture targeted release runtime dependency insight
+      - name: Inspect only the selected release runtime dependencies
         shell: bash
         run: |
           set -euo pipefail
           CONFIG="arm64GenericNormalReleaseRuntimeClasspath"
-          {
-            echo "=== Configuration: $CONFIG ==="
-            for DEP in okhttp okio okgo; do
-              echo
-              echo "=== dependencyInsight: $DEP ==="
-              bash ./gradlew :app:dependencyInsight --configuration "$CONFIG" --dependency "$DEP" --console=plain --no-daemon
-            done
-          } | tee dependency-insight-release.txt
+          REPORT="dependency-insight-release.txt"
 
-      - name: Upload dependency reports
+          {
+            echo "=== Target configuration: $CONFIG ==="
+            echo "=== Only requested modules: OkHttp, Okio, OkGo ==="
+          } | tee "$REPORT"
+
+          for DEP in okhttp okio okgo; do
+            echo | tee -a "$REPORT"
+            echo "=== dependencyInsight: $DEP ===" | tee -a "$REPORT"
+            bash ./gradlew :app:dependencyInsight \
+              --configuration "$CONFIG" \
+              --dependency "$DEP" \
+              --console=plain \
+              --no-daemon \
+              --stacktrace 2>&1 | tee -a "$REPORT"
+          done
+
+      - name: Upload targeted dependency report
         uses: actions/upload-artifact@v4
         with:
-          name: network-dependency-baseline
-          path: |
-            dependency-tree.txt
-            dependency-focus.txt
-            dependency-insight-release.txt
+          name: network-dependency-insight
+          path: dependency-insight-release.txt
           if-no-files-found: error
           retention-days: 14
