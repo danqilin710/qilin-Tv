@@ -44,3 +44,8 @@ jobs:
           bash ./gradlew :app:testArm64GenericNormalDebugUnitTest \
             --no-daemon --stacktrace --console=plain
 
+      - name: Run isolated Public Suffix List compatibility fixtures
+        run: |
+          bash ./gradlew :app:testArm64GenericNormalDebugUnitTest \
+            --tests okhttp3.dnsoverhttps.PublicSuffixDatabaseCompatibilityTest \
+            --no-daemon --stacktrace --console=plain
