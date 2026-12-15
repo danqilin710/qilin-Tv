@@ -1,0 +1,56 @@
+name: Network dependency baseline (read-only)
+
+on:
+  push:
+    branches:
+      - experiment/network-dependency-stability-2026-12-15
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-report:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout experiment branch
+        uses: actions/checkout@v4
+        with:
+          ref: experiment/network-dependency-stability-2026-12-15
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
+
+      - name: Resolve all app dependency configurations
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew :app:dependencies --console=plain --no-daemon | tee dependency-tree.txt
+
+      - name: Capture focused dependency insight
+        shell: bash
+        run: |
+          set -o pipefail
+          {
+            echo "=== Resolvable configurations containing RuntimeClasspath ==="
+            ./gradlew :app:resolvableConfigurations --console=plain --no-daemon || true
+            echo
+            echo "=== OkHttp / Okio / OkGo occurrences in resolved dependency report ==="
+            grep -n -i -E 'okhttp|okio|okgo|brotli|publicsuffix|public-suffix' dependency-tree.txt || true
+          } | tee dependency-focus.txt
+
+      - name: Upload dependency reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: network-dependency-baseline
+          path: |
+            dependency-tree.txt
+            dependency-focus.txt
+          if-no-files-found: error
+          retention-days: 14
