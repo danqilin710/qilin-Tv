@@ -102,7 +102,9 @@ public class DnsOverHttpsRuntimeTest {
         List<InetAddress> result = doh.lookup("localhost");
 
         assertFalse("system DNS fallback should return addresses", result.isEmpty());
-        for (InetAddress address : result) {\n            assertTrue("system DNS fallback should resolve localhost", address.isLoopbackAddress());\n        }
+        for (InetAddress address : result) {
+            assertTrue("system DNS fallback should resolve localhost", address.isLoopbackAddress());
+        }
         assertTrue("error response body must be closed", responseBodyClosed.get());
     }
 
