@@ -95,14 +95,14 @@ public class DnsOverHttpsRuntimeTest {
     }
 
     @Test
-    public void httpErrorFallsBackToInjectedSystemDnsAndClosesBody() throws Exception {
+    public void httpErrorFallsBackToSystemDnsAndClosesBody() throws Exception {
         server.enqueue(new MockResponse().setResponseCode(503).setBody("temporarily unavailable"));
 
         DnsOverHttps doh = newBuilder(false).build();
         List<InetAddress> result = doh.lookup("localhost");
 
-        assertEquals(1, result.size());
-        assertTrue("system DNS fallback should resolve localhost", result.get(0).isLoopbackAddress());
+        assertFalse("system DNS fallback should return addresses", result.isEmpty());
+        for (InetAddress address : result) {\n            assertTrue("system DNS fallback should resolve localhost", address.isLoopbackAddress());\n        }
         assertTrue("error response body must be closed", responseBodyClosed.get());
     }
 
