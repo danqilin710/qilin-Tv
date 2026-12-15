@@ -175,7 +175,13 @@ jobs:
               try (URLClassLoader loader = new URLClassLoader(urls, ClassLoader.getPlatformClassLoader());
                    BufferedReader input = Files.newBufferedReader(Paths.get(args[1]), StandardCharsets.UTF_8)) {
                 Class<?> dbClass = Class.forName("okhttp3.internal.publicsuffix.PublicSuffixDatabase", true, loader);
-                Object db = dbClass.getMethod("get").invoke(null);
+                Object db;
+                try {
+                  Method get = dbClass.getMethod("get");
+                  db = get.invoke(null);
+                } catch (NoSuchMethodException noStaticGetter) {
+                  db = dbClass.getDeclaredConstructor().newInstance();
+                }
                 Method method = dbClass.getMethod("getEffectiveTldPlusOne", String.class);
                 String host;
                 while ((host = input.readLine()) != null) {
