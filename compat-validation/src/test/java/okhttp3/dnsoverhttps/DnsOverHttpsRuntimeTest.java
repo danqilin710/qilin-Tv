@@ -204,7 +204,7 @@ public class DnsOverHttpsRuntimeTest {
     }
 
     @Test
-    public void cacheOnly504IsClosedBeforeNetworkFallback() throws Exception {
+    public void cacheOnlyMiss504FallsBackToNetwork() throws Exception {
         server.enqueue(dnsResponse(1, new byte[] {(byte) 192, 0, 2, 33}));
         File cacheDirectory = Files.createTempDirectory("doh-cache-miss").toFile();
         Cache cache = new Cache(cacheDirectory, 1024 * 1024);
