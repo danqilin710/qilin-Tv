@@ -69,6 +69,7 @@ jobs:
           import java.util.concurrent.atomic.AtomicReference;
           import okhttp3.mockwebserver.MockResponse;
           import okhttp3.mockwebserver.MockWebServer;
+          import okhttp3.mockwebserver.SocketPolicy;
           import java.io.IOException;
           import java.util.concurrent.CopyOnWriteArrayList;
           import java.util.logging.Handler;
@@ -237,22 +238,29 @@ jobs:
 
               private static void testCancellation() throws Exception {
                   MockWebServer server = new MockWebServer();
-                  server.enqueue(new MockResponse().setBody("delayed-body").setBodyDelay(5, TimeUnit.SECONDS));
+                  server.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE));
                   server.start();
+                  OkHttpClient client = new OkHttpClient.Builder().addInterceptor(bodyLogger("Qilin.OkGo.CancelProbe")).build();
                   try {
                       final CountDownLatch failed = new CountDownLatch(1);
                       final AtomicReference<IOException> failure = new AtomicReference<>();
-                      OkHttpClient client = new OkHttpClient.Builder().addInterceptor(bodyLogger("Qilin.OkGo.CancelProbe")).build();
                       Call call = client.newCall(new Request.Builder().url(server.url("/cancel")).build());
                       call.enqueue(new Callback() {
                           @Override public void onFailure(Call c, IOException e) { failure.set(e); failed.countDown(); }
                           @Override public void onResponse(Call c, Response response) throws IOException { response.close(); failed.countDown(); }
                       });
-                      server.takeRequest(3, TimeUnit.SECONDS);
+                      RecordedRequest request = server.takeRequest(3, TimeUnit.SECONDS);
+                      require(request != null, "cancel request did not reach MockWebServer");
                       call.cancel();
                       require(failed.await(3, TimeUnit.SECONDS), "cancel did not complete callback");
                       require(failure.get() != null, "cancel unexpectedly delivered a successful response");
-                  } finally { server.shutdown(); }
+                  } finally {
+                      client.dispatcher().executorService().shutdown();
+                      require(client.dispatcher().executorService().awaitTermination(3, TimeUnit.SECONDS),
+                          "client dispatcher did not terminate after cancellation");
+                      client.connectionPool().evictAll();
+                      server.shutdown();
+                  }
                   System.out.println("OKGO_CALL_CANCEL_PASS");
               }
 
