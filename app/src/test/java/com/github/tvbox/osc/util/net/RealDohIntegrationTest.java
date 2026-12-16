@@ -71,13 +71,13 @@ public class RealDohIntegrationTest {
     }
 
     @Test
-    public void invalidIpLiteralTlsIdentityIsRejected() throws Exception {
-        // Mirrors the old IP-literal endpoint pattern, but deliberately keeps
-        // OkHttp's normal certificate-chain and hostname verification enabled.
-        DnsOverHttps insecureIdentity = doh("https://" + ALI_IP + "/dns-query", ALI_IP, 2500);
+    public void mismatchedHostnameTlsIdentityIsRejected() throws Exception {
+        // A deliberately unrelated hostname is bootstrapped to the real Ali DNS IP.
+        // The server certificate must not be accepted for this hostname.
+        DnsOverHttps mismatchedIdentity = doh("https://not-the-doh-host.invalid/dns-query", ALI_IP, 2500);
         try {
-            insecureIdentity.lookup("example.com");
-            fail("TLS hostname verification unexpectedly accepted an IP-literal URL");
+            mismatchedIdentity.lookup("example.com");
+            fail("TLS hostname verification unexpectedly accepted an unrelated hostname");
         } catch (IOException expected) {
             // Expected: the endpoint certificate is not valid for the IP literal.
         }
@@ -114,7 +114,7 @@ public class RealDohIntegrationTest {
     @Test
     public void primaryTlsFailureFallsBackToRealBackupDoh() throws Exception {
         Dns systemFakeIp = host -> Collections.singletonList(InetAddress.getByName("198.18.0.7"));
-        DnsOverHttps badPrimary = doh("https://" + ALI_IP + "/dns-query", ALI_IP, 2500);
+        DnsOverHttps badPrimary = doh("https://not-the-doh-host.invalid/dns-query", ALI_IP, 2500);
         DnsOverHttps realBackup = doh(TENCENT_URL, TENCENT_IP, 4000);
 
         PublicNetworkDns dns = new PublicNetworkDns(
