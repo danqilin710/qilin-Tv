@@ -7,6 +7,8 @@ on:
     paths:
       - '.github/workflows/playback-dns-brotli-real-integration.yml'
       - 'app/src/main/java/com/github/tvbox/osc/util/net/PublicNetworkDns.java'
+      - 'app/src/main/java/com/github/tvbox/osc/util/net/FakeIpFallbackInterceptor.java'
+      - 'app/src/test/java/com/github/tvbox/osc/util/net/PublicNetworkDnsTest.java'
       - 'app/src/main/java/com/github/tvbox/osc/util/urlhttp/BrotliInterceptor.java'
       - 'app/src/main/java/com/github/tvbox/osc/util/urlhttp/internal/BrotliSource.java'
       - 'app/src/test/java/com/github/tvbox/osc/util/net/RealDohIntegrationTest.java'
@@ -168,9 +170,11 @@ jobs:
             "$work/stubs/androidx/annotation/Nullable.java" \
             "$work/stubs/org/jetbrains/annotations/NotNull.java" \
             app/src/main/java/com/github/tvbox/osc/util/net/PublicNetworkDns.java \
+            app/src/main/java/com/github/tvbox/osc/util/net/FakeIpFallbackInterceptor.java \
             app/src/main/java/com/github/tvbox/osc/util/urlhttp/BrotliInterceptor.java \
             app/src/main/java/com/github/tvbox/osc/util/urlhttp/internal/BrotliSource.java \
             app/src/test/java/com/github/tvbox/osc/util/net/RealDohIntegrationTest.java \
+            app/src/test/java/com/github/tvbox/osc/util/net/PublicNetworkDnsTest.java \
             app/src/test/java/com/github/tvbox/osc/util/net/BrotliIntegrationTest.java
 
           if grep -Fq 'hostnameVerifier(HttpsUtils.UnSafeHostnameVerifier)' app/src/main/java/com/github/tvbox/osc/util/net/PublicNetworkDns.java; then
@@ -205,6 +209,7 @@ jobs:
           jars="$RUNNER_TEMP/protocol-artifacts"
           java -cp "$work/classes:$jars/*:app/libs/dec-0.1.2.jar" org.junit.runner.JUnitCore \
             com.github.tvbox.osc.util.net.RealDohIntegrationTest \
+            com.github.tvbox.osc.util.net.PublicNetworkDnsTest \
             2>&1 | tee -a "$work/evidence.txt"
           echo "REAL_DOH_INTEGRATION=PASS" | tee -a "$work/evidence.txt"
 
