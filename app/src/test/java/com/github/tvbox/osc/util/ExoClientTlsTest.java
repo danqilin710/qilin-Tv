@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.util;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
@@ -29,6 +30,6 @@ public class ExoClientTlsTest {
         assertTrue(client.x509TrustManager().getAcceptedIssuers().length > 0);
         assertSame(OkHostnameVerifier.INSTANCE, client.hostnameVerifier());
         assertSame(processDefault, HttpsURLConnection.getDefaultSSLSocketFactory());
-        assertSame(OkGoHelper.getConnectionSpec(), client.connectionSpecs());
+        assertEquals(OkGoHelper.getConnectionSpec(), client.connectionSpecs());
     }
 }
