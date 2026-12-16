@@ -1,0 +1,30 @@
+name: TLS Legacy Reference Audit
+
+on:
+  push:
+    branches:
+      - experiment/okhttp4-followup-2026-12-16
+    paths:
+      - '.github/workflows/tls-reference-audit.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reference-audit:
+    name: Scan all tracked production and test sources
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout isolated TLS branch
+        uses: actions/checkout@v4
+      - name: Scan all tracked files for legacy TLS symbols
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '=== PRODUCTION REFERENCES (app/src/main) ==='
+          git grep -n -E 'SSLCompat|SSLSocketFactoryCompat|trustAllCert|TLSSocketFactory|setDefaultSSLSocketFactory|setDefaultHostnameVerifier' -- app/src/main || true
+          echo '=== TEST REFERENCES (app/src/test) ==='
+          git grep -n -E 'SSLCompat|SSLSocketFactoryCompat|trustAllCert|TLSSocketFactory|setDefaultSSLSocketFactory|setDefaultHostnameVerifier' -- app/src/test || true
+          echo '=== ALL TRACKED REPOSITORY REFERENCES ==='
+          git grep -n -E 'SSLCompat|SSLSocketFactoryCompat|trustAllCert|TLSSocketFactory|setDefaultSSLSocketFactory|setDefaultHostnameVerifier' || true
