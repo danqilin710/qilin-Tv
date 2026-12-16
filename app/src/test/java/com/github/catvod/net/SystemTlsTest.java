@@ -33,8 +33,9 @@ public class SystemTlsTest {
         try {
             configuration.trustManager().checkServerTrusted(new X509Certificate[0], "RSA");
             fail("An empty server certificate chain must not be trusted");
-        } catch (CertificateException expected) {
-            // Expected: the platform trust manager must reject an empty chain.
+        } catch (CertificateException | IllegalArgumentException expected) {
+            // Android/platform trust managers may report an empty chain as either
+            // CertificateException or IllegalArgumentException. Both are rejection.
         }
     }
 }
