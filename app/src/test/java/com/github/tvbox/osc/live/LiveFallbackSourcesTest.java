@@ -10,6 +10,7 @@ import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 public class LiveFallbackSourcesTest {
@@ -54,6 +55,7 @@ public class LiveFallbackSourcesTest {
                 if ("CCTV-1综合".equals(item.getChannelName())) channel = item;
             }
         }
+        assertNotNull(channel);
         assertEquals(Arrays.asList(
                 "http://primary/1.m3u8",
                 "http://fast/1.m3u8",
