@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
-import okhttp3.brotli.BrotliInterceptor;
+import com.github.tvbox.osc.util.urlhttp.BrotliInterceptor;
 import org.junit.Test;
 
 /**
@@ -66,7 +66,7 @@ public class BrotliIntegrationTest {
             peer.start();
 
             OkHttpClient client = new OkHttpClient.Builder()
-                    .addInterceptor(BrotliInterceptor.INSTANCE)
+                    .addInterceptor(new BrotliInterceptor())
                     .callTimeout(5, TimeUnit.SECONDS)
                     .build();
             Request request = new Request.Builder()
