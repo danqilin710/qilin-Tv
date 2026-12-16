@@ -90,6 +90,11 @@ jobs:
               'com.squareup.okio:okio' \
               'com.squareup.okio:okio-jvm' \
               'com.lzy.net:okgo' \
+              'com.squareup.okhttp3:okhttp-dnsoverhttps' \
+              'com.squareup.okhttp3:okhttp-brotli' \
+              'androidx.media3:media3-exoplayer' \
+              'androidx.media3:media3-common' \
+              'androidx.media3:media3-exoplayer-hls' \
               'com.github.anilbeesetti.nextlib:nextlib-media3ext'
             do
               safe_name="$(printf '%s' "$dependency" | tr ':.' '--')"
