@@ -5,9 +5,10 @@ plugins {
 repositories {
     // AndroidX Test artifacts (including androidx.test:monitor) are published here.
     google()
+    // Prefer the mirror for Robolectric runtime artifacts when Maven Central rate-limits CI.
+    maven { url "https://maven.aliyun.com/repository/public" }
     mavenCentral()
     maven { url "https://jitpack.io" }
-    maven { url "https://maven.aliyun.com/repository/public" }
     maven { url "https://maven.aliyun.com/repository/central" }
     maven { url "https://maven.aliyun.com/repository/google" }
     maven { url "https://maven.aliyun.com/repository/releases" }
