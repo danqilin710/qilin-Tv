@@ -43,7 +43,7 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-34"
           echo "sdk.dir=$ANDROID_HOME" > local.properties
-          sed -i 's/\\r$//' ./gradlew
+          sed -i 's/\r$//' ./gradlew
           chmod +x ./gradlew
 
       - name: Run TLS foundation unit tests
