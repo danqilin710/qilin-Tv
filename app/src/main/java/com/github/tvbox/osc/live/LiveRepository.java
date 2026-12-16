@@ -328,6 +328,7 @@ public final class LiveRepository {
             try {
                 body = fetches.get(i).get(FALLBACK_DOWNLOAD_TIMEOUT_MS + 1500L, TimeUnit.MILLISECONDS);
             } catch (InterruptedException e) {
+                fetches.get(i).cancel(true);
                 Thread.currentThread().interrupt();
                 LOG.e("Live fallback fetch interrupted: " + source.id);
             } catch (Throwable e) {
@@ -386,7 +387,7 @@ public final class LiveRepository {
             String body = response.body().string();
             return LiveSourceParser.parse(body).isEmpty() ? null : body;
         } catch (Throwable th) {
-            LOG.e("Download config live failed: " + th.getMessage());
+            LOG.e("Download live list failed: " + th.getMessage());
             return null;
         }
     }

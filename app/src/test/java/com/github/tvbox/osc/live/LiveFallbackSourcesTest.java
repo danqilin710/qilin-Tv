@@ -44,9 +44,15 @@ public class LiveFallbackSourcesTest {
     public void externalFallbackLinesDoNotPreemptExistingLines() {
         List<LiveSourceParser.Entry> entries = new ArrayList<>();
         entries.addAll(LiveSourceParser.parse("央视,#genre#\nCCTV-1,http://primary/1.m3u8\n"));
-        entries.addAll(LiveSourceParser.parse("央视,#genre#\nCCTV-1,http://fast/1.m3u8\n"));
-        entries.addAll(LiveSourceParser.parse("央视,#genre#\nCCTV-1,http://v2/1.m3u8\n"));
-        entries.addAll(LiveSourceParser.parse("央视,#genre#\nCCTV-1,http://backup/1.m3u8\n"));
+        String[] fallbackUrls = {
+                "http://fast/1.m3u8",
+                "http://v2/1.m3u8",
+                "http://backup/1.m3u8"
+        };
+        for (int i = 0; i < LiveFallbackSources.ORDERED.size(); i++) {
+            entries.addAll(LiveSourceParser.parse(
+                    "央视,#genre#\nCCTV-1," + fallbackUrls[i] + "\n"));
+        }
 
         List<LiveChannelGroup> groups = LiveGroupNormalizer.build(entries, "线路%d");
         LiveChannelItem channel = null;
