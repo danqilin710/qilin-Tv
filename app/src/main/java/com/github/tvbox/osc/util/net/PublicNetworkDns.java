@@ -1,7 +1,8 @@
 package com.github.tvbox.osc.util.net;
 
-import com.github.catvod.net.SSLCompat;
-import com.lzy.okgo.https.HttpsUtils;
+import com.github.catvod.net.SystemTls;
+
+import java.security.GeneralSecurityException;
 
 import java.net.Inet4Address;
 import java.net.InetAddress;
@@ -43,8 +44,8 @@ public final class PublicNetworkDns implements Dns {
     private static final int MAX_CACHE_ENTRIES = 512;
     private static final int DOH_TIMEOUT_MS = 1800;
 
-    private static final String ALI_DOH_URL = "https://223.5.5.5/dns-query";
-    private static final String TENCENT_DOH_URL = "https://1.12.12.12/dns-query";
+    private static final String ALI_DOH_URL = "https://dns.alidns.com/dns-query";
+    private static final String TENCENT_DOH_URL = "https://doh.pub/dns-query";
 
     private static final class CacheEntry {
         final List<InetAddress> addresses;
@@ -98,9 +99,11 @@ public final class PublicNetworkDns implements Dns {
                 .writeTimeout(DOH_TIMEOUT_MS, TimeUnit.MILLISECONDS)
                 .retryOnConnectionFailure(false);
         try {
-            b.sslSocketFactory(new SSLCompat(), SSLCompat.TM);
-            b.hostnameVerifier(HttpsUtils.UnSafeHostnameVerifier);
-        } catch (Throwable ignored) {
+            SystemTls.Configuration tls = SystemTls.create();
+            b.sslSocketFactory(tls.socketFactory(), tls.trustManager());
+        } catch (GeneralSecurityException ignored) {
+            // Keep OkHttp's platform-default TLS configuration if explicit setup fails.
+            // Never fall back to a permissive trust manager or hostname verifier.
         }
         OkHttpClient dohClient = b.build();
         DohResolver ali = buildIpBootstrapDoh(dohClient, ALI_DOH_URL, "223.5.5.5");
