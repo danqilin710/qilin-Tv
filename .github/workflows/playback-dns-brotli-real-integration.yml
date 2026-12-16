@@ -1,0 +1,172 @@
+name: Playback DNS and Brotli Real Integration
+
+on:
+  push:
+    branches:
+      - experiment/okhttp4-followup-2026-12-16
+    paths:
+      - '.github/workflows/playback-dns-brotli-real-integration.yml'
+      - 'app/src/main/java/com/github/tvbox/osc/util/net/PublicNetworkDns.java'
+      - 'app/src/test/java/com/github/tvbox/osc/util/net/RealDohIntegrationTest.java'
+      - 'app/src/test/java/com/github/tvbox/osc/util/net/BrotliIntegrationTest.java'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: playback-dns-brotli-real-integration-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  real-dns-and-brotli:
+    name: Real DoH TLS, fallback, timeout and Brotli decoding
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout isolated follow-up branch
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Prepare Android SDK for Gradle project configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-34"
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          sed -i 's/\r$//' ./gradlew
+          chmod +x ./gradlew
+
+      - name: Resolve isolated protocol test artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/protocol.init.gradle" <<'GRADLE'
+          allprojects {
+              if (project.path == ':app') {
+                  tasks.register('resolveDnsBrotliIntegrationArtifacts') {
+                      doLast {
+                          def deps = [
+                              dependencies.create('com.squareup.okhttp3:okhttp:4.12.0'),
+                              dependencies.create('com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0'),
+                              dependencies.create('com.squareup.okhttp3:okhttp-brotli:4.12.0'),
+                              dependencies.create('com.squareup.okio:okio:3.6.0'),
+                              dependencies.create('org.brotli:enc:0.1.2'),
+                              dependencies.create('org.brotli:dec:0.1.2'),
+                              dependencies.create('junit:junit:4.13.2')
+                          ]
+                          def cfg = configurations.detachedConfiguration(*deps)
+                          cfg.transitive = true
+                          def out = new File(System.getenv('RUNNER_TEMP'), 'protocol-artifacts')
+                          out.mkdirs()
+                          cfg.resolvedConfiguration.resolvedArtifacts.each { artifact ->
+                              if (artifact.file.name.endsWith('.jar')) {
+                                  copy { from artifact.file; into out }
+                                  println("PROTOCOL_ARTIFACT=" + artifact.moduleVersion.id + ":" + artifact.file.name)
+                              }
+                          }
+                          if (fileTree(out).files.empty) {
+                              throw new GradleException('No protocol integration test jars were resolved')
+                          }
+                      }
+                  }
+              }
+          }
+          GRADLE
+          ./gradlew --no-daemon -I "$RUNNER_TEMP/protocol.init.gradle" :app:resolveDnsBrotliIntegrationArtifacts
+
+      - name: Build isolated test harness without changing app dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/protocol-work"
+          jars="$RUNNER_TEMP/protocol-artifacts"
+          mkdir -p "$work/stubs/com/github/catvod/net"
+          mkdir -p "$work/stubs/com/lzy/okgo/https"
+          mkdir -p "$work/stubs/com/github/tvbox/osc/util/net"
+          mkdir -p "$work/classes"
+
+          cat > "$work/stubs/com/github/catvod/net/SSLCompat.java" <<'JAVA'
+          package com.github.catvod.net;
+          import java.net.*;
+          import javax.net.ssl.*;
+          import java.io.IOException;
+          public final class SSLCompat extends SSLSocketFactory {
+            private final SSLSocketFactory delegate = (SSLSocketFactory) SSLSocketFactory.getDefault();
+            public static final X509TrustManager TM = new X509TrustManager() {
+              public java.security.cert.X509Certificate[] getAcceptedIssuers() { return new java.security.cert.X509Certificate[0]; }
+              public void checkClientTrusted(java.security.cert.X509Certificate[] c, String a) {}
+              public void checkServerTrusted(java.security.cert.X509Certificate[] c, String a) {}
+            };
+            public String[] getDefaultCipherSuites() { return delegate.getDefaultCipherSuites(); }
+            public String[] getSupportedCipherSuites() { return delegate.getSupportedCipherSuites(); }
+            public Socket createSocket(Socket s, String h, int p, boolean a) throws IOException { return delegate.createSocket(s,h,p,a); }
+            public Socket createSocket(String h, int p) throws IOException { return delegate.createSocket(h,p); }
+            public Socket createSocket(String h, int p, InetAddress l, int lp) throws IOException { return delegate.createSocket(h,p,l,lp); }
+            public Socket createSocket(InetAddress h, int p) throws IOException { return delegate.createSocket(h,p); }
+            public Socket createSocket(InetAddress h, int p, InetAddress l, int lp) throws IOException { return delegate.createSocket(h,p,l,lp); }
+          }
+          JAVA
+
+          cat > "$work/stubs/com/lzy/okgo/https/HttpsUtils.java" <<'JAVA'
+          package com.lzy.okgo.https;
+          public final class HttpsUtils {
+            public static final javax.net.ssl.HostnameVerifier UnSafeHostnameVerifier = (host, session) -> true;
+          }
+          JAVA
+
+          cat > "$work/stubs/com/github/tvbox/osc/util/net/DnsHostObserver.java" <<'JAVA'
+          package com.github.tvbox.osc.util.net;
+          public final class DnsHostObserver {
+            private DnsHostObserver() {}
+            public static void record(String hostname) {}
+          }
+          JAVA
+
+          cp="$jars/*"
+          javac --release 11 -cp "$cp" -d "$work/classes" \
+            "$work/stubs/com/github/catvod/net/SSLCompat.java" \
+            "$work/stubs/com/lzy/okgo/https/HttpsUtils.java" \
+            "$work/stubs/com/github/tvbox/osc/util/net/DnsHostObserver.java" \
+            app/src/main/java/com/github/tvbox/osc/util/net/PublicNetworkDns.java \
+            app/src/test/java/com/github/tvbox/osc/util/net/RealDohIntegrationTest.java \
+            app/src/test/java/com/github/tvbox/osc/util/net/BrotliIntegrationTest.java
+
+          echo "ISOLATED_TEST_COMPILE=PASS" | tee "$work/evidence.txt"
+
+      - name: Run real DoH integration tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/protocol-work"
+          jars="$RUNNER_TEMP/protocol-artifacts"
+          java -cp "$work/classes:$jars/*" org.junit.runner.JUnitCore \
+            com.github.tvbox.osc.util.net.RealDohIntegrationTest \
+            2>&1 | tee -a "$work/evidence.txt"
+          echo "REAL_DOH_INTEGRATION=PASS" | tee -a "$work/evidence.txt"
+
+      - name: Run Brotli integration tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/protocol-work"
+          jars="$RUNNER_TEMP/protocol-artifacts"
+          java -cp "$work/classes:$jars/*" org.junit.runner.JUnitCore \
+            com.github.tvbox.osc.util.net.BrotliIntegrationTest \
+            2>&1 | tee -a "$work/evidence.txt"
+          echo "BROTLI_INTEGRATION=PASS" | tee -a "$work/evidence.txt"
+
+      - name: Upload DNS and Brotli integration evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qilintv-dns-brotli-real-integration
+          path: ${{ runner.temp }}/protocol-work/evidence.txt
+          if-no-files-found: warn
+          retention-days: 14
