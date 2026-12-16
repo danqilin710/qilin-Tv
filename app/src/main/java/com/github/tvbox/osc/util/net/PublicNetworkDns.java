@@ -23,6 +23,7 @@ import okhttp3.dnsoverhttps.DnsOverHttps;
 
 /**
  * 避开旁路由透明代理 FakeIP（198.18.0.0/15）的按需公共 DoH 解析器。
+ * TLS transport uses the platform trust store and OkHttp's default hostname verification.
  *
  * <p>普通宽带用户（系统 DNS 返回公网 IP）0 额外请求；仅当系统 DNS 返回结果全部命中 198.18.0.0/15 时，
  * 按需通过阿里（223.5.5.5）/ 腾讯（1.12.12.12）直连 IP Bootstrap DoH 获取真实国内 CDN 地址；
