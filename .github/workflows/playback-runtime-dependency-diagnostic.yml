@@ -4,8 +4,16 @@ on:
   push:
     branches:
       - test/playback-buffer-optimization
+      - experiment/okhttp4-followup-2026-12-16
     paths:
+      - '.github/workflows/playback-runtime-dependency-diagnostic.yml'
       - 'docs/diagnostics/playback-runtime-dependency-probe.txt'
+      - 'app/build.gradle'
+      - 'build.gradle'
+      - 'settings.gradle'
+      - 'gradle/**'
+      - 'app/libs/**'
+  workflow_dispatch:
 
 permissions:
   contents: read
