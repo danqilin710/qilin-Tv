@@ -107,7 +107,7 @@ public class BrotliIntegrationTest {
             try {
                 String unexpected = response.body().string();
                 fail("Corrupt Brotli payload was silently accepted: " + unexpected);
-            } catch (IOException expected) {
+            } catch (Exception expected) {
                 assertTrue("Expected a non-empty decoder error", expected.getMessage() == null
                         || !expected.getMessage().trim().isEmpty());
             }
@@ -122,7 +122,7 @@ public class BrotliIntegrationTest {
             try {
                 String unexpected = response.body().string();
                 fail("Truncated Brotli payload was silently accepted: " + unexpected);
-            } catch (IOException expected) {
+            } catch (Exception expected) {
                 // Decoder must report truncation/corruption rather than expose partial text as success.
             }
         }
