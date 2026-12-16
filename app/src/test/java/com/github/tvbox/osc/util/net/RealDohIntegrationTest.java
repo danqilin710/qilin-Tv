@@ -11,6 +11,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.util.Collections;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -60,6 +61,13 @@ public class RealDohIntegrationTest {
         }
     }
 
+    private static boolean hasTimeoutCause(Throwable error) {
+        for (Throwable current = error; current != null; current = current.getCause()) {
+            if (current instanceof SocketTimeoutException) return true;
+        }
+        return false;
+    }
+
     @Test
     public void realAliDohUsesValidHostnameTlsAndReturnsAddresses() throws Exception {
         assertPublicAnswers(doh(ALI_URL, ALI_IP, 4000).lookup("example.com"));
@@ -105,6 +113,7 @@ public class RealDohIntegrationTest {
                 fail("Expected TLS handshake/read timeout");
             } catch (IOException expected) {
                 long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+                assertTrue("Expected a socket timeout, got: " + expected, hasTimeoutCause(expected));
                 assertTrue("Timeout exceeded configured bound: " + elapsedMs + "ms", elapsedMs < 3000);
                 assertTrue("Local TLS peer was not reached", accepted.await(1, TimeUnit.SECONDS));
             }
@@ -117,29 +126,47 @@ public class RealDohIntegrationTest {
         DnsOverHttps badPrimary = doh("https://not-the-doh-host.invalid/dns-query", ALI_IP, 2500);
         DnsOverHttps realBackup = doh(TENCENT_URL, TENCENT_IP, 4000);
 
+        AtomicInteger primaryCalls = new AtomicInteger();
+        AtomicInteger backupCalls = new AtomicInteger();
+        PublicNetworkDns.DohResolver primary = host -> {
+            primaryCalls.incrementAndGet();
+            return badPrimary.lookup(host);
+        };
+        PublicNetworkDns.DohResolver backup = host -> {
+            backupCalls.incrementAndGet();
+            return realBackup.lookup(host);
+        };
         PublicNetworkDns dns = new PublicNetworkDns(
-                systemFakeIp,
-                badPrimary::lookup,
-                realBackup::lookup,
-                System::currentTimeMillis
+                systemFakeIp, primary, backup, System::currentTimeMillis
         );
 
         List<InetAddress> result = dns.lookup("example.com");
         assertPublicAnswers(result);
+        assertEquals(1, primaryCalls.get());
+        assertEquals("Real backup DoH was not invoked after primary TLS failure", 1, backupCalls.get());
         assertTrue("Successful backup result was not marked as DoH bypass", dns.wasBypassedRecently("example.com"));
     }
 
     @Test
     public void bothDohFailuresFallBackToSystemDnsResult() throws Exception {
         Dns systemFakeIp = host -> Collections.singletonList(InetAddress.getByName("198.18.0.9"));
-        PublicNetworkDns.DohResolver failing = host -> {
-            throw new SocketTimeoutException("injected endpoint timeout");
+        AtomicInteger primaryCalls = new AtomicInteger();
+        AtomicInteger backupCalls = new AtomicInteger();
+        PublicNetworkDns.DohResolver primary = host -> {
+            primaryCalls.incrementAndGet();
+            throw new SocketTimeoutException("injected primary endpoint timeout");
         };
-        PublicNetworkDns dns = new PublicNetworkDns(systemFakeIp, failing, failing, System::currentTimeMillis);
+        PublicNetworkDns.DohResolver backup = host -> {
+            backupCalls.incrementAndGet();
+            throw new SocketTimeoutException("injected backup endpoint timeout");
+        };
+        PublicNetworkDns dns = new PublicNetworkDns(systemFakeIp, primary, backup, System::currentTimeMillis);
 
         List<InetAddress> result = dns.lookup("example.com");
         assertTrue("System DNS fallback result missing", result != null && result.size() == 1);
         assertTrue("Expected original system FakeIP fallback", PublicNetworkDns.isFakeIp(result.get(0)));
+        assertEquals(1, primaryCalls.get());
+        assertEquals(1, backupCalls.get());
         assertFalse("Failed DoH must not be marked as bypassed", dns.wasBypassedRecently("example.com"));
     }
 }
