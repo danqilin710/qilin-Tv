@@ -9,6 +9,7 @@ on:
       - 'app/src/main/java/com/github/tvbox/osc/util/net/PublicNetworkDns.java'
       - 'app/src/test/java/com/github/tvbox/osc/util/net/RealDohIntegrationTest.java'
       - 'app/src/test/java/com/github/tvbox/osc/util/net/BrotliIntegrationTest.java'
+      - 'app/libs/dec-0.1.2.jar'
   workflow_dispatch:
 
 permissions:
@@ -146,6 +147,60 @@ jobs:
             app/src/test/java/com/github/tvbox/osc/util/net/BrotliIntegrationTest.java
 
           echo "ISOLATED_TEST_COMPILE=PASS" | tee "$work/evidence.txt"
+
+      - name: Audit production wiring without changing runtime behavior
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/protocol-work"
+          mkdir -p "$work"
+          dns_source="app/src/main/java/com/github/tvbox/osc/util/net/PublicNetworkDns.java"
+          if grep -q 'hostnameVerifier(HttpsUtils.UnSafeHostnameVerifier)' "$dns_source"; then
+            echo "PRODUCTION_DOH_TLS_HOSTNAME_VERIFICATION=WARNING_UNSAFE_VERIFIER_CONFIGURED" | tee -a "$work/evidence.txt"
+          else
+            echo "PRODUCTION_DOH_TLS_HOSTNAME_VERIFICATION=NO_UNSAFE_VERIFIER_MATCH" | tee -a "$work/evidence.txt"
+          fi
+          if grep -R -n -E 'BrotliInterceptor|BrotliInputStream|Content-Encoding.*br' app/src/main/java app/build.gradle >/dev/null 2>&1; then
+            echo "PRODUCTION_BROTLI_HTTP_WIRING=SOURCE_MATCH_FOUND_REQUIRES_REVIEW" | tee -a "$work/evidence.txt"
+          else
+            echo "PRODUCTION_BROTLI_HTTP_WIRING=NO_HTTP_DECODER_WIRING_FOUND" | tee -a "$work/evidence.txt"
+          fi
+          if [ -f app/libs/dec-0.1.2.jar ]; then
+            jar tf app/libs/dec-0.1.2.jar | grep -q '^org/brotli/dec/BrotliInputStream.class        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/protocol-work"
+          jars="$RUNNER_TEMP/protocol-artifacts"
+          java -cp "$work/classes:$jars/*" org.junit.runner.JUnitCore \
+            com.github.tvbox.osc.util.net.RealDohIntegrationTest \
+            2>&1 | tee -a "$work/evidence.txt"
+          echo "REAL_DOH_INTEGRATION=PASS" | tee -a "$work/evidence.txt"
+
+      - name: Run Brotli integration tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/protocol-work"
+          jars="$RUNNER_TEMP/protocol-artifacts"
+          java -cp "$work/classes:$jars/*" org.junit.runner.JUnitCore \
+            com.github.tvbox.osc.util.net.BrotliIntegrationTest \
+            2>&1 | tee -a "$work/evidence.txt"
+          echo "BROTLI_INTEGRATION=PASS" | tee -a "$work/evidence.txt"
+
+      - name: Upload DNS and Brotli integration evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qilintv-dns-brotli-real-integration
+          path: ${{ runner.temp }}/protocol-work/evidence.txt
+          if-no-files-found: warn
+          retention-days: 14
+
+            echo "BUNDLED_BROTLI_DECODER_JAR=ORG_BROTLI_DECODER_PRESENT" | tee -a "$work/evidence.txt"
+            sha256sum app/libs/dec-0.1.2.jar | tee -a "$work/evidence.txt"
+          else
+            echo "BUNDLED_BROTLI_DECODER_JAR=NOT_FOUND" | tee -a "$work/evidence.txt"
+          fi
 
       - name: Run real DoH integration tests
         shell: bash
