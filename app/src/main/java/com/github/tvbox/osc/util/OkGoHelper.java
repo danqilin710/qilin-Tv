@@ -203,22 +203,37 @@ public class OkGoHelper {
                 .writeTimeout(DEFAULT_MILLISECONDS, TimeUnit.MILLISECONDS)
                 .connectTimeout(DEFAULT_MILLISECONDS, TimeUnit.MILLISECONDS)
                 .dns(getEffectiveDns());
-        try {
-            setOkHttpSsl(builder);
-        } catch (Throwable th) {
-            th.printStackTrace();
-        }
-
         HttpHeaders.setUserAgent(OkHttpCompatibility.userAgent());
-        OkHttpClient okHttpClient = builder.build();
-        OkGo.getInstance().setOkHttpClient(okHttpClient);
-
-        defaultClient = okHttpClient;
-        builder.followRedirects(false);
-        builder.followSslRedirects(false);
-        noRedirectClient = builder.build();
+        OkGoClientPair clients = buildOkGoClients(builder);
+        OkGo.getInstance().setOkHttpClient(clients.defaultClient);
+        defaultClient = clients.defaultClient;
+        noRedirectClient = clients.noRedirectClient;
 
         initExoOkHttpClient();        
+    }
+
+    /**
+     * Builds the two OkGo clients from one system-trust TLS configuration.
+     * Exo keeps its separate legacy setup until TLS-4.
+     */
+    static OkGoClientPair buildOkGoClients(OkHttpClient.Builder builder) {
+        configureSystemTls(builder);
+        OkHttpClient defaultClient = builder.build();
+        OkHttpClient noRedirectClient = defaultClient.newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build();
+        return new OkGoClientPair(defaultClient, noRedirectClient);
+    }
+
+    static final class OkGoClientPair {
+        final OkHttpClient defaultClient;
+        final OkHttpClient noRedirectClient;
+
+        OkGoClientPair(OkHttpClient defaultClient, OkHttpClient noRedirectClient) {
+            this.defaultClient = defaultClient;
+            this.noRedirectClient = noRedirectClient;
+        }
     }
 
     /**
