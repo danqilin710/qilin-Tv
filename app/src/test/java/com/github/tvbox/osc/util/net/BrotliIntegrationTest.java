@@ -67,7 +67,7 @@ public class BrotliIntegrationTest {
             peer.start();
 
             OkHttpClient client = new OkHttpClient.Builder()
-                    .addInterceptor(new BrotliInterceptor())
+                    .addInterceptor(BrotliInterceptor.INSTANCE)
                     .callTimeout(5, TimeUnit.SECONDS)
                     .build();
             Request request = new Request.Builder()
