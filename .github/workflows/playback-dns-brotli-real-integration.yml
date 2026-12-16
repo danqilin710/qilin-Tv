@@ -7,6 +7,8 @@ on:
     paths:
       - '.github/workflows/playback-dns-brotli-real-integration.yml'
       - 'app/src/main/java/com/github/tvbox/osc/util/net/PublicNetworkDns.java'
+      - 'app/src/main/java/com/github/tvbox/osc/util/urlhttp/BrotliInterceptor.java'
+      - 'app/src/main/java/com/github/tvbox/osc/util/urlhttp/internal/BrotliSource.java'
       - 'app/src/test/java/com/github/tvbox/osc/util/net/RealDohIntegrationTest.java'
       - 'app/src/test/java/com/github/tvbox/osc/util/net/BrotliIntegrationTest.java'
       - 'app/libs/dec-0.1.2.jar'
@@ -64,9 +66,7 @@ jobs:
                           def deps = [
                               dependencies.create('com.squareup.okhttp3:okhttp:4.12.0'),
                               dependencies.create('com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0'),
-                              dependencies.create('com.squareup.okhttp3:okhttp-brotli:4.12.0'),
                               dependencies.create('com.squareup.okio:okio:3.6.0'),
-                              dependencies.create('org.brotli:dec:0.1.2'),
                               dependencies.create('junit:junit:4.13.2')
                           ]
                           def cfg = configurations.detachedConfiguration(*deps)
@@ -98,6 +98,8 @@ jobs:
           mkdir -p "$work/stubs/com/github/catvod/net"
           mkdir -p "$work/stubs/com/lzy/okgo/https"
           mkdir -p "$work/stubs/com/github/tvbox/osc/util/net"
+          mkdir -p "$work/stubs/androidx/annotation"
+          mkdir -p "$work/stubs/org/jetbrains/annotations"
           mkdir -p "$work/classes"
 
           cat > "$work/stubs/com/github/catvod/net/SSLCompat.java" <<'JAVA'
@@ -137,11 +139,34 @@ jobs:
           }
           JAVA
 
-          javac --release 11 -cp "$jars/*" -d "$work/classes" \
+          cat > "$work/stubs/androidx/annotation/NonNull.java" <<'JAVA'
+          package androidx.annotation;
+          @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.CLASS)
+          @java.lang.annotation.Target({java.lang.annotation.ElementType.METHOD, java.lang.annotation.ElementType.PARAMETER, java.lang.annotation.ElementType.FIELD})
+          public @interface NonNull {}
+          JAVA
+
+          cat > "$work/stubs/androidx/annotation/Nullable.java" <<'JAVA'
+          package androidx.annotation;
+          @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.CLASS)
+          @java.lang.annotation.Target({java.lang.annotation.ElementType.METHOD, java.lang.annotation.ElementType.PARAMETER, java.lang.annotation.ElementType.FIELD})
+          public @interface Nullable {}
+          JAVA
+
+          cat > "$work/stubs/org/jetbrains/annotations/NotNull.java" <<'JAVA'
+          package org.jetbrains.annotations;
+          @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.CLASS)
+          @java.lang.annotation.Target({java.lang.annotation.ElementType.METHOD, java.lang.annotation.ElementType.PARAMETER, java.lang.annotation.ElementType.FIELD})
+          public @interface NotNull {}
+          JAVA
+
+          javac --release 11 -cp "$jars/*:app/libs/dec-0.1.2.jar" -d "$work/classes" \
             "$work/stubs/com/github/catvod/net/SSLCompat.java" \
             "$work/stubs/com/lzy/okgo/https/HttpsUtils.java" \
             "$work/stubs/com/github/tvbox/osc/util/net/DnsHostObserver.java" \
             app/src/main/java/com/github/tvbox/osc/util/net/PublicNetworkDns.java \
+            app/src/main/java/com/github/tvbox/osc/util/urlhttp/BrotliInterceptor.java \
+            app/src/main/java/com/github/tvbox/osc/util/urlhttp/internal/BrotliSource.java \
             app/src/test/java/com/github/tvbox/osc/util/net/RealDohIntegrationTest.java \
             app/src/test/java/com/github/tvbox/osc/util/net/BrotliIntegrationTest.java
 
@@ -153,19 +178,17 @@ jobs:
           brotli_matches="$(grep -R -n -F 'BrotliInterceptor' app/src/main/java app/build.gradle || true)"
           if [ -n "$brotli_matches" ]; then
             printf '%s\\n' "$brotli_matches" | tee -a "$work/evidence.txt"
-            echo "PRODUCTION_BROTLI_HTTP_WIRING=SOURCE_MATCH_FOUND_REQUIRES_REVIEW" | tee -a "$work/evidence.txt"
+          fi
+          brotli_calls="$(grep -R -n -F 'new BrotliInterceptor' app/src/main/java app/build.gradle || true)"
+          if [ -n "$brotli_calls" ]; then
+            printf '%s\\n' "$brotli_calls" | tee -a "$work/evidence.txt"
+            echo "PRODUCTION_BROTLI_HTTP_INTERCEPTOR=INSTANTIATION_FOUND_REQUIRES_CHAIN_REVIEW" | tee -a "$work/evidence.txt"
           else
-            echo "PRODUCTION_BROTLI_HTTP_WIRING=NO_HTTP_DECODER_WIRING_FOUND" | tee -a "$work/evidence.txt"
+            echo "PRODUCTION_BROTLI_HTTP_INTERCEPTOR=DECLARED_BUT_NO_DIRECT_INSTANTIATION_FOUND" | tee -a "$work/evidence.txt"
           fi
           if [ -f app/libs/dec-0.1.2.jar ] && jar tf app/libs/dec-0.1.2.jar | grep -Fq 'org/brotli/dec/BrotliInputStream.class'; then
             echo "BUNDLED_BROTLI_DECODER_JAR=ORG_BROTLI_DECODER_PRESENT" | tee -a "$work/evidence.txt"
             sha256sum app/libs/dec-0.1.2.jar | tee -a "$work/evidence.txt"
-            test_dec="$(find "$jars" -maxdepth 1 -name 'dec-0.1.2.jar' -print -quit)"
-            if [ -n "$test_dec" ] && cmp -s app/libs/dec-0.1.2.jar "$test_dec"; then
-              echo "BUNDLED_BROTLI_DECODER_VS_TEST_ARTIFACT=IDENTICAL" | tee -a "$work/evidence.txt"
-            else
-              echo "BUNDLED_BROTLI_DECODER_VS_TEST_ARTIFACT=DIFFERENT_OR_UNAVAILABLE" | tee -a "$work/evidence.txt"
-            fi
           else
             echo "BUNDLED_BROTLI_DECODER_JAR=NOT_CONFIRMED" | tee -a "$work/evidence.txt"
           fi
@@ -177,7 +200,7 @@ jobs:
           set -euo pipefail
           work="$RUNNER_TEMP/protocol-work"
           jars="$RUNNER_TEMP/protocol-artifacts"
-          java -cp "$work/classes:$jars/*" org.junit.runner.JUnitCore \
+          java -cp "$work/classes:$jars/*:app/libs/dec-0.1.2.jar" org.junit.runner.JUnitCore \
             com.github.tvbox.osc.util.net.RealDohIntegrationTest \
             2>&1 | tee -a "$work/evidence.txt"
           echo "REAL_DOH_INTEGRATION=PASS" | tee -a "$work/evidence.txt"
