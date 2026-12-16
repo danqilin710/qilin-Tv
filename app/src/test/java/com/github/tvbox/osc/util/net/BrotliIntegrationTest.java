@@ -7,7 +7,6 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import java.io.BufferedReader;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.InetAddress;
@@ -28,7 +27,7 @@ import org.junit.Test;
  */
 public class BrotliIntegrationTest {
 
-    private static byte[] compress(String value) throws IOException {
+    private static byte[] compress(String value) throws Exception {
         Process encoder = new ProcessBuilder("brotli", "-c").start();
         try (java.io.OutputStream input = encoder.getOutputStream()) {
         input.write(value.getBytes(StandardCharsets.UTF_8));
