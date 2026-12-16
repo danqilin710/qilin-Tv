@@ -17,7 +17,6 @@ public class SystemTlsTest {
 
     @Test
     public void createsPlatformTrustedSocketFactoryAndTrustManager() throws Exception {
-        HttpsURLConnection.setDefaultSSLSocketFactory(HttpsURLConnection.getDefaultSSLSocketFactory());
         SSLSocketFactory processDefaultBefore = HttpsURLConnection.getDefaultSSLSocketFactory();
 
         SystemTls.Configuration configuration = SystemTls.create();
