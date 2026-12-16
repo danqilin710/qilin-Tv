@@ -27,6 +27,7 @@ import com.github.tvbox.osc.util.M3U8;
 import com.github.tvbox.osc.util.MD5;
 import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.VideoParseRuler;
+import com.github.tvbox.osc.util.TrustedSourceRegistry;
 import com.github.tvbox.osc.live.LiveRepository;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
@@ -959,6 +960,8 @@ public class ApiConfig {
                 ijkCodes.get(0).selected(true);
             }
         }
+        // Refresh the trusted-source snapshot only after the complete config has parsed.
+        TrustedSourceRegistry.refresh(App.getInstance(), new ArrayList<>(sourceBeanList.keySet()), configRevision);
     }
 
     public static void putEPGHistory(String url) {
