@@ -17,6 +17,8 @@ import com.orhanobut.hawk.Hawk;
 
 import java.io.File;
 import java.util.List;
+import java.util.Arrays;
+import java.util.Collections;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.Socket;
@@ -108,7 +110,7 @@ public class OkGoHelper {
     public static ArrayList<String> dnsHttpsList = new ArrayList<>();
 
     public static List<ConnectionSpec> getConnectionSpec() {
-        return Util.immutableList(RESTRICTED_TLS, MODERN_TLS, COMPATIBLE_TLS, CLEARTEXT);
+        return Collections.unmodifiableList(Arrays.asList(RESTRICTED_TLS, MODERN_TLS, COMPATIBLE_TLS, CLEARTEXT));
     }
 
 
@@ -208,7 +210,7 @@ public class OkGoHelper {
             th.printStackTrace();
         }
 
-        HttpHeaders.setUserAgent(Version.userAgent());
+        HttpHeaders.setUserAgent(OkHttpCompatibility.userAgent());
         OkHttpClient okHttpClient = builder.build();
         OkGo.getInstance().setOkHttpClient(okHttpClient);
 
