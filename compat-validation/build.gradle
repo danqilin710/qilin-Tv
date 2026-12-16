@@ -53,7 +53,8 @@ tasks.register('extractOkGoClasses', Copy) {
 sourceSets {
     main {
         java {
-            srcDirs = ['src/main/java', '../app/src/main/java']
+            // Keep the compatibility module's local fixtures isolated from the Android app.
+            srcDirs = ['src/main/java']
             include 'android/**'
             include 'androidx/**'
             include 'org/jetbrains/annotations/**'
@@ -63,7 +64,6 @@ sourceSets {
             include 'com/github/tvbox/osc/util/net/DnsHostObserver.java'
             include 'com/github/tvbox/osc/util/net/PublicNetworkDns.java'
             include 'com/github/tvbox/osc/util/urlhttp/BrotliInterceptor.java'
-            include 'com/github/tvbox/osc/util/urlhttp/internal/BrotliSource.java'
             include 'okhttp3/dnsoverhttps/BootstrapDns.java'
             include 'okhttp3/dnsoverhttps/DnsRecordCodec.java'
             include 'okhttp3/dnsoverhttps/DnsOverHttps.java'
@@ -71,7 +71,21 @@ sourceSets {
         }
     }
 
+    // Compile the one real production decoder separately. The plain Java module
+    // must not add the whole Android app source tree to its own compilation.
+    brotliProduction {
+        java {
+            srcDirs = ['../app/src/main/java']
+            include 'com/github/tvbox/osc/util/urlhttp/internal/BrotliSource.java'
+        }
+        compileClasspath += sourceSets.main.compileClasspath
+    }
 }
+
+// BrotliInterceptor is compiled in main and references the production decoder.
+sourceSets.main.compileClasspath += sourceSets.brotliProduction.output
+sourceSets.test.compileClasspath += sourceSets.brotliProduction.output
+sourceSets.test.runtimeClasspath += sourceSets.brotliProduction.output
 
 tasks.register('extractAndroidXTestMonitor', Copy) {
     from {
@@ -88,9 +102,11 @@ sourceSets.test.runtimeClasspath += files(okgoClassesJar, monitorClassesJar)
 
 tasks.named('compileJava') {
     dependsOn tasks.named('extractOkGoClasses')
+    dependsOn tasks.named('compileBrotliProductionJava')
 }
 
 tasks.named('compileTestJava') {
+    dependsOn tasks.named('compileBrotliProductionJava')
     dependsOn tasks.named('extractOkGoClasses')
     dependsOn tasks.named('extractAndroidXTestMonitor')
 }
