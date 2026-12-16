@@ -5,6 +5,7 @@ import static okhttp3.ConnectionSpec.COMPATIBLE_TLS;
 import static okhttp3.ConnectionSpec.MODERN_TLS;
 import static okhttp3.ConnectionSpec.RESTRICTED_TLS;
 import com.github.catvod.net.SSLCompat;
+import com.github.catvod.net.SystemTls;
 import com.github.tvbox.osc.base.App;
 import com.github.tvbox.osc.util.net.FakeIpFallbackInterceptor;
 import com.github.tvbox.osc.util.net.PublicNetworkDns;
@@ -16,6 +17,7 @@ import com.lzy.okgo.model.HttpHeaders;
 import com.orhanobut.hawk.Hawk;
 
 import java.io.File;
+import java.security.GeneralSecurityException;
 import java.util.List;
 import java.util.Arrays;
 import java.util.Collections;
@@ -155,11 +157,10 @@ public class OkGoHelper {
             loggingInterceptor.setColorLevel(Level.OFF);
         }
         builder.addInterceptor(loggingInterceptor);
-        try {
-            setOkHttpSsl(builder);
-        } catch (Throwable th) {
-            th.printStackTrace();
-        }
+        // The user-selectable DoH transport uses the platform trust store.
+        // Do not call setOkHttpSsl(): that legacy helper is reserved for the
+        // not-yet-migrated OkGo and Exo clients in later TLS stages.
+        configureSystemTls(builder);
         builder.connectionSpecs(getConnectionSpec());
         builder.cache(new Cache(new File(App.getInstance().getCacheDir().getAbsolutePath(), "dohcache"), 10 * 1024 * 1024));
         OkHttpClient dohClient = builder.build();
@@ -218,6 +219,21 @@ public class OkGoHelper {
         noRedirectClient = builder.build();
 
         initExoOkHttpClient();        
+    }
+
+    /**
+     * Configures only the user-selectable DoH client with platform certificate trust.
+     * OkHttp's default hostname verifier is intentionally left untouched.
+     */
+    static void configureSystemTls(OkHttpClient.Builder builder) {
+        try {
+            SystemTls.Configuration tls = SystemTls.create();
+            builder.sslSocketFactory(tls.socketFactory(), tls.trustManager());
+        } catch (GeneralSecurityException e) {
+            // A fresh OkHttp builder already uses the platform TLS defaults.
+            // Keep that secure default rather than falling back to permissive TLS.
+            e.printStackTrace();
+        }
     }
 
     private static synchronized void setOkHttpSsl(OkHttpClient.Builder builder) {
