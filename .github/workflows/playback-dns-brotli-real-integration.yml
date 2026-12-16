@@ -150,7 +150,9 @@ jobs:
           else
             echo "PRODUCTION_DOH_TLS_HOSTNAME_VERIFICATION=NO_UNSAFE_VERIFIER_MATCH" | tee -a "$work/evidence.txt"
           fi
-          if grep -R -Fq 'BrotliInterceptor' app/src/main/java app/build.gradle; then
+          brotli_matches="$(grep -R -n -F 'BrotliInterceptor' app/src/main/java app/build.gradle || true)"
+          if [ -n "$brotli_matches" ]; then
+            printf '%s\\n' "$brotli_matches" | tee -a "$work/evidence.txt"
             echo "PRODUCTION_BROTLI_HTTP_WIRING=SOURCE_MATCH_FOUND_REQUIRES_REVIEW" | tee -a "$work/evidence.txt"
           else
             echo "PRODUCTION_BROTLI_HTTP_WIRING=NO_HTTP_DECODER_WIRING_FOUND" | tee -a "$work/evidence.txt"
@@ -158,6 +160,12 @@ jobs:
           if [ -f app/libs/dec-0.1.2.jar ] && jar tf app/libs/dec-0.1.2.jar | grep -Fq 'org/brotli/dec/BrotliInputStream.class'; then
             echo "BUNDLED_BROTLI_DECODER_JAR=ORG_BROTLI_DECODER_PRESENT" | tee -a "$work/evidence.txt"
             sha256sum app/libs/dec-0.1.2.jar | tee -a "$work/evidence.txt"
+            test_dec="$(find "$jars" -maxdepth 1 -name 'dec-0.1.2.jar' -print -quit)"
+            if [ -n "$test_dec" ] && cmp -s app/libs/dec-0.1.2.jar "$test_dec"; then
+              echo "BUNDLED_BROTLI_DECODER_VS_TEST_ARTIFACT=IDENTICAL" | tee -a "$work/evidence.txt"
+            else
+              echo "BUNDLED_BROTLI_DECODER_VS_TEST_ARTIFACT=DIFFERENT_OR_UNAVAILABLE" | tee -a "$work/evidence.txt"
+            fi
           else
             echo "BUNDLED_BROTLI_DECODER_JAR=NOT_CONFIRMED" | tee -a "$work/evidence.txt"
           fi
