@@ -9,6 +9,8 @@ on:
       - 'app/src/main/java/com/github/catvod/net/SystemTls.java'
       - 'app/src/main/java/com/github/tvbox/osc/util/net/PublicNetworkDns.java'
       - 'app/src/main/java/com/github/tvbox/osc/util/OkGoHelper.java'
+      - 'app/src/main/java/com/github/catvod/net/OkHttp.java'
+      - 'app/src/test/java/com/github/catvod/net/CatVodOkHttpTlsTest.java'
       - 'app/src/test/java/com/github/tvbox/osc/util/OkGoHelperDohTlsTest.java'
       - 'app/src/test/java/com/github/tvbox/osc/util/net/SharedHttpClientsTlsTest.java'
       - 'app/src/test/java/com/github/tvbox/osc/util/ExoClientTlsTest.java'

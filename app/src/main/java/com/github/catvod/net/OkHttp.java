@@ -47,7 +47,10 @@ public class OkHttp {
     }
 
     public void setDoh(Doh doh) {
-        OkHttpClient dohClient = new OkHttpClient.Builder().cache(new Cache(Path.doh(), CACHE)).hostnameVerifier(SSLCompat.VERIFIER).sslSocketFactory(new SSLCompat(), SSLCompat.TM).build();
+        OkHttpClient.Builder dohBuilder = new OkHttpClient.Builder()
+                .cache(new Cache(Path.doh(), CACHE));
+        configureSystemTls(dohBuilder);
+        OkHttpClient dohClient = dohBuilder.build();
         dns = doh.getUrl().isEmpty() ? null : new DnsOverHttps.Builder().client(dohClient).url(HttpUrl.get(doh.getUrl())).bootstrapDnsHosts(doh.getHosts()).build();
         client = null;
     }
@@ -131,8 +134,30 @@ public class OkHttp {
     }
 
     private static OkHttpClient.Builder getBuilder() {
-        OkHttpClient.Builder builder = new OkHttpClient.Builder().addInterceptor(new OkhttpInterceptor()).connectTimeout(TIMEOUT, TimeUnit.MILLISECONDS).readTimeout(TIMEOUT, TimeUnit.MILLISECONDS).writeTimeout(TIMEOUT, TimeUnit.MILLISECONDS).dns(dns()).hostnameVerifier(SSLCompat.VERIFIER).sslSocketFactory(new SSLCompat(), SSLCompat.TM);
+        OkHttpClient.Builder builder = new OkHttpClient.Builder()
+                .addInterceptor(new OkhttpInterceptor())
+                .connectTimeout(TIMEOUT, TimeUnit.MILLISECONDS)
+                .readTimeout(TIMEOUT, TimeUnit.MILLISECONDS)
+                .writeTimeout(TIMEOUT, TimeUnit.MILLISECONDS)
+                .dns(dns());
+        configureSystemTls(builder);
         builder.proxySelector(selector());
         return builder;
+    }
+
+    /**
+     * Configures CatVod's independent clients with platform certificate trust.
+     * OkHttp's default hostname verifier remains enabled; no process-wide TLS
+     * defaults are changed.
+     */
+    static void configureSystemTls(OkHttpClient.Builder builder) {
+        try {
+            SystemTls.Configuration tls = SystemTls.create();
+            builder.sslSocketFactory(tls.socketFactory(), tls.trustManager());
+        } catch (java.security.GeneralSecurityException e) {
+            // A fresh OkHttp builder already uses secure platform TLS defaults.
+            // Never fall back to the legacy trust-all SSLCompat implementation.
+            e.printStackTrace();
+        }
     }
 }
