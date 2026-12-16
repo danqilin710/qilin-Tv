@@ -24,9 +24,14 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import okhttp3.Headers;
 import okhttp3.Response;
@@ -58,10 +63,15 @@ public final class LiveRepository {
     public static final String REMOTE_LIVE_CACHE_FILE = "user_result.m3u";
     private static final String CONFIG_CACHE_PREFIX = "live_config_";
     private static final int CONFIG_DOWNLOAD_TIMEOUT_MS = 10_000;
+    private static final int FALLBACK_DOWNLOAD_TIMEOUT_MS = 10_000;
+    private static final long FALLBACK_REFRESH_INTERVAL_MS = 6L * 60L * 60L * 1000L;
 
     private static final LiveRepository INSTANCE = new LiveRepository();
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    // 三份外部补充列表并行获取，避免冷启动时串行等待三个网络超时。
+    private final ExecutorService fallbackExecutor = Executors.newFixedThreadPool(3);
+    private final Set<String> fallbackRefreshInFlight = Collections.synchronizedSet(new HashSet<String>());
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final List<Callback> pending = new ArrayList<>();
     private volatile List<LiveChannelGroup> groups = Collections.emptyList();
@@ -163,6 +173,8 @@ public final class LiveRepository {
         if (inline != null) entries.addAll(parseInlineLives(inline));
         String url = configLiveUrl;
         if (url != null) appendEntries(entries, "config", readConfigLive(url), true);
+        // 三份列表只作为附加线路池追加，排在现有来源之后，不改变当前默认线路优先级。
+        appendExternalFallbacks(entries);
 
         String lineFormat = App.getInstance().getString(R.string.live_line_default_name);
         List<LiveChannelGroup> result = LiveGroupNormalizer.build(entries, lineFormat);
@@ -276,9 +288,99 @@ public final class LiveRepository {
         return content;
     }
 
+    private void appendExternalFallbacks(List<LiveSourceParser.Entry> target) {
+        final long now = System.currentTimeMillis();
+        final List<LiveFallbackSources.Source> missing = new ArrayList<>();
+        final List<Future<String>> fetches = new ArrayList<>();
+        final java.util.Map<String, String> contents = new java.util.HashMap<>();
+
+        // 已有缓存立即参与合并；过期缓存后台刷新，下次进入直播时生效。
+        for (final LiveFallbackSources.Source source : LiveFallbackSources.ORDERED) {
+            final File cache = new File(App.getInstance().getFilesDir(), source.cacheFile);
+            if (cache.isFile() && cache.length() > 0) {
+                try {
+                    String cached = readFile(cache);
+                    if (LiveSourceParser.parse(cached).isEmpty()) {
+                        LOG.e("Live fallback cache invalid: " + source.id);
+                        missing.add(source);
+                        fetches.add(submitFallbackFetch(source));
+                        continue;
+                    }
+                    contents.put(source.id, cached);
+                    if (now - cache.lastModified() >= FALLBACK_REFRESH_INTERVAL_MS) {
+                        scheduleFallbackRefresh(source, cache);
+                    }
+                } catch (IOException e) {
+                    LOG.e("Read live fallback cache failed: " + source.id + ", " + e.getMessage());
+                    missing.add(source);
+                    fetches.add(submitFallbackFetch(source));
+                }
+            } else {
+                missing.add(source);
+                fetches.add(submitFallbackFetch(source));
+            }
+        }
+
+        // 首次安装没有缓存时并行下载；单条失败不会阻断其他列表或内置源。
+        for (int i = 0; i < missing.size(); i++) {
+            LiveFallbackSources.Source source = missing.get(i);
+            String body = null;
+            try {
+                body = fetches.get(i).get(FALLBACK_DOWNLOAD_TIMEOUT_MS + 1500L, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                LOG.e("Live fallback fetch interrupted: " + source.id);
+            } catch (Throwable e) {
+                fetches.get(i).cancel(true);
+                LOG.e("Live fallback fetch failed: " + source.id + ", " + e.getMessage());
+            }
+            if (body != null && !body.isEmpty()) {
+                File cache = new File(App.getInstance().getFilesDir(), source.cacheFile);
+                writeCache(cache, body);
+                contents.put(source.id, body);
+            }
+        }
+
+        // 固定 fast-test -> v2 -> backup 顺序；Normalizer 会把同频道多条地址合并为线路。
+        for (LiveFallbackSources.Source source : LiveFallbackSources.ORDERED) {
+            appendEntries(target, source.id, contents.get(source.id), false);
+        }
+    }
+
+    private Future<String> submitFallbackFetch(final LiveFallbackSources.Source source) {
+        return fallbackExecutor.submit(new Callable<String>() {
+            @Override
+            public String call() {
+                return download(source.url, FALLBACK_DOWNLOAD_TIMEOUT_MS);
+            }
+        });
+    }
+
+    private void scheduleFallbackRefresh(final LiveFallbackSources.Source source, final File cache) {
+        if (!fallbackRefreshInFlight.add(source.id)) return;
+        fallbackExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String fresh = download(source.url, FALLBACK_DOWNLOAD_TIMEOUT_MS);
+                    if (fresh != null && writeCache(cache, fresh)) {
+                        LOG.i("Live fallback cache refreshed: " + source.id);
+                        markStale();
+                    }
+                } finally {
+                    fallbackRefreshInFlight.remove(source.id);
+                }
+            }
+        });
+    }
+
     private String download(String url) {
-        if (!url.startsWith("http")) return null;
-        try (Response response = OkHttp.newCall(OkHttp.client(CONFIG_DOWNLOAD_TIMEOUT_MS), url,
+        return download(url, CONFIG_DOWNLOAD_TIMEOUT_MS);
+    }
+
+    private String download(String url, int timeoutMs) {
+        if (url == null || !url.startsWith("http")) return null;
+        try (Response response = OkHttp.newCall(OkHttp.client(timeoutMs), url,
                 Headers.of("User-Agent", App.DEFAULT_HTTP_UA)).execute()) {
             if (!response.isSuccessful() || response.body() == null) return null;
             String body = response.body().string();
@@ -301,6 +403,7 @@ public final class LiveRepository {
         try {
             if (cache.isFile() && readFile(cache).equals(content)) {
                 temp.delete();
+                cache.setLastModified(System.currentTimeMillis());
                 return false;
             }
         } catch (IOException ignored) {
