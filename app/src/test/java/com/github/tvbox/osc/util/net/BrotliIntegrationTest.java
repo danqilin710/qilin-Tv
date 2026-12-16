@@ -20,7 +20,6 @@ import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.brotli.BrotliInterceptor;
-import org.brotli.enc.BrotliOutputStream;
 import org.junit.Test;
 
 /**
@@ -30,11 +29,17 @@ import org.junit.Test;
 public class BrotliIntegrationTest {
 
     private static byte[] compress(String value) throws IOException {
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        try (BrotliOutputStream brotli = new BrotliOutputStream(output)) {
-            brotli.write(value.getBytes(StandardCharsets.UTF_8));
+        Process encoder = new ProcessBuilder("brotli", "-c").start();
+        try (java.io.OutputStream input = encoder.getOutputStream()) {
+        input.write(value.getBytes(StandardCharsets.UTF_8));
         }
-        return output.toByteArray();
+        byte[] encoded = encoder.getInputStream().readAllBytes();
+        int exit = encoder.waitFor();
+        if (exit != 0) {
+            String error = new String(encoder.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+            throw new IOException("Brotli test encoder failed: " + error);
+        }
+        return encoded;
     }
 
     private static Response fetch(byte[] body, boolean brotliEncoded) throws Exception {
