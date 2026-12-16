@@ -52,7 +52,7 @@ tasks.register('extractOkGoClasses', Copy) {
 sourceSets {
     main {
         java {
-            srcDirs = ['src/main/java', '../app/src/main/java']
+            srcDirs = ['src/main/java']
             include 'android/**'
             include 'androidx/**'
             include 'org/jetbrains/annotations/**'
