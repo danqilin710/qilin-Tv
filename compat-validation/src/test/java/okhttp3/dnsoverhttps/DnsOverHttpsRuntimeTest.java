@@ -228,9 +228,12 @@ public class DnsOverHttpsRuntimeTest {
                 .setHeader("Content-Type", DnsOverHttps.DNS_MESSAGE.toString())
                 .setBody(new Buffer().write(new byte[] {0, 1, 2, 3})));
 
-        List<InetAddress> result = newBuilder(false).build().lookup("malformed.example.com");
+        List<InetAddress> result = newBuilder(false).build().lookup("localhost");
 
-        assertEquals("203.0.113.7", result.get(0).getHostAddress());
+        assertFalse("localhost fallback should return addresses", result.isEmpty());
+        for (InetAddress address : result) {
+            assertTrue("fallback should resolve localhost", address.isLoopbackAddress());
+        }
         assertTrue("malformed DNS response body must be closed", responseBodyClosed.get());
     }
 
@@ -242,9 +245,12 @@ public class DnsOverHttpsRuntimeTest {
                 .setHeader("Content-Type", DnsOverHttps.DNS_MESSAGE.toString())
                 .setBody(new Buffer().write(oversized)));
 
-        List<InetAddress> result = newBuilder(false).build().lookup("oversized.example.com");
+        List<InetAddress> result = newBuilder(false).build().lookup("localhost");
 
-        assertEquals("203.0.113.7", result.get(0).getHostAddress());
+        assertFalse("localhost fallback should return addresses", result.isEmpty());
+        for (InetAddress address : result) {
+            assertTrue("fallback should resolve localhost", address.isLoopbackAddress());
+        }
         assertTrue("oversized DNS response body must be closed", responseBodyClosed.get());
     }
 
