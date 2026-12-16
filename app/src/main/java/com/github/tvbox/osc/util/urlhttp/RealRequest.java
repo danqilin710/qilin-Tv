@@ -9,6 +9,11 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.OutputStreamWriter;
 import java.net.HttpURLConnection;
+import java.security.GeneralSecurityException;
+
+import javax.net.ssl.HttpsURLConnection;
+
+import com.github.catvod.net.SystemTls;
 import java.net.ProtocolException;
 import java.net.URL;
 import java.util.List;
@@ -19,6 +24,26 @@ import java.util.Map;
  */
 
  class RealRequest {
+    private static volatile SystemTls.Configuration systemTlsConfiguration;
+
+    private static SystemTls.Configuration getSystemTlsConfiguration() throws IOException {
+        SystemTls.Configuration configuration = systemTlsConfiguration;
+        if (configuration != null) {
+            return configuration;
+        }
+        synchronized (RealRequest.class) {
+            configuration = systemTlsConfiguration;
+            if (configuration == null) {
+                try {
+                    configuration = SystemTls.create();
+                } catch (GeneralSecurityException e) {
+                    throw new IOException("Unable to initialize platform TLS for HTTPS request", e);
+                }
+                systemTlsConfiguration = configuration;
+            }
+        }
+        return configuration;
+    }
     private static final String BOUNDARY = java.util.UUID.randomUUID().toString();
     private static final String TWO_HYPHENS = "--";
     private static final String LINE_END = "\r\n";
@@ -112,6 +137,12 @@ import java.util.Map;
     private HttpURLConnection getHttpURLConnection(String requestURL,String requestMethod) throws IOException {
         URL url = new URL(requestURL);
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        if (conn instanceof HttpsURLConnection) {
+            // Use a per-connection platform-trust factory. Never inherit a
+            // process-wide factory that may have been installed by legacy code.
+            ((HttpsURLConnection) conn).setSSLSocketFactory(
+                    getSystemTlsConfiguration().socketFactory());
+        }
         conn.setConnectTimeout(10*1000);
         conn.setReadTimeout(15*1000);
         conn.setRequestMethod(requestMethod);
