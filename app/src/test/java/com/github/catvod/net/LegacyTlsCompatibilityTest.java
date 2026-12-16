@@ -1,6 +1,6 @@
 package com.github.catvod.net;
 
-import static org.junit.Assert.assertNotSame;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -24,20 +24,29 @@ public class LegacyTlsCompatibilityTest {
 
     @Test
     public void sslCompatUsesPlatformTrustWithoutChangingGlobalFactory() throws Exception {
-        assertRejectsUntrustedCertificate(new SSLCompat());
+        SSLSocketFactory originalGlobalFactory =
+                HttpsURLConnection.getDefaultSSLSocketFactory();
+        SSLSocketFactory factory = new SSLCompat();
+        assertSame("SSLCompat must not replace process defaults",
+                originalGlobalFactory, HttpsURLConnection.getDefaultSSLSocketFactory());
+        assertRejectsUntrustedCertificate(factory, originalGlobalFactory);
     }
 
     @Test
     public void deprecatedTrustAllCertAliasUsesPlatformTrust() throws Exception {
-        SSLSocketFactoryCompat factory =
-                new SSLSocketFactoryCompat(SSLSocketFactoryCompat.trustAllCert);
-        assertRejectsUntrustedCertificate(factory);
-    }
-
-    private void assertRejectsUntrustedCertificate(SSLSocketFactory factory) throws Exception {
         SSLSocketFactory originalGlobalFactory =
                 HttpsURLConnection.getDefaultSSLSocketFactory();
-        assertNotSame(null, originalGlobalFactory);
+        SSLSocketFactory factory =
+                new SSLSocketFactoryCompat(SSLSocketFactoryCompat.trustAllCert);
+        assertSame("SSLSocketFactoryCompat must not replace process defaults",
+                originalGlobalFactory, HttpsURLConnection.getDefaultSSLSocketFactory());
+        assertRejectsUntrustedCertificate(factory, originalGlobalFactory);
+    }
+
+    private void assertRejectsUntrustedCertificate(
+            SSLSocketFactory factory,
+            SSLSocketFactory originalGlobalFactory) throws Exception {
+        assertNotNull(originalGlobalFactory);
 
         HeldCertificate certificate = new HeldCertificate.Builder()
                 .addSubjectAlternativeName("localhost")
@@ -57,8 +66,9 @@ public class LegacyTlsCompatibilityTest {
                     socket.startHandshake();
                     fail("A self-signed server certificate must be rejected");
                 } catch (SSLHandshakeException expected) {
-                    assertTrue(expected.getMessage() != null
-                            || hasCause(expected, CertificateException.class));
+                    assertTrue("Expected certificate-chain rejection",
+                            hasCause(expected, CertificateException.class)
+                                    || expected.getMessage() != null);
                 }
             }
 
