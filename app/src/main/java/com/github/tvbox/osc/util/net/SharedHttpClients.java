@@ -1,8 +1,9 @@
 package com.github.tvbox.osc.util.net;
 
-import com.github.catvod.net.SSLCompat;
+import com.github.catvod.net.SystemTls;
 import com.github.tvbox.osc.util.OkGoHelper;
-import com.lzy.okgo.https.HttpsUtils;
+
+import java.security.GeneralSecurityException;
 
 import java.util.concurrent.TimeUnit;
 
@@ -43,16 +44,25 @@ public final class SharedHttpClients {
                             .followRedirects(true)
                             .followSslRedirects(true)
                             .retryOnConnectionFailure(false);
-                    try {
-                        builder.sslSocketFactory(new SSLCompat(), SSLCompat.TM);
-                        builder.hostnameVerifier(HttpsUtils.UnSafeHostnameVerifier);
-                    } catch (Throwable ignored) {
-                    }
+                    configureSystemTls(builder);
                     baseClient = builder.build();
                 }
             }
         }
         return baseClient;
+    }
+
+    /**
+     * Applies platform certificate trust while retaining OkHttp's default hostname verifier.
+     * A fresh builder already has secure platform defaults, so failure keeps those defaults.
+     */
+    static void configureSystemTls(OkHttpClient.Builder builder) {
+        try {
+            SystemTls.Configuration tls = SystemTls.create();
+            builder.sslSocketFactory(tls.socketFactory(), tls.trustManager());
+        } catch (GeneralSecurityException e) {
+            e.printStackTrace();
+        }
     }
 
     public static OkHttpClient streamProbeClient() {
