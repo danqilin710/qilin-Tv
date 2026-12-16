@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - experiment/okhttp4-followup-2026-12-16
+      - test/exo-network-diagnostics
     paths:
       - '.github/workflows/tls-foundation-test.yml'
       - 'app/src/main/java/com/github/catvod/net/SystemTls.java'
@@ -13,6 +14,7 @@ on:
       - 'app/src/main/java/com/github/tvbox/osc/util/urlhttp/RealRequest.java'
       - 'app/src/main/java/com/github/tvbox/osc/util/net/PublicNetworkDns.java'
       - 'app/src/main/java/com/github/tvbox/osc/util/OkGoHelper.java'
+      - 'app/src/main/java/com/github/tvbox/osc/util/ExoNetworkEventListener.java'
       - 'app/src/main/java/com/github/catvod/net/OkHttp.java'
       - 'app/src/test/java/com/github/catvod/net/CatVodOkHttpTlsTest.java'
       - 'app/src/test/java/com/github/tvbox/osc/util/urlhttp/RealRequestLegacyGlobalTlsTest.java'
