@@ -101,6 +101,30 @@ public class PublicNetworkDnsTest {
     }
 
     @Test
+    public void primaryAndBackupFailuresFallBackToSystemDnsExactlyOnce() throws Exception {
+        AtomicInteger primaryCalls = new AtomicInteger();
+        AtomicInteger backupCalls = new AtomicInteger();
+        Dns systemDns = host -> Collections.singletonList(InetAddress.getByName("198.18.0.9"));
+        PublicNetworkDns.DohResolver primary = host -> {
+            primaryCalls.incrementAndGet();
+            throw new IOException("injected primary TLS identity failure");
+        };
+        PublicNetworkDns.DohResolver backup = host -> {
+            backupCalls.incrementAndGet();
+            throw new IOException("injected backup TLS identity failure");
+        };
+
+        PublicNetworkDns dns = new PublicNetworkDns(systemDns, primary, backup, System::currentTimeMillis);
+        List<InetAddress> result = dns.lookup("fallback.example");
+
+        assertEquals(1, result.size());
+        assertEquals("198.18.0.9", result.get(0).getHostAddress());
+        assertEquals(1, primaryCalls.get());
+        assertEquals(1, backupCalls.get());
+        assertFalse(dns.wasBypassedRecently("fallback.example"));
+    }
+
+    @Test
     public void invalidDohAnswersFallBackToSystemDnsSafely() throws Exception {
         Dns sysDns = host -> Collections.singletonList(InetAddress.getByName("198.18.0.9"));
         PublicNetworkDns.DohResolver badDoh = host -> Arrays.asList(
