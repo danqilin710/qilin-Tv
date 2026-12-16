@@ -46,6 +46,17 @@ jobs:
       - name: Checkout isolated TLS branch
         uses: actions/checkout@v4
 
+      - name: Audit all tracked legacy TLS references
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '=== PRODUCTION REFERENCES (app/src/main) ==='
+          git grep -n -E 'SSLCompat|SSLSocketFactoryCompat|trustAllCert|TLSSocketFactory|setDefaultSSLSocketFactory|setDefaultHostnameVerifier' -- app/src/main || true
+          echo '=== TEST REFERENCES (app/src/test) ==='
+          git grep -n -E 'SSLCompat|SSLSocketFactoryCompat|trustAllCert|TLSSocketFactory|setDefaultSSLSocketFactory|setDefaultHostnameVerifier' -- app/src/test || true
+          echo '=== ALL TRACKED REPOSITORY REFERENCES ==='
+          git grep -n -E 'SSLCompat|SSLSocketFactoryCompat|trustAllCert|TLSSocketFactory|setDefaultSSLSocketFactory|setDefaultHostnameVerifier' || true
+
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
