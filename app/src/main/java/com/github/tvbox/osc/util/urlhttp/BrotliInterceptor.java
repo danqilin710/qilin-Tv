@@ -57,7 +57,7 @@ public class BrotliInterceptor implements Interceptor {
                 return response.newBuilder()
                         .removeHeader("Content-Encoding")
                         .removeHeader("Content-Length")
-                        .body(RealResponseBody.create(body.contentType(), -1L, Okio.buffer(brotliSource)))
+                        .body(ResponseBody.create(body.contentType(), -1L, Okio.buffer(brotliSource)))
                         .build();
             } else {
                 return response;
