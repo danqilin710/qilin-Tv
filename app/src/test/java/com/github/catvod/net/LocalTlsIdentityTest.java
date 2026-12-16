@@ -48,8 +48,10 @@ public class LocalTlsIdentityTest {
                     // Deliberately retain OkHttp's default hostname verifier.
                     .build();
 
-            Request request = server.url("/identity").newBuilder()
-                    .host("wrong-host.test")
+            Request request = new Request.Builder()
+                    .url(server.url("/identity").newBuilder()
+                            .host("wrong-host.test")
+                            .build())
                     .build();
 
             try (Response ignored = client.newCall(request).execute()) {
