@@ -7,6 +7,9 @@ on:
     paths:
       - '.github/workflows/tls-foundation-test.yml'
       - 'app/src/main/java/com/github/catvod/net/SystemTls.java'
+      - 'app/src/main/java/com/github/catvod/net/SSLCompat.java'
+      - 'app/src/main/java/com/github/tvbox/osc/util/urlhttp/SSLSocketFactoryCompat.java'
+      - 'app/src/test/java/com/github/catvod/net/LegacyTlsCompatibilityTest.java'
       - 'app/src/main/java/com/github/tvbox/osc/util/urlhttp/RealRequest.java'
       - 'app/src/main/java/com/github/tvbox/osc/util/net/PublicNetworkDns.java'
       - 'app/src/main/java/com/github/tvbox/osc/util/OkGoHelper.java'
