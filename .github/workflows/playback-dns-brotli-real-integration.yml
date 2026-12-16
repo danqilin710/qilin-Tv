@@ -164,6 +164,9 @@ jobs:
             "$work/stubs/com/github/catvod/net/SSLCompat.java" \
             "$work/stubs/com/lzy/okgo/https/HttpsUtils.java" \
             "$work/stubs/com/github/tvbox/osc/util/net/DnsHostObserver.java" \
+            "$work/stubs/androidx/annotation/NonNull.java" \
+            "$work/stubs/androidx/annotation/Nullable.java" \
+            "$work/stubs/org/jetbrains/annotations/NotNull.java" \
             app/src/main/java/com/github/tvbox/osc/util/net/PublicNetworkDns.java \
             app/src/main/java/com/github/tvbox/osc/util/urlhttp/BrotliInterceptor.java \
             app/src/main/java/com/github/tvbox/osc/util/urlhttp/internal/BrotliSource.java \
