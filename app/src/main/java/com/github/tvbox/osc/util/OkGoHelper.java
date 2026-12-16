@@ -4,14 +4,12 @@ import static okhttp3.ConnectionSpec.CLEARTEXT;
 import static okhttp3.ConnectionSpec.COMPATIBLE_TLS;
 import static okhttp3.ConnectionSpec.MODERN_TLS;
 import static okhttp3.ConnectionSpec.RESTRICTED_TLS;
-import com.github.catvod.net.SSLCompat;
 import com.github.catvod.net.SystemTls;
 import com.github.tvbox.osc.base.App;
 import com.github.tvbox.osc.util.net.FakeIpFallbackInterceptor;
 import com.github.tvbox.osc.util.net.PublicNetworkDns;
 
 import com.lzy.okgo.OkGo;
-import com.lzy.okgo.https.HttpsUtils;
 import com.lzy.okgo.interceptor.HttpLoggingInterceptor;
 import com.lzy.okgo.model.HttpHeaders;
 import com.orhanobut.hawk.Hawk;
@@ -78,11 +76,7 @@ public class OkGoHelper {
         builder.followSslRedirects(true);
 
 
-        try {
-            setOkHttpSsl(builder);
-        } catch (Throwable th) {
-            th.printStackTrace();
-        }
+        configureExoTls(builder);
         builder.dns(getEffectiveDns());
 
         ExoMediaSourceHelper.getInstance(App.getInstance()).setOkClient(builder.build());
@@ -251,13 +245,17 @@ public class OkGoHelper {
         }
     }
 
-    private static synchronized void setOkHttpSsl(OkHttpClient.Builder builder) {
+    /**
+     * Configures Exo's OkHttp transport with platform certificate trust.
+     * OkHttp's default hostname verifier remains enabled.
+     */
+    static void configureExoTls(OkHttpClient.Builder builder) {
         try {
-            final SSLSocketFactory sslSocketFactory = new SSLCompat();
-            builder.sslSocketFactory(sslSocketFactory, SSLCompat.TM);
-            builder.hostnameVerifier(HttpsUtils.UnSafeHostnameVerifier);
-        } catch (Exception e) {
-            throw new RuntimeException(e);
+            SystemTls.Configuration tls = SystemTls.create();
+            builder.sslSocketFactory(tls.socketFactory(), tls.trustManager());
+        } catch (GeneralSecurityException e) {
+            // A fresh builder already uses platform TLS defaults; never fall back to trust-all.
+            e.printStackTrace();
         }
     }
 
