@@ -60,4 +60,4 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ./gradlew :app:testUniversalGenericNormalDebugUnitTest --no-daemon --console=plain -Dqilin.runExternalDohTests=${{ github.event.inputs.run_external_doh || 'false' }}
+          ./gradlew :app:testUniversalGenericNormalDebugUnitTest --no-daemon --console=plain -Dqilin.runExternalDohTests=${{ github.event_name == 'push' && 'true' || github.event.inputs.run_external_doh || 'false' }}
