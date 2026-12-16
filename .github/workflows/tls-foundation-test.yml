@@ -7,6 +7,7 @@ on:
     paths:
       - '.github/workflows/tls-foundation-test.yml'
       - 'app/src/main/java/com/github/catvod/net/SystemTls.java'
+      - 'app/src/main/java/com/github/tvbox/osc/util/net/PublicNetworkDns.java'
       - 'app/src/test/java/com/github/catvod/net/SystemTlsTest.java'
       - 'app/src/test/java/com/github/catvod/net/LocalTlsIdentityTest.java'
       - 'app/src/test/java/com/github/tvbox/osc/util/net/PublicNetworkDnsTest.java'
