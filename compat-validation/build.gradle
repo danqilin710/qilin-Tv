@@ -61,7 +61,6 @@ sourceSets {
             include 'com/github/tvbox/osc/util/OkHttpCompatibility.java'
             include 'com/github/tvbox/osc/util/net/DnsHostObserver.java'
             include 'com/github/tvbox/osc/util/net/PublicNetworkDns.java'
-            include 'com/github/tvbox/osc/util/urlhttp/internal/BrotliSource.java'
             include 'com/github/tvbox/osc/util/urlhttp/BrotliInterceptor.java'
             include 'okhttp3/dnsoverhttps/BootstrapDns.java'
             include 'okhttp3/dnsoverhttps/DnsRecordCodec.java'
@@ -69,7 +68,21 @@ sourceSets {
             include 'compat/**'
         }
     }
+
+    // Compile only the real production BrotliSource in isolation. Adding the
+    // entire app source root to main would also pull unrelated Android classes
+    // (for example App.java) into this plain-Java compatibility module.
+    brotliProduction {
+        java {
+            srcDirs = ['../app/src/main/java']
+            include 'com/github/tvbox/osc/util/urlhttp/internal/BrotliSource.java'
+        }
+        compileClasspath += sourceSets.main.compileClasspath
+    }
 }
+
+sourceSets.test.compileClasspath += sourceSets.brotliProduction.output
+sourceSets.test.runtimeClasspath += sourceSets.brotliProduction.output
 
 tasks.register('extractAndroidXTestMonitor', Copy) {
     from {
@@ -89,6 +102,7 @@ tasks.named('compileJava') {
 }
 
 tasks.named('compileTestJava') {
+    dependsOn tasks.named('compileBrotliProductionJava')
     dependsOn tasks.named('extractOkGoClasses')
     dependsOn tasks.named('extractAndroidXTestMonitor')
 }
