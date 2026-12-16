@@ -71,6 +71,7 @@ public class OkGoHelper {
         builder.addInterceptor(loggingInterceptor);
         builder.addInterceptor(new FakeIpFallbackInterceptor(getPublicNetworkDns()));
         builder.connectionSpecs(getConnectionSpec());
+        builder.eventListenerFactory(ExoNetworkEventListener.FACTORY);
         builder.retryOnConnectionFailure(true);
         builder.followRedirects(true);
         builder.followSslRedirects(true);
