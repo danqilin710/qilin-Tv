@@ -396,7 +396,7 @@ public class PlayFragment extends BaseLazyFragment {
                 autoRetryCount = 0;
                 compatDowngraded = false;
                 triedCompatModes.clear();
-                play(replay);
+                play(replay, "user_replay");
             }
 
             @Override
@@ -1173,7 +1173,7 @@ public class PlayFragment extends BaseLazyFragment {
         playSwitched = false;
         failoverCandidate = null;
         initPlayerCfg();
-        play(false);
+        play(false, "initial_set_data");
     }
 
     private void initData() {
@@ -1363,7 +1363,7 @@ public class PlayFragment extends BaseLazyFragment {
         mVodInfo.playIndex++;
         mVodInfo.playGroup += mVodInfo.playIndex / mVodInfo.playGroupCount;
         mVodInfo.playIndex = mVodInfo.playIndex %  mVodInfo.playGroupCount;
-        play(false);
+        play(false, "manual_next");
     }
 
     public void playPrevious() {
@@ -1387,7 +1387,7 @@ public class PlayFragment extends BaseLazyFragment {
         }else{
             mVodInfo.playIndex--;
         }
-        play(false);
+        play(false, "manual_previous");
     }
 
     private int autoRetryCount = 0;
@@ -1404,7 +1404,7 @@ public class PlayFragment extends BaseLazyFragment {
         }
         if (autoRetryCount < 1) {
             autoRetryCount++;
-            play(false);
+            play(false, "auto_retry");
             return true;
         }
         autoRetryCount = 0;
@@ -1629,7 +1629,7 @@ public class PlayFragment extends BaseLazyFragment {
             failoverEpisode = mVodInfo.getplayIndex();
             playSwitched = true;
             showSwitchToast("已切换到线路「" + flag.name + "」");
-            play(false);
+            play(false, "auto_next_line");
             return true;
         }
         return false;
@@ -1721,7 +1721,7 @@ public class PlayFragment extends BaseLazyFragment {
             failoverEpisode = mVodInfo.getplayIndex();
             playSwitched = true;
             showSwitchToast("已切换到「" + (sourceBean == null ? c.name : sourceBean.getName()) + "」");
-            play(false);
+            play(false, "auto_switch_site");
             return true;
         }
         return false;
@@ -1773,11 +1773,15 @@ public class PlayFragment extends BaseLazyFragment {
         }
     }
     public void play(boolean reset) {
-    	if (mVodInfo == null) return;
+        play(reset, "unspecified");
+    }
+
+    private void play(boolean reset, String reason) {
+        if (mVodInfo == null) return;
         VodInfo.VodSeries vs = mVodInfo.seriesMap.get(mVodInfo.playFlag).get(mVodInfo.getplayIndex());
         playbackSessionId = PlaybackPerfLog.beginSession();
         playRequestAt = SystemClock.elapsedRealtime();
-        PlaybackPerfLog.eventForSession(playbackSessionId, "play_request", "");
+        PlaybackPerfLog.eventForSession(playbackSessionId, "play_request", "reason=" + reason);
         firstFrameRecorded = false;
         mHandler.removeMessages(MSG_START_WATCHDOG);
         mHandler.removeMessages(MSG_BLACK_SCREEN_CHECK);

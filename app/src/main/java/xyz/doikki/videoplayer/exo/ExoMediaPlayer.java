@@ -4,6 +4,8 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.res.AssetFileDescriptor;
 import android.net.TrafficStats;
+import android.os.Handler;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.Surface;
 import android.view.SurfaceHolder;
@@ -33,6 +35,7 @@ import com.github.tvbox.osc.util.PlaybackPerfLog;
 import com.github.tvbox.osc.util.PlayerHelper;
 import com.orhanobut.hawk.Hawk;
 
+import java.util.ArrayDeque;
 import java.util.Locale;
 import java.util.Map;
 
@@ -63,6 +66,22 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener, A
     private Map<String, String> headers;
     private long lastTotalRxBytes = 0;
     private long lastTimeStamp = 0;
+    private final ArrayDeque<SeekTrace> pendingSeekTraces = new ArrayDeque<>();
+    private long seekSequence = 0;
+
+    private static final class SeekTrace {
+        final long id;
+        final long fromMs;
+        final long targetMs;
+        final long requestedAtMs;
+
+        SeekTrace(long id, long fromMs, long targetMs, long requestedAtMs) {
+            this.id = id;
+            this.fromMs = fromMs;
+            this.targetMs = targetMs;
+            this.requestedAtMs = requestedAtMs;
+        }
+    }
 
     private int retriedTimes = 0;
     /** 点播快速起播：缓冲 1 秒即开播（默认 2.5 秒）；直播保持默认，避免频繁卡顿 */
@@ -234,9 +253,68 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener, A
 
     @Override
     public void seekTo(long time) {
-        if (mMediaPlayer == null)
-            return;
-        mMediaPlayer.seekTo(time);
+        ExoPlayer player = mMediaPlayer;
+        if (player == null) return;
+        long fromMs = player.getCurrentPosition();
+        long requestedAtMs = SystemClock.elapsedRealtime();
+        long seekId = ++seekSequence;
+        SeekTrace trace = new SeekTrace(seekId, fromMs, time, requestedAtMs);
+        synchronized (pendingSeekTraces) {
+            if (pendingSeekTraces.size() >= 16) pendingSeekTraces.removeFirst();
+            pendingSeekTraces.addLast(trace);
+        }
+        PlaybackPerfLog.eventForSession(playbackSessionId, "seek_requested",
+                "seekId=" + seekId + ",fromMs=" + fromMs + ",targetMs=" + time
+                        + ",requestAtMs=" + requestedAtMs);
+        player.seekTo(time);
+    }
+
+    @Override
+    public void onPositionDiscontinuity(@NonNull Player.PositionInfo oldPosition,
+                                        @NonNull Player.PositionInfo newPosition,
+                                        @Player.DiscontinuityReason int reason) {
+        if (reason != Player.DISCONTINUITY_REASON_SEEK) return;
+        SeekTrace trace = null;
+        synchronized (pendingSeekTraces) {
+            if (!pendingSeekTraces.isEmpty()) trace = pendingSeekTraces.removeFirst();
+        }
+        long callbackAtMs = SystemClock.elapsedRealtime();
+        long actualPositionMs = newPosition.positionMs;
+        String correlation = trace == null ? "seekId=unmatched" : "seekId=" + trace.id
+                + ",fromMs=" + trace.fromMs + ",targetMs=" + trace.targetMs
+                + ",requestAtMs=" + trace.requestedAtMs;
+        PlaybackPerfLog.eventForSession(playbackSessionId, "seek_discontinuity",
+                correlation + ",oldPositionMs=" + oldPosition.positionMs
+                        + ",actualPositionMs=" + actualPositionMs
+                        + ",callbackAtMs=" + callbackAtMs
+                        + ",callbackDelayMs=" + (trace == null ? -1 : callbackAtMs - trace.requestedAtMs));
+        ExoPlayer player = mMediaPlayer;
+        if (player == null) return;
+        scheduleSeekRecoverySample(player, trace, actualPositionMs, callbackAtMs, 1200);
+        scheduleSeekRecoverySample(player, trace, actualPositionMs, callbackAtMs, 3000);
+    }
+
+    private void scheduleSeekRecoverySample(ExoPlayer player, SeekTrace trace,
+                                            long callbackPositionMs, long callbackAtMs,
+                                            long sampleAfterMs) {
+        new Handler(player.getApplicationLooper()).postDelayed(() -> {
+            if (mMediaPlayer != player) return;
+            long positionMs = player.getCurrentPosition();
+            long deltaMs = positionMs - callbackPositionMs;
+            int state = player.getPlaybackState();
+            boolean playWhenReady = player.getPlayWhenReady();
+            boolean isPlaying = player.isPlaying();
+            String progress;
+            if (!playWhenReady) progress = "PAUSED";
+            else if (state == Player.STATE_READY && isPlaying && deltaMs >= 250) progress = "ADVANCING";
+            else progress = "NOT_ADVANCING";
+            PlaybackPerfLog.logForSession(playbackSessionId, "seek_recovery_sample",
+                    callbackAtMs, "seekId=" + (trace == null ? "unmatched" : trace.id)
+                            + ",sampleAfterMs=" + sampleAfterMs
+                            + ",positionMs=" + positionMs + ",positionDeltaMs=" + deltaMs
+                            + ",state=" + state + ",playWhenReady=" + playWhenReady
+                            + ",isPlaying=" + isPlaying + ",progress=" + progress);
+        }, sampleAfterMs);
     }
 
     @Override
