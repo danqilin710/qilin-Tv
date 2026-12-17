@@ -3,6 +3,8 @@ package com.github.tvbox.osc.util;
 import android.os.SystemClock;
 import android.util.Log;
 
+import java.util.concurrent.atomic.AtomicLong;
+
 /**
  * Diagnostic-only playback timing log.
  * Emits fixed stage names and numeric outcomes only; never logs URLs, headers,
@@ -11,8 +13,37 @@ import android.util.Log;
 public final class PlaybackPerfLog {
     private static final String TAG = "QILIN_PLAYBACK_PERF";
     private static final boolean ANDROID_RUNTIME = isAndroidRuntime();
+    private static final AtomicLong SESSION_IDS = new AtomicLong();
+    private static volatile String activeSessionId = "";
 
     private PlaybackPerfLog() {
+    }
+
+    /** Starts an in-process opaque playback session; contains no user or content identity. */
+    public static String beginSession() {
+        String id = Long.toString(SESSION_IDS.incrementAndGet());
+        activeSessionId = id;
+        eventForSession(id, "playback_session_start", "");
+        return id;
+    }
+
+    public static String currentSessionId() {
+        return activeSessionId;
+    }
+
+    public static void eventForSession(String sessionId, String stage, String result) {
+        writeLog("session=" + safeSessionId(sessionId) + " stage=" + stage
+                + (result == null || result.isEmpty() ? "" : " result=" + result));
+    }
+
+    public static void logForSession(String sessionId, String stage, long startedAt, String result) {
+        long elapsed = Math.max(0L, elapsedRealtime() - startedAt);
+        writeLog("session=" + safeSessionId(sessionId) + " stage=" + stage + " elapsedMs=" + elapsed
+                + (result == null || result.isEmpty() ? "" : " result=" + result));
+    }
+
+    private static String safeSessionId(String sessionId) {
+        return sessionId == null || sessionId.isEmpty() ? "none" : sessionId;
     }
 
     public static long start() {
