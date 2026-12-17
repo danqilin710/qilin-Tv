@@ -355,6 +355,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener, A
 
     @Override
     public void onPlaybackStateChanged(int playbackState) {
+        PlaybackPerfLog.eventForSession(playbackSessionId, "player_state", "state=" + playbackState);
         if (mPlayerEventListener == null) return;
         if (mIsPreparing) {
             if (playbackState == Player.STATE_READY) {
@@ -380,7 +381,6 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener, A
     }
 
     @Override
-    @Override
     public void onIsLoadingChanged(boolean isLoading) {
         PlaybackPerfLog.eventForSession(playbackSessionId, "player_loading", "loading=" + isLoading);
     }
@@ -393,6 +393,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener, A
                         + ",sinceLastFeedMs=" + elapsedSinceLastFeedMs);
     }
 
+    @Override
     public void onPlayerError(@NonNull PlaybackException error) {
         errorCode = error.errorCode;
         String rootMsg = PlayerHelper.getRootCauseMessage(error);
