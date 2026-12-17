@@ -85,6 +85,12 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
     private long memoryBytesDelivered = 0;
     private long delegateBytesDelivered = 0;
     private boolean sharedFallback = false;
+    private String sessionId = "";
+    private long readCalls;
+    private long totalReadMs;
+    private long maxReadMs;
+    private long slowReadCount;
+    private long firstByteAtMs = -1L;
 
     public WarmMediaDataSource(HttpDataSource delegate, WarmMediaCache cache, PurifyToggle purifyToggle) {
         super(/* isNetwork= */ true);
@@ -116,6 +122,12 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
 
     private long openInternal(String url, boolean isFullRequest, @Nullable DataSpec dataSpec) throws HttpDataSourceException {
         this.requestId = REQUEST_IDS.incrementAndGet();
+        this.sessionId = PlaybackPerfLog.currentSessionId();
+        this.readCalls = 0;
+        this.totalReadMs = 0;
+        this.maxReadMs = 0;
+        this.slowReadCount = 0;
+        this.firstByteAtMs = -1L;
         this.memoryBytesDelivered = 0;
         this.delegateBytesDelivered = 0;
         this.sharedFallback = false;
@@ -145,7 +157,7 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
                 this.responseCode = 200;
                 this.responseHeaders = contentTypeHeader(warmed.contentType);
                 this.opened = true;
-                PlaybackPerfLog.event("data_source_open", "request=" + requestId + ",mode=MEMORY,origin=warm_cache,bytes=" + payload.length);
+                PlaybackPerfLog.eventForSession(sessionId, "data_source_open", "request=" + requestId + ",mode=MEMORY,origin=warm_cache,bytes=" + payload.length);
                 if (dataSpec != null) transferStarted(dataSpec);
                 return payload.length;
             }
@@ -162,7 +174,7 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
                     this.responseCode = 200;
                     this.responseHeaders = contentTypeHeader(flow.getContentType());
                     this.opened = true;
-                    PlaybackPerfLog.event("data_source_open", "request=" + requestId + ",mode=SHARED,readyBytes=" + flow.getTotalWritten());
+                    PlaybackPerfLog.eventForSession(sessionId, "data_source_open", "request=" + requestId + ",mode=SHARED,readyBytes=" + flow.getTotalWritten());
                     if (dataSpec != null) transferStarted(dataSpec);
                     return flow.getContentLength() > 0 ? flow.getContentLength() : C.LENGTH_UNSET;
                 }
@@ -171,7 +183,7 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
 
         // 3. 未命中或 Range 请求：走底层 OkHttpDataSource
         long delegateLen = openDelegate(dataSpec);
-        PlaybackPerfLog.event("data_source_open", "request=" + requestId + ",mode=DELEGATE,origin=network");
+        PlaybackPerfLog.eventForSession(sessionId, "data_source_open", "request=" + requestId + ",mode=DELEGATE,origin=network");
         String redirectedUrl = delegate.getUri() != null ? delegate.getUri().toString() : null;
         if (isFullRequest && purifyToggle.isEnabled()
                 && looksLikeManifestRequest(url, redirectedUrl, delegate.getResponseHeaders())
@@ -189,7 +201,7 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
                 this.memoryBytes = processed;
                 this.memoryPos = 0;
                 this.mode = Mode.MEMORY;
-                PlaybackPerfLog.event("data_source_mode", "request=" + requestId + ",mode=MEMORY,origin=manifest_buffer,bytes=" + processed.length);
+                PlaybackPerfLog.eventForSession(sessionId, "data_source_mode", "request=" + requestId + ",mode=MEMORY,origin=manifest_buffer,bytes=" + processed.length);
                 this.resolvedUri = finalUri != null ? finalUri : (dataSpec == null ? null : dataSpec.uri);
                 this.responseCode = code;
                 this.responseHeaders = hdrs;
@@ -216,6 +228,22 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
 
     @Override
     public int read(byte[] buffer, int offset, int length) throws HttpDataSourceException {
+        long startedAt = PlaybackPerfLog.start();
+        int result = readInternal(buffer, offset, length);
+        long elapsed = Math.max(0L, PlaybackPerfLog.start() - startedAt);
+        readCalls++;
+        totalReadMs += elapsed;
+        maxReadMs = Math.max(maxReadMs, elapsed);
+        if (elapsed >= 250L) slowReadCount++;
+        if (result > 0 && firstByteAtMs < 0L) {
+            firstByteAtMs = elapsed;
+            PlaybackPerfLog.eventForSession(sessionId, "data_source_first_byte",
+                    "request=" + requestId + ",mode=" + mode + ",latencyMs=" + firstByteAt);
+        }
+        return result;
+    }
+
+    private int readInternal(byte[] buffer, int offset, int length) throws HttpDataSourceException {
         if (length == 0) return 0;
         if (mode == Mode.MEMORY) {
             if (memoryBytes == null || memoryPos >= memoryBytes.length) {
@@ -242,11 +270,11 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
                 // 尚未向播放器吐出任何字节时，静默回退到内部 delegate 重拉，零感知兜底
                 if (sharedBytesDelivered == 0) {
                     sharedFallback = true;
-                    PlaybackPerfLog.event("shared_fallback", "request=" + requestId + ",reason=" + e.getClass().getSimpleName() + ",sharedBytes=0");
+                    PlaybackPerfLog.eventForSession(sessionId, "shared_fallback", "request=" + requestId + ",reason=" + e.getClass().getSimpleName() + ",sharedBytes=0");
                     closeSharedReaderQuietly();
                     delegate.open(openedSpec);
                     this.mode = Mode.DELEGATE;
-                    PlaybackPerfLog.event("data_source_mode", "request=" + requestId + ",mode=DELEGATE,origin=shared_fallback");
+                    PlaybackPerfLog.eventForSession(sessionId, "data_source_mode", "request=" + requestId + ",mode=DELEGATE,origin=shared_fallback");
                     this.resolvedUri = delegate.getUri() != null ? delegate.getUri() : (openedSpec == null ? null : openedSpec.uri);
                     this.responseCode = delegate.getResponseCode();
                     this.responseHeaders = delegate.getResponseHeaders();
@@ -281,7 +309,11 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
                 delegate.close();
             }
         } finally {
-            PlaybackPerfLog.event("data_source_close", "request=" + requestId
+            PlaybackPerfLog.eventForSession(sessionId, "data_source_read_summary",
+                    "request=" + requestId + ",mode=" + mode + ",reads=" + readCalls
+                            + ",totalReadMs=" + totalReadMs + ",maxReadMs=" + maxReadMs
+                            + ",slowReads=" + slowReadCount);
+            PlaybackPerfLog.eventForSession(sessionId, "data_source_close", "request=" + requestId
                     + ",finalMode=" + mode
                     + ",memoryBytes=" + memoryBytesDelivered
                     + ",sharedBytes=" + sharedBytesDelivered
