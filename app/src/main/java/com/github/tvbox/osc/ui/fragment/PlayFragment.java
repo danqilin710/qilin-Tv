@@ -952,7 +952,7 @@ public class PlayFragment extends BaseLazyFragment {
                             mVideoView.setUrl(url);
                         }
                         playerStartAt = SystemClock.elapsedRealtime();
-                        if (playRequestAt > 0) PlaybackPerfLog.log("player_start_after_request", playRequestAt, "");
+                        if (playRequestAt > 0) PlaybackPerfLog.logForSession(playbackSessionId, "player_start_after_request", playRequestAt, "");
                         mVideoView.start();
                         mController.resetSpeed();
                         // 起播看门狗：一直缓冲却不报错时（Exo 常见）按失败处理，进入换线 / 换源
@@ -1445,6 +1445,7 @@ public class PlayFragment extends BaseLazyFragment {
     private volatile PlaybackCandidates.Candidate failoverCandidate = null;
     private long playRequestAt = 0;
     private long playerStartAt = 0;
+    private String playbackSessionId = "";
     private boolean firstFrameRecorded = false;
 
     private void onFirstFrame() {
@@ -1452,8 +1453,9 @@ public class PlayFragment extends BaseLazyFragment {
         firstFrameRecorded = true;
         mHandler.removeMessages(MSG_START_WATCHDOG);
         long cost = SystemClock.elapsedRealtime() - playRequestAt;
-        if (playerStartAt > 0) PlaybackPerfLog.log("player_start_to_first_frame", playerStartAt, "");
-        if (playRequestAt > 0) PlaybackPerfLog.log("play_request_to_first_frame", playRequestAt, "");
+        if (playerStartAt > 0) PlaybackPerfLog.logForSession(playbackSessionId, "player_start_to_first_frame", playerStartAt, "");
+        if (playRequestAt > 0) PlaybackPerfLog.logForSession(playbackSessionId, "play_request_to_first_frame", playRequestAt, "");
+        PlaybackPerfLog.eventForSession(playbackSessionId, "first_frame", "");
         SiteQualityStore.recordSuccess(sourceKey, cost);
         SiteQualityStore.recordSuccess(SiteQualityStore.lineKey(sourceKey, mVodInfo.playFlag), cost);
         mHandler.removeMessages(MSG_BLACK_SCREEN_CHECK);
