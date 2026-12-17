@@ -84,15 +84,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener, A
     }
 
     private int retriedTimes = 0;
-    /**
-     * VOD buffering policy: prioritize continuous playback while keeping startup delay bounded.
-     * Live playback does not enable this policy and retains Media3's default LoadControl.
-     */
-    private static final int VOD_MIN_BUFFER_MS = 50_000;
-    private static final int VOD_MAX_BUFFER_MS = 50_000;
-    private static final int VOD_BUFFER_FOR_PLAYBACK_MS = 2_500;
-    private static final int VOD_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 5_000;
-
+    /** 点播快速起播：缓冲 1 秒即开播（默认 2.5 秒）；直播保持默认，避免频繁卡顿 */
     private boolean fastStart = false;
     /** 兼容软解模式：优先使用内置 FFmpeg 扩展解码器，规避老芯片硬解花屏或黑屏 */
     private boolean preferSoftwareDecoder = false;
@@ -145,10 +137,10 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener, A
         if (mLoadControl == null) {
             mLoadControl = fastStart
                     ? new DefaultLoadControl.Builder().setBufferDurationsMs(
-                            VOD_MIN_BUFFER_MS,
-                            VOD_MAX_BUFFER_MS,
-                            VOD_BUFFER_FOR_PLAYBACK_MS,
-                            VOD_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS).build()
+                            DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
+                            DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
+                            1000,
+                            DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS).build()
                     : new DefaultLoadControl();
         }
         // 关闭 Tunneling：它与 TextureView 冲突，且大量老旧电视芯片谎报支持导致黑屏卡死
