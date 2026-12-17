@@ -134,6 +134,7 @@ public final class MyTsExtractor implements Extractor {
     private long perfReadTotalMs;
     private long perfReadMaxMs;
     private long perfSlowReads;
+    private final String perfSessionId = PlaybackPerfLog.currentSessionId();
     private int pcrPid;
 
     public MyTsExtractor() {
@@ -316,7 +317,7 @@ public final class MyTsExtractor implements Extractor {
         perfReadMaxMs = Math.max(perfReadMaxMs, elapsed);
         if (elapsed >= 250L) perfSlowReads++;
         if ((perfReadCalls % 100L) == 0L || result == RESULT_END_OF_INPUT) {
-            PlaybackPerfLog.eventForSession(PlaybackPerfLog.currentSessionId(), "extractor_read_summary",
+            PlaybackPerfLog.eventForSession(perfSessionId, "extractor_read_summary",
                     "reads=" + perfReadCalls + ",bytesAdvanced=" + perfReadBytes
                             + ",totalReadMs=" + perfReadTotalMs + ",maxReadMs=" + perfReadMaxMs
                             + ",slowReads=" + perfSlowReads + ",result=" + result);
