@@ -1775,7 +1775,9 @@ public class PlayFragment extends BaseLazyFragment {
     public void play(boolean reset) {
     	if (mVodInfo == null) return;
         VodInfo.VodSeries vs = mVodInfo.seriesMap.get(mVodInfo.playFlag).get(mVodInfo.getplayIndex());
+        playbackSessionId = PlaybackPerfLog.beginSession();
         playRequestAt = SystemClock.elapsedRealtime();
+        PlaybackPerfLog.eventForSession(playbackSessionId, "play_request", "");
         firstFrameRecorded = false;
         mHandler.removeMessages(MSG_START_WATCHDOG);
         mHandler.removeMessages(MSG_BLACK_SCREEN_CHECK);
