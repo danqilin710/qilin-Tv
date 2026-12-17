@@ -91,6 +91,7 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
     private long maxReadMs;
     private long slowReadCount;
     private long firstByteAtMs = -1L;
+    private long openedAtMs;
 
     public WarmMediaDataSource(HttpDataSource delegate, WarmMediaCache cache, PurifyToggle purifyToggle) {
         super(/* isNetwork= */ true);
@@ -128,6 +129,7 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
         this.maxReadMs = 0;
         this.slowReadCount = 0;
         this.firstByteAtMs = -1L;
+        this.openedAtMs = PlaybackPerfLog.start();
         this.memoryBytesDelivered = 0;
         this.delegateBytesDelivered = 0;
         this.sharedFallback = false;
@@ -236,7 +238,7 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
         maxReadMs = Math.max(maxReadMs, elapsed);
         if (elapsed >= 250L) slowReadCount++;
         if (result > 0 && firstByteAtMs < 0L) {
-            firstByteAtMs = elapsed;
+            firstByteAtMs = Math.max(0L, PlaybackPerfLog.start() - openedAtMs);
             PlaybackPerfLog.eventForSession(sessionId, "data_source_first_byte",
                     "request=" + requestId + ",mode=" + mode + ",latencyMs=" + firstByteAt);
         }
