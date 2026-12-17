@@ -45,6 +45,8 @@ import androidx.media3.extractor.ts.SectionReader;
 import androidx.media3.extractor.ts.TsPayloadReader;
 import androidx.media3.extractor.ts.TsUtil;
 
+import com.github.tvbox.osc.util.PlaybackPerfLog;
+
 import java.io.IOException;
 import java.lang.annotation.Documented;
 import java.lang.annotation.Retention;
@@ -127,6 +129,11 @@ public final class MyTsExtractor implements Extractor {
     @Nullable
     private TsPayloadReader id3Reader;
     private int bytesSinceLastSync;
+    private long perfReadCalls;
+    private long perfReadBytes;
+    private long perfReadTotalMs;
+    private long perfReadMaxMs;
+    private long perfSlowReads;
     private int pcrPid;
 
     public MyTsExtractor() {
@@ -298,6 +305,26 @@ public final class MyTsExtractor implements Extractor {
     @Override
     @ReadResult
     public int read(ExtractorInput input, PositionHolder seekPosition) throws IOException {
+        long startedAt = PlaybackPerfLog.start();
+        long beforePosition = input.getPosition();
+        int result = readInternal(input, seekPosition);
+        long elapsed = Math.max(0L, PlaybackPerfLog.start() - startedAt);
+        long advanced = Math.max(0L, input.getPosition() - beforePosition);
+        perfReadCalls++;
+        perfReadBytes += advanced;
+        perfReadTotalMs += elapsed;
+        perfReadMaxMs = Math.max(perfReadMaxMs, elapsed);
+        if (elapsed >= 250L) perfSlowReads++;
+        if ((perfReadCalls % 100L) == 0L || result == RESULT_END_OF_INPUT) {
+            PlaybackPerfLog.eventForSession(PlaybackPerfLog.currentSessionId(), "extractor_read_summary",
+                    "reads=" + perfReadCalls + ",bytesAdvanced=" + perfReadBytes
+                            + ",totalReadMs=" + perfReadTotalMs + ",maxReadMs=" + perfReadMaxMs
+                            + ",slowReads=" + perfSlowReads + ",result=" + result);
+        }
+        return result;
+    }
+
+    private int readInternal(ExtractorInput input, PositionHolder seekPosition) throws IOException {
         long inputLength = input.getLength();
         if (tracksEnded) {
             boolean canReadDuration = inputLength != C.LENGTH_UNSET && mode != MODE_HLS;
