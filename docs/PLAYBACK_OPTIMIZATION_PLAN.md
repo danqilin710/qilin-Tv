@@ -2,8 +2,8 @@
 
 ## Guardrails
 
-- All work stays on `test/playback-buffer-optimization`; never write to `main`.
-- Keep the Media3 playback pipeline frozen: no changes to `xv0`, `uk0`, `WarmMediaDataSource`, `SharedSegmentStream` production read/write semantics, renderers, decoders, track selection, player selection, LoadControl, buffering thresholds, or playback retry policy.
+- All P1 work stays on `test/vod-playback-stability-p1`, created from the frozen `stable/playback-baseline-2026-12-15`; never write to `main` or the stable baseline.
+- Keep playback behavior frozen: no changes to `xv0`, `uk0`, `SharedSegmentStream` production read/write semantics, renderer/decoder behavior, track selection, player selection, LoadControl, buffering thresholds, or playback retry policy. Diagnostic-only instrumentation may be added to `WarmMediaDataSource`, Media3 callbacks, and the TS extractor, provided it does not change read/write results, ordering, ownership, or timing policy.
 - Do not change OkHttp client identity, connection pools, cache configuration, timeouts, redirects, TLS, or protocol behavior.
 - Do not change production `qilin.json`.
 - Low-risk and medium-risk work may be implemented on this branch. High-risk work remains audit/design only until separately authorized.
@@ -15,11 +15,14 @@
 
 Use the existing branch baseline and existing playback logs first. Keep the point-of-view on VOD continuity: initial start, uninterrupted playback, seek recovery, and 20–30 minute stability. Live source freshness and channel switching follow after VOD is stable.
 
-### P1 — Low-risk observability (implemented on this branch)
+### P1 — Low-risk observability (implementation in progress on `test/vod-playback-stability-p1`)
 
 - Record shared-drain executor backpressure when the bounded executor invokes `CallerRunsPolicy`.
 - Record shared-drain first-byte latency, read-call count, total/max read duration, slow reads (>=250 ms), bytes delivered, termination reason, and Response close duration.
-- Retain Media3 state/load/bandwidth/first-frame observations already present in the branch.
+- Correlate each VOD request, player start, Media3 state/loading callback, video first frame, DataSource request, and TS extractor instance with an in-process opaque session ID.
+- Record DataSource read-call count, total/max read duration, slow reads (>=250 ms), and first-byte latency from DataSource open.
+- Record TS extractor input-position advancement and read-duration summaries every 1,000 read calls to limit log volume.
+- Observe Media3 playback state, loading state, video first frame, and audio underruns through listeners only; do not change renderer or player behavior.
 - Keep JVM unit tests independent of Android mock clock methods through the existing monotonic-clock fallback in `PlaybackPerfLog`.
 
 These are diagnostic-only changes: they must not alter requests, bytes, read order, buffering, player behavior, or resource ownership.
@@ -57,6 +60,6 @@ These require a separate evidence review and explicit authorization.
 2. Unit tests pass, including stream close/failure wakeup and cache behavior tests.
 3. Universal debug APK builds successfully.
 4. Real-device VOD test: start, uninterrupted playback, seek forward/backward, recovery after temporary network stalls, and 20–30 minute run.
-5. Compare logs by request/session ID: network read cadence, shared-stream production, Response close, Media3 load completion, BUFFERING/READY, and first-frame timing.
+5. Compare logs by session/request ID: probe network cadence, DataSource read cadence, TS extractor input advancement, Media3 loading/state transitions, audio underruns, and first-frame timing.
 6. Only after VOD acceptance, test live source freshness, channel switching, and first-segment recovery.
 7. No merge to `main` without a separate explicit user instruction.
