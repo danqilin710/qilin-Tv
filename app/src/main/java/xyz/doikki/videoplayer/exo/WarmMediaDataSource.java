@@ -240,7 +240,7 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
         if (result > 0 && firstByteAtMs < 0L) {
             firstByteAtMs = Math.max(0L, PlaybackPerfLog.start() - openedAtMs);
             PlaybackPerfLog.eventForSession(sessionId, "data_source_first_byte",
-                    "request=" + requestId + ",mode=" + mode + ",latencyMs=" + firstByteAt);
+                    "request=" + requestId + ",mode=" + mode + ",latencyMs=" + firstByteAtMs);
         }
         return result;
     }
