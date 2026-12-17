@@ -316,7 +316,7 @@ public final class MyTsExtractor implements Extractor {
         perfReadTotalMs += elapsed;
         perfReadMaxMs = Math.max(perfReadMaxMs, elapsed);
         if (elapsed >= 250L) perfSlowReads++;
-        if ((perfReadCalls % 100L) == 0L || result == RESULT_END_OF_INPUT) {
+        if ((perfReadCalls % 1000L) == 0L || result == RESULT_END_OF_INPUT) {
             PlaybackPerfLog.eventForSession(perfSessionId, "extractor_read_summary",
                     "reads=" + perfReadCalls + ",bytesAdvanced=" + perfReadBytes
                             + ",totalReadMs=" + perfReadTotalMs + ",maxReadMs=" + perfReadMaxMs
