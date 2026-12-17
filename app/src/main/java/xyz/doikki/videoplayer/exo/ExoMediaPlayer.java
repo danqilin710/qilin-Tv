@@ -155,6 +155,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener, A
     public void setDataSource(String path, Map<String, String> headers) {
         this.path = path;
         this.headers = headers;
+        playbackSessionId = PlaybackPerfLog.currentSessionId();
         mMediaSource = mMediaSourceHelper.getMediaSource(path, headers);
         errorCode = -1;
     }
@@ -242,6 +243,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener, A
     public void release() {
         if (mMediaPlayer != null) {
             mMediaPlayer.removeListener(this);
+            mMediaPlayer.removeAnalyticsListener(this);
             mMediaPlayer.release();
             mMediaPlayer = null;
         }
