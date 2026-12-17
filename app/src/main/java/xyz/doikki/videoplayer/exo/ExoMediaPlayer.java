@@ -15,6 +15,7 @@ import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -28,6 +29,7 @@ import com.github.tvbox.osc.base.App;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.HawkUtils;
 import com.github.tvbox.osc.util.PlaybackCompatProfile;
+import com.github.tvbox.osc.util.PlaybackPerfLog;
 import com.github.tvbox.osc.util.PlayerHelper;
 import com.orhanobut.hawk.Hawk;
 
@@ -37,7 +39,7 @@ import java.util.Map;
 import xyz.doikki.videoplayer.player.AbstractPlayer;
 import xyz.doikki.videoplayer.util.PlayerUtils;
 
-public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
+public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener, AnalyticsListener {
 
     protected Context mAppContext;
     protected ExoPlayer mMediaPlayer;
@@ -57,6 +59,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     private volatile boolean videoFrameRendered = false;
     private volatile boolean hasVideoTrack = false;
     private String path;
+    private String playbackSessionId = "";
     private Map<String, String> headers;
     private long lastTotalRxBytes = 0;
     private long lastTimeStamp = 0;
@@ -140,6 +143,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         setOptions();
 
         mMediaPlayer.addListener(this);
+        mMediaPlayer.addAnalyticsListener(this);
         mMediaSourceHelper.clearSocksProxy();
     }
 
@@ -346,6 +350,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     @Override
     public void onRenderedFirstFrame() {
         videoFrameRendered = true;
+        PlaybackPerfLog.eventForSession(playbackSessionId, "video_first_frame", "");
     }
 
     @Override
@@ -375,6 +380,19 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     }
 
     @Override
+    @Override
+    public void onIsLoadingChanged(boolean isLoading) {
+        PlaybackPerfLog.eventForSession(playbackSessionId, "player_loading", "loading=" + isLoading);
+    }
+
+    @Override
+    public void onAudioUnderrun(AnalyticsListener.EventTime eventTime, int bufferSize,
+                                long bufferSizeMs, long elapsedSinceLastFeedMs) {
+        PlaybackPerfLog.eventForSession(playbackSessionId, "audio_underrun",
+                "bufferSize=" + bufferSize + ",bufferMs=" + bufferSizeMs
+                        + ",sinceLastFeedMs=" + elapsedSinceLastFeedMs);
+    }
+
     public void onPlayerError(@NonNull PlaybackException error) {
         errorCode = error.errorCode;
         String rootMsg = PlayerHelper.getRootCauseMessage(error);
