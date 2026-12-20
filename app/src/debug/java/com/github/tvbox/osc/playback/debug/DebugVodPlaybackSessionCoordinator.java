@@ -58,9 +58,8 @@ public final class DebugVodPlaybackSessionCoordinator {
     public void startOrReplace() {
         if (terminalRelease) throw new IllegalStateException("Coordinator is terminally released");
         if (activePort == null) {
-            createPort(activeSessionId == 0L
-                    ? eventAdapter.currentSessionId()
-                    : eventAdapter.beginNewSession());
+            // If creation previously failed, retry the already-open session token.
+            createPort(eventAdapter.currentSessionId());
             return;
         }
         replacementPending = true;
