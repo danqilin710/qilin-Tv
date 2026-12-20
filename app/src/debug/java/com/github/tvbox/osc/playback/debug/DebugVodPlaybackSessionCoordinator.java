@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.playback.debug;
 
+import android.content.Context;
 import android.view.Surface;
 
 import androidx.annotation.NonNull;
@@ -35,6 +36,14 @@ public final class DebugVodPlaybackSessionCoordinator {
     private boolean replacementPending;
     private boolean terminalRelease;
     private boolean releaseRequested;
+
+    /** Convenience constructor wired to the real DebugVodPlaybackControlPort. */
+    public DebugVodPlaybackSessionCoordinator(
+            @NonNull Context context,
+            @NonNull DebugVodControllerEventAdapter eventAdapter,
+            @Nullable Listener listener) {
+        this(() -> new DebugVodPlaybackControlPort(context), eventAdapter, listener);
+    }
 
     public DebugVodPlaybackSessionCoordinator(
             @NonNull PortFactory factory,
