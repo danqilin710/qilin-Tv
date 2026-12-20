@@ -1,0 +1,66 @@
+name: VOD host adapter compile validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - integration/qilin-vod-host-adapter-2026-12-20
+    paths:
+      - 'app/src/main/java/com/github/tvbox/osc/playback/**'
+      - 'app/build.gradle'
+      - 'build.gradle'
+      - 'settings.gradle'
+      - '.github/workflows/vod-host-adapter-compile.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    name: Compile isolated VOD contract and engine adapter
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Restore API 21 compatibility AAR from validated Run #28
+        env:
+          GH_TOKEN: \${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/qilin-compat-aar app/libs
+          gh run download 50593140711 \
+            --repo danqilin710/qilin-playback-engine \
+            --name qilin-playback-engine-api21-media3-1.3.1-okhttp-3.12.11-poc \
+            --dir /tmp/qilin-compat-aar
+          AAR="$(find /tmp/qilin-compat-aar -type f -name compat-poc-release.aar -print -quit)"
+          test -n "$AAR" && test -s "$AAR"
+          echo "23f78ce71871196270002000f1d9607bf7dd6cd4878cbb916d445b9c93c561cf  $AAR" | sha256sum -c -
+          cp "$AAR" app/libs/qilin-playback-engine-api21-compat.aar
+
+      - name: Create local Android SDK configuration
+        run: |
+          set -euo pipefail
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          sed -i 's/\r$//' ./gradlew
+          chmod +x ./gradlew
+
+      - name: Compile the existing host with the isolated adapter
+        run: |
+          set -euo pipefail
+          ./gradlew :app:compileUniversalGenericNormalDebugJavaWithJavac --no-daemon
+
+      - name: Report resolved playback and network dependency versions
+        run: |
+          set -euo pipefail
+          ./gradlew :app:dependencies \
+            --configuration universalGenericNormalDebugRuntimeClasspath \
+            --no-daemon > /tmp/qilin-host-runtime-dependencies.txt
+          grep -E 'androidx.media3:media3-(common|exoplayer|datasource|extractor)|com.squareup.okhttp3:okhttp|com.squareup.okio:okio' \
+            /tmp/qilin-host-runtime-dependencies.txt || true
+          echo "HOST_ADAPTER_COMPILE_PASSED"
