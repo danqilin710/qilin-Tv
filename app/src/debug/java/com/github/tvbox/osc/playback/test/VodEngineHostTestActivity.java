@@ -11,6 +11,7 @@ import android.view.SurfaceView;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -75,9 +76,13 @@ public final class VodEngineHostTestActivity extends Activity implements Surface
         statusView.setText("Engine: starting");
         root.addView(statusView, new LinearLayout.LayoutParams(-1, dp(30)));
 
+        AspectRatioFrameLayout videoFrame = new AspectRatioFrameLayout(this, 16f / 9f);
+        videoFrame.setBackgroundColor(Color.BLACK);
         surfaceView = new SurfaceView(this);
         surfaceView.setFocusable(false);
-        root.addView(surfaceView, new LinearLayout.LayoutParams(-1, dp(250)));
+        videoFrame.addView(surfaceView,
+                new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+        root.addView(videoFrame, new LinearLayout.LayoutParams(-1, dp(250)));
 
         urlInput = new EditText(this);
         urlInput.setSingleLine(true);
@@ -119,6 +124,56 @@ public final class VodEngineHostTestActivity extends Activity implements Surface
         logScroll.addView(eventView);
         root.addView(logScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
         return root;
+    }
+
+    /**
+     * Keeps the debug preview surface at the selected video aspect ratio.
+     * The current public smoke-test clip is 16:9; production playback is untouched.
+     */
+    private static final class AspectRatioFrameLayout extends FrameLayout {
+        private final float aspectRatio;
+
+        AspectRatioFrameLayout(android.content.Context context, float aspectRatio) {
+            super(context);
+            if (aspectRatio <= 0f) throw new IllegalArgumentException("aspectRatio must be positive");
+            this.aspectRatio = aspectRatio;
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int width = MeasureSpec.getSize(widthMeasureSpec);
+            int height = MeasureSpec.getSize(heightMeasureSpec);
+            int childWidth = width;
+            int childHeight = height;
+
+            if (width > 0 && height > 0) {
+                if (width / (float) height > aspectRatio) {
+                    childWidth = Math.round(height * aspectRatio);
+                } else {
+                    childHeight = Math.round(width / aspectRatio);
+                }
+            }
+
+            int childWidthSpec = MeasureSpec.makeMeasureSpec(childWidth, MeasureSpec.EXACTLY);
+            int childHeightSpec = MeasureSpec.makeMeasureSpec(childHeight, MeasureSpec.EXACTLY);
+            if (getChildCount() > 0) {
+                getChildAt(0).measure(childWidthSpec, childHeightSpec);
+            }
+            setMeasuredDimension(
+                    resolveSize(width, widthMeasureSpec),
+                    resolveSize(height, heightMeasureSpec));
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+            if (getChildCount() == 0) return;
+            View child = getChildAt(0);
+            int childLeft = (right - left - child.getMeasuredWidth()) / 2;
+            int childTop = (bottom - top - child.getMeasuredHeight()) / 2;
+            child.layout(childLeft, childTop,
+                    childLeft + child.getMeasuredWidth(),
+                    childTop + child.getMeasuredHeight());
+        }
     }
 
     private interface EngineAction { void run(PlaybackEngine engine); }
