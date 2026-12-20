@@ -74,6 +74,20 @@ import xyz.doikki.videoplayer.player.VideoView;
 import xyz.doikki.videoplayer.util.PlayerUtils;
 
 public class VodController extends BaseController {
+    private VodPlaybackControl mPlaybackControl;
+
+    /** Preserve the legacy Doikki binding while routing VOD UI calls through our port. */
+    @Override
+    public void setMediaPlayer(xyz.doikki.videoplayer.controller.MediaPlayerControl mediaPlayer) {
+        super.setMediaPlayer(mediaPlayer);
+        mPlaybackControl = new DoikkiVodPlaybackControl(mControlWrapper);
+    }
+
+    @Override
+    public void togglePlay() {
+        if (mPlaybackControl != null) mPlaybackControl.togglePlay();
+        else super.togglePlay();
+    }
     public VodController(@NonNull @NotNull Context context) {
         super(context);
         mHandlerCallback = new HandlerCallback() {
@@ -223,7 +237,7 @@ public class VodController extends BaseController {
                         if (isInPlaybackState()) {
                             try {
                                 float speed = (float) mPlayerConfig.getDouble("sp");
-                                mControlWrapper.setSpeed(speed);
+                                mPlaybackControl.setSpeed(speed);
                             } catch (JSONException e) {
                                 e.printStackTrace();
                             }
@@ -511,7 +525,7 @@ public class VodController extends BaseController {
                 if (!fromUser) {
                     return;
                 }
-                long duration = mControlWrapper.getDuration();
+                long duration = mPlaybackControl.getDuration();
                 long newPosition = (duration * progress) / seekBar.getMax();
                 if (mCurrentTime != null)
                     mCurrentTime.setText(stringForTimeVod((int) newPosition));
@@ -520,18 +534,18 @@ public class VodController extends BaseController {
             @Override
             public void onStartTrackingTouch(SeekBar seekBar) {
                 mIsDragging = true;
-                mControlWrapper.stopProgress();
-                mControlWrapper.stopFadeOut();
+                mPlaybackControl.stopProgress();
+                mPlaybackControl.stopFadeOut();
             }
 
             @Override
             public void onStopTrackingTouch(SeekBar seekBar) {
-                long duration = mControlWrapper.getDuration();
+                long duration = mPlaybackControl.getDuration();
                 long newPosition = (duration * seekBar.getProgress()) / seekBar.getMax();
-                mControlWrapper.seekTo((int) newPosition);
+                mPlaybackControl.seekTo((int) newPosition);
                 mIsDragging = false;
-                mControlWrapper.startProgress();
-                mControlWrapper.startFadeOut();
+                mPlaybackControl.startProgress();
+                mPlaybackControl.startFadeOut();
             }
         });
         // Text : Share to other App -------------------------------------
@@ -586,7 +600,7 @@ public class VodController extends BaseController {
         mFFwdBtn.setOnLongClickListener(new OnLongClickListener() {
             @Override
             public boolean onLongClick(View view) {
-                float currentSpeed = mControlWrapper.getSpeed();
+                float currentSpeed = mPlaybackControl.getSpeed();
                 if (currentSpeed == 1.0f) {
                     setPlaySpeed(5.0f);
                 } else {
@@ -665,7 +679,7 @@ public class VodController extends BaseController {
                     mPlayerConfig.put("sc", scaleType);
                     updatePlayerCfgView();
                     listener.updatePlayerCfg();
-                    mControlWrapper.setScreenScaleType(scaleType);
+                    mPlaybackControl.setScreenScaleType(scaleType);
 //                    Toast.makeText(getContext(), PlayerHelper.getScaleName(mPlayerConfig.getInt("sc")), Toast.LENGTH_SHORT).show();
                 } catch (JSONException e) {
                     e.printStackTrace();
@@ -881,8 +895,8 @@ public class VodController extends BaseController {
 //                        st = 0;          600 = 10 mins
 
                     // takagen99: Reference FongMi to get exact opening skip time
-                    int current = (int) mControlWrapper.getCurrentPosition();
-                    int duration = (int) mControlWrapper.getDuration();
+                    int current = (int) mPlaybackControl.getCurrentPosition();
+                    int duration = (int) mPlaybackControl.getDuration();
                     if (current > duration / 2) return;
                     mPlayerConfig.put("st", current / 1000);
 
@@ -921,8 +935,8 @@ public class VodController extends BaseController {
 //                        et = 0;
 
                     // takagen99: Reference FongMi to get exact ending skip time
-                    int current = (int) mControlWrapper.getCurrentPosition();
-                    int duration = (int) mControlWrapper.getDuration();
+                    int current = (int) mPlaybackControl.getCurrentPosition();
+                    int duration = (int) mPlaybackControl.getDuration();
                     if (current < duration / 2) return;
                     mPlayerConfig.put("et", (duration - current) / 1000);
 
@@ -1024,9 +1038,9 @@ public class VodController extends BaseController {
     }
 
     public void initLandscapePortraitBtnInfo() {
-        if (mControlWrapper != null) {
-            int width = mControlWrapper.getVideoSize()[0];
-            int height = mControlWrapper.getVideoSize()[1];
+        if (mPlaybackControl != null) {
+            int width = mPlaybackControl.getVideoSize()[0];
+            int height = mPlaybackControl.getVideoSize()[1];
             if (width < height) {
                 mLandscapePortraitBtn.setVisibility(View.VISIBLE);
                 mLvPortraitBtn.setImageResource(R.drawable.htov);
@@ -1168,7 +1182,7 @@ public class VodController extends BaseController {
             }
         }
         // takagen99 : Calculate finish time
-        long TimeRemaining = mControlWrapper.getDuration() - mControlWrapper.getCurrentPosition();
+        long TimeRemaining = mPlaybackControl.getDuration() - mPlaybackControl.getCurrentPosition();
         Calendar date = Calendar.getInstance();
         long t = date.getTimeInMillis();
         Date afterAdd = new Date(t + TimeRemaining);
@@ -1188,7 +1202,7 @@ public class VodController extends BaseController {
         } else {
             mSeekBar.setEnabled(false);
         }
-        int percent = mControlWrapper.getBufferedPercentage();
+        int percent = mPlaybackControl.getBufferedPercentage();
         if (percent >= 95) {
             mSeekBar.setSecondaryProgress(mSeekBar.getMax());
         } else {
@@ -1205,16 +1219,16 @@ public class VodController extends BaseController {
     public void tvSlideStop() {
         if (!simSlideStart)
             return;
-        mControlWrapper.seekTo(simSeekPosition);
-        if (!mControlWrapper.isPlaying())
-            mControlWrapper.start();
+        mPlaybackControl.seekTo(simSeekPosition);
+        if (!mPlaybackControl.isPlaying())
+            mPlaybackControl.start();
         simSlideStart = false;
         simSeekPosition = 0;
         simSlideOffset = 0;
     }
 
     public void tvSlideStart(int dir) {
-        int duration = (int) mControlWrapper.getDuration();
+        int duration = (int) mPlaybackControl.getDuration();
         if (duration <= 0)
             return;
 
@@ -1234,7 +1248,7 @@ public class VodController extends BaseController {
             }
         }
         lastSlideTime = currentTime;
-        int currentPosition = (int) mControlWrapper.getCurrentPosition();
+        int currentPosition = (int) mPlaybackControl.getCurrentPosition();
         int position = (int) (currentPosition + simSlideOffset);
         if (position > duration) position = duration;
         if (position < 0) position = 0;
@@ -1303,8 +1317,8 @@ public class VodController extends BaseController {
             case VideoView.STATE_PREPARED:
                 listener.prepared();
                 // takagen99 : Add Video Resolution
-                if (mControlWrapper.getVideoSize().length >= 2) {
-                    mPlayerResolution.setText(mControlWrapper.getVideoSize()[0] + " x " + mControlWrapper.getVideoSize()[1]);
+                if (mPlaybackControl.getVideoSize().length >= 2) {
+                    mPlayerResolution.setText(mPlaybackControl.getVideoSize()[0] + " x " + mPlaybackControl.getVideoSize()[1]);
                     initLandscapePortraitBtnInfo();
                 }
             case VideoView.STATE_BUFFERED:
@@ -1375,7 +1389,7 @@ public class VodController extends BaseController {
             mPlayerConfig.put("sp", value);
             updatePlayerCfgView();
             listener.updatePlayerCfg();
-            mControlWrapper.setSpeed(value);
+            mPlaybackControl.setSpeed(value);
         } catch (JSONException err) {
             err.printStackTrace();
         }
@@ -1391,8 +1405,8 @@ public class VodController extends BaseController {
             mPlayerConfig.put(type, time);
 
 //            // takagen99: Reference FongMi to get exact opening skip time
-//            int current = (int) mControlWrapper.getCurrentPosition();
-//            int duration = (int) mControlWrapper.getDuration();
+//            int current = (int) mPlaybackControl.getCurrentPosition();
+//            int duration = (int) mPlaybackControl.getDuration();
 //            if (current > duration / 2) return;
 //            mPlayerConfig.put("st", current / 1000);
 
@@ -1413,8 +1427,8 @@ public class VodController extends BaseController {
             mPlayerConfig.put(type, time);
 
 //            // takagen99: Reference FongMi to get exact ending skip time
-//            int current = (int) mControlWrapper.getCurrentPosition();
-//            int duration = (int) mControlWrapper.getDuration();
+//            int current = (int) mPlaybackControl.getCurrentPosition();
+//            int duration = (int) mPlaybackControl.getDuration();
 //            if (current < duration / 2) return;
 //            mPlayerConfig.put("et", (duration - current) / 1000);
 
@@ -1595,14 +1609,14 @@ public class VodController extends BaseController {
             togglePlay();
         } else {
             circularReveal(mTapSeek, tapDirection);
-            int duration = (int) mControlWrapper.getDuration();
-            int currentPosition = (int) mControlWrapper.getCurrentPosition();
+            int duration = (int) mPlaybackControl.getDuration();
+            int currentPosition = (int) mPlaybackControl.getCurrentPosition();
             // Fast Forward or Backward by 10 seconds
             int position = (int) (10000.0f * tapDirection) + currentPosition;
             if (position > duration) position = duration;
             if (position < 0) position = 0;
             updateSeekUI(currentPosition, position, duration);
-            mControlWrapper.seekTo(position);
+            mPlaybackControl.seekTo(position);
         }
         return true;
     }
