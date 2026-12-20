@@ -34,6 +34,12 @@ public final class DebugVodPlaybackControlPort implements PlaybackControlPort {
                     }
 
                     @Override
+                    public void onFirstFrameRendered() {
+                        Listener current = listener;
+                        if (current != null) current.onFirstFrameRendered();
+                    }
+
+                    @Override
                     public void onError(int errorCode, String errorCodeName, String safeMessage) {
                         Listener current = listener;
                         if (current != null) current.onError(errorCode, errorCodeName, safeMessage);
