@@ -34,6 +34,8 @@ public interface PlaybackControlPort {
     interface Listener {
         void onSnapshotChanged(PlaybackSnapshot snapshot);
 
+        void onFirstFrameRendered();
+
         void onError(int errorCode, String errorCodeName, String safeMessage);
 
         void onReleased();
