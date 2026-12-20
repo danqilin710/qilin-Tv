@@ -210,6 +210,11 @@ public final class VodEngineHostTestActivity extends Activity implements Surface
                 }
 
                 @Override
+                public void onFirstFrameRendered() {
+                    append("FIRST_FRAME_RENDERED");
+                }
+
+                @Override
                 public void onError(int errorCode, String errorCodeName, String safeMessage) {
                     append("PLAYER_ERROR code=" + errorCode + " name=" + safe(errorCodeName)
                             + " message=" + safe(safeMessage));
