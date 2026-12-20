@@ -60,9 +60,9 @@ public class DebugVodPlaybackSessionCoordinatorTest {
         first.completeRelease();
         FakePort second = factory.ports.get(1);
 
-        first.snapshot = snapshot(PlaybackSnapshot.State.READY, false);
+        first.snapshot = createSnapshot(PlaybackSnapshot.State.READY, false);
         first.emitSnapshot();
-        second.snapshot = snapshot(PlaybackSnapshot.State.READY, false);
+        second.snapshot = createSnapshot(PlaybackSnapshot.State.READY, false);
         second.emitSnapshot();
 
         assertEquals(1, events.preparedCount);
@@ -86,7 +86,8 @@ public class DebugVodPlaybackSessionCoordinatorTest {
         assertFalse(coordinator.isReleasePending());
     }
 
-    private static PlaybackSnapshot snapshot(PlaybackSnapshot.State state, boolean playing) {
+    private static PlaybackSnapshot createSnapshot(
+            PlaybackSnapshot.State state, boolean playing) {
         return new PlaybackSnapshot(state, 0L, 0L, 10_000L, playing);
     }
 
@@ -114,7 +115,7 @@ public class DebugVodPlaybackSessionCoordinatorTest {
     private static final class FakePort implements PlaybackControlPort {
         Listener listener;
         int releaseCalls;
-        PlaybackSnapshot snapshot = snapshot(PlaybackSnapshot.State.IDLE, false);
+        PlaybackSnapshot snapshot = createSnapshot(PlaybackSnapshot.State.IDLE, false);
 
         @Override public void setListener(Listener listener) { this.listener = listener; }
         @Override public void prepare(PlaybackRequest request) { }
