@@ -13,14 +13,13 @@ on:
       - '.github/workflows/vod-host-adapter-compile.yml'
 
 permissions:
-  actions: read
   contents: read
 
 jobs:
   compile:
     name: Compile isolated VOD contract and engine adapter
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
 
@@ -29,19 +28,20 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Restore API 21 compatibility AAR from validated Run #28
-        env:
-          GH_TOKEN: \${{ github.token }}
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '7.5'
+
+      - name: Build the pinned API 21 compatibility AAR from its source commit
         run: |
           set -euo pipefail
-          mkdir -p /tmp/qilin-compat-aar app/libs
-          gh run download 50593140711 \
-            --repo danqilin710/qilin-playback-engine \
-            --name qilin-playback-engine-api21-media3-1.3.1-okhttp-3.12.11-poc \
-            --dir /tmp/qilin-compat-aar
-          AAR="$(find /tmp/qilin-compat-aar -type f -name compat-poc-release.aar -print -quit)"
-          test -n "$AAR" && test -s "$AAR"
+          git clone https://github.com/danqilin710/qilin-playback-engine.git /tmp/qilin-playback-engine
+          git -C /tmp/qilin-playback-engine checkout 818521ae91be224f1b1d6c6c1dab07cfca1f4db66118150d7e16a31b403552c0
+          gradle --no-daemon -p /tmp/qilin-playback-engine/compat-poc clean assembleRelease
+          AAR=/tmp/qilin-playback-engine/compat-poc/build/outputs/aar/compat-poc-release.aar
+          test -s "$AAR"
           echo "23f78ce71871196270002000f1d9607bf7dd6cd4878cbb916d445b9c93c561cf  $AAR" | sha256sum -c -
+          mkdir -p app/libs
           cp "$AAR" app/libs/qilin-playback-engine-api21-compat.aar
 
       - name: Create local Android SDK configuration
