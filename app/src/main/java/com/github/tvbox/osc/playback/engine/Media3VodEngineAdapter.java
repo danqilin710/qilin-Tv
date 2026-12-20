@@ -90,6 +90,12 @@ public final class Media3VodEngineAdapter implements PlaybackEngine {
             }
 
             @Override
+            public void onRenderedFirstFrame() {
+                PlaybackListener current = listener;
+                if (current != null && !releaseStarted.get()) current.onFirstFrameRendered();
+            }
+
+            @Override
             public void onIsPlayingChanged(boolean isPlaying) {
                 dispatchSnapshot();
             }
