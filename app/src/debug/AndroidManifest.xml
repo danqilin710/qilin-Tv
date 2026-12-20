@@ -6,6 +6,6 @@
             android:exported="true"
             android:permission="android.permission.DUMP"
             android:screenOrientation="landscape"
-            android:theme="@style/AppTheme.NoActionBar" />
+            android:theme="@style/Theme.AppCompat.Light.NoActionBar" />
     </application>
 </manifest>
