@@ -74,13 +74,12 @@ import xyz.doikki.videoplayer.player.VideoView;
 import xyz.doikki.videoplayer.util.PlayerUtils;
 
 public class VodController extends BaseController {
-    private VodPlaybackControl mPlaybackControl;
-
     /** Preserve the legacy Doikki binding while routing VOD UI calls through our port. */
     @Override
     public void setMediaPlayer(xyz.doikki.videoplayer.controller.MediaPlayerControl mediaPlayer) {
         super.setMediaPlayer(mediaPlayer);
         mPlaybackControl = new DoikkiVodPlaybackControl(mControlWrapper);
+        onPlaybackControlAvailable();
     }
 
     @Override
