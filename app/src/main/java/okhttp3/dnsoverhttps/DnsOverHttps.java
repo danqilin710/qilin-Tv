@@ -296,7 +296,12 @@ public class DnsOverHttps implements Dns {
     }
 
     static boolean isPrivateHost(String host) {
-        return new HttpUrl.Builder().scheme("http").host(host).build().topPrivateDomain() == null;
+        HttpUrl url = new HttpUrl.Builder().scheme("http").host(host).build();
+        // Preserve the legacy PublicSuffixDatabase result for dotted IPv4 literals.
+        if (url.host().matches("\\d{1,3}(\\.\\d{1,3}){3}")) {
+            return false;
+        }
+        return url.topPrivateDomain() == null;
     }
 
     public static final class Builder {
