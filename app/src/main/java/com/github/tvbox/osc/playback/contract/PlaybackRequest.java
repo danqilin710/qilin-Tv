@@ -87,7 +87,10 @@ public final class PlaybackRequest {
         }
 
         public Builder headers(Map<String, String> values) {
-            Objects.requireNonNull(values, "headers").forEach(this::header);
+            Objects.requireNonNull(values, "headers");
+            for (Map.Entry<String, String> entry : values.entrySet()) {
+                header(entry.getKey(), entry.getValue());
+            }
             return this;
         }
 
