@@ -12,6 +12,7 @@ import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.database.StandaloneDatabaseProvider;
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor;
@@ -96,6 +97,11 @@ public final class Media3VodEngineAdapter implements PlaybackEngine {
             }
 
             @Override
+            public void onVideoSizeChanged(VideoSize videoSize) {
+                dispatchSnapshot();
+            }
+
+            @Override
             public void onIsPlayingChanged(boolean isPlaying) {
                 dispatchSnapshot();
             }
@@ -146,6 +152,22 @@ public final class Media3VodEngineAdapter implements PlaybackEngine {
 
     @Override public void play() { requireUsable(); player.play(); dispatchSnapshot(); }
     @Override public void pause() { requireUsable(); player.pause(); dispatchSnapshot(); }
+
+    @Override
+    public void setPlaybackSpeed(float speed) {
+        requireUsable();
+        if (Float.isNaN(speed) || Float.isInfinite(speed) || speed <= 0.0f) {
+            throw new IllegalArgumentException("speed must be finite and > 0");
+        }
+        player.setPlaybackSpeed(speed);
+        dispatchSnapshot();
+    }
+
+    @Override
+    public float playbackSpeed() {
+        requireUsable();
+        return player.getPlaybackParameters().speed;
+    }
 
     @Override
     public void seekTo(long positionMs) {
@@ -249,7 +271,10 @@ public final class Media3VodEngineAdapter implements PlaybackEngine {
                 Math.max(0L, player.getCurrentPosition()),
                 Math.max(0L, player.getBufferedPosition()),
                 duration,
-                player.isPlaying());
+                player.isPlaying(),
+                player.getPlaybackParameters().speed,
+                Math.max(0, player.getVideoSize().width),
+                Math.max(0, player.getVideoSize().height));
     }
 
     private void dispatchSnapshot() {
