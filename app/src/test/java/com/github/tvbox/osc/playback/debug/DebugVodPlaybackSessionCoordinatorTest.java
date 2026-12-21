@@ -86,6 +86,51 @@ public class DebugVodPlaybackSessionCoordinatorTest {
         assertFalse(coordinator.isReleasePending());
     }
 
+    @Test
+    public void surfaceHostIsDisposedBeforeEngineReleaseAndReplacement() {
+        RecordingEvents events = new RecordingEvents();
+        DebugVodControllerEventAdapter adapter = new DebugVodControllerEventAdapter(events);
+        List<String> order = new ArrayList<>();
+        FakeFactory factory = new FakeFactory(order);
+        FakeSurfaceHostFactory hosts = new FakeSurfaceHostFactory(order);
+        DebugVodPlaybackSessionCoordinator coordinator =
+                new DebugVodPlaybackSessionCoordinator(factory, hosts, adapter, null);
+
+        coordinator.startOrReplace();
+        FakePort first = factory.ports.get(0);
+        coordinator.startOrReplace();
+
+        assertEquals("host-create", order.get(0));
+        assertEquals("host-dispose", order.get(1));
+        assertEquals("port-release", order.get(2));
+        assertEquals(1, factory.ports.size());
+
+        first.completeRelease();
+
+        assertEquals(2, factory.ports.size());
+        assertEquals("host-create", order.get(3));
+    }
+
+    @Test
+    public void activityLifecycleIsForwardedToActiveSurfaceHost() {
+        RecordingEvents events = new RecordingEvents();
+        DebugVodControllerEventAdapter adapter = new DebugVodControllerEventAdapter(events);
+        List<String> order = new ArrayList<>();
+        FakeFactory factory = new FakeFactory(order);
+        FakeSurfaceHostFactory hosts = new FakeSurfaceHostFactory(order);
+        DebugVodPlaybackSessionCoordinator coordinator =
+                new DebugVodPlaybackSessionCoordinator(factory, hosts, adapter, null);
+
+        coordinator.startOrReplace();
+        coordinator.onHostPause();
+        coordinator.onHostResume();
+
+        assertEquals(1, hosts.hosts.get(0).pauseCalls);
+        assertEquals(1, hosts.hosts.get(0).resumeCalls);
+        coordinator.release();
+        assertEquals(1, hosts.hosts.get(0).disposeCalls);
+    }
+
     private static PlaybackSnapshot createSnapshot(
             PlaybackSnapshot.State state, boolean playing) {
         return new PlaybackSnapshot(state, 0L, 0L, 10_000L, playing);
@@ -104,18 +149,52 @@ public class DebugVodPlaybackSessionCoordinatorTest {
     private static final class FakeFactory
             implements DebugVodPlaybackSessionCoordinator.PortFactory {
         final List<FakePort> ports = new ArrayList<>();
+        final List<String> order;
+        FakeFactory() { this(new ArrayList<>()); }
+        FakeFactory(List<String> order) { this.order = order; }
         @Override
         public PlaybackControlPort create() {
-            FakePort port = new FakePort();
+            FakePort port = new FakePort(order);
             ports.add(port);
             return port;
+        }
+    }
+
+    private static final class FakeSurfaceHostFactory
+            implements DebugVodPlaybackSessionCoordinator.SurfaceHostFactory {
+        final List<String> order;
+        final List<FakeSurfaceHost> hosts = new ArrayList<>();
+        FakeSurfaceHostFactory(List<String> order) { this.order = order; }
+        @Override
+        public DebugVodPlaybackSessionCoordinator.SurfaceHost create(PlaybackControlPort port) {
+            order.add("host-create");
+            FakeSurfaceHost host = new FakeSurfaceHost(order);
+            hosts.add(host);
+            return host;
+        }
+    }
+
+    private static final class FakeSurfaceHost
+            implements DebugVodPlaybackSessionCoordinator.SurfaceHost {
+        final List<String> order;
+        int pauseCalls;
+        int resumeCalls;
+        int disposeCalls;
+        FakeSurfaceHost(List<String> order) { this.order = order; }
+        @Override public void onHostPause() { pauseCalls++; }
+        @Override public void onHostResume() { resumeCalls++; }
+        @Override public void dispose() {
+            disposeCalls++;
+            order.add("host-dispose");
         }
     }
 
     private static final class FakePort implements PlaybackControlPort {
         Listener listener;
         int releaseCalls;
+        final List<String> order;
         PlaybackSnapshot snapshot = createSnapshot(PlaybackSnapshot.State.IDLE, false);
+        FakePort(List<String> order) { this.order = order; }
 
         @Override public void setListener(Listener listener) { this.listener = listener; }
         @Override public void prepare(PlaybackRequest request) { }
@@ -128,7 +207,10 @@ public class DebugVodPlaybackSessionCoordinatorTest {
         @Override public void attachSurface(Surface surface) { }
         @Override public void clearSurface() { }
         @Override public PlaybackSnapshot snapshot() { return snapshot; }
-        @Override public void release() { releaseCalls++; }
+        @Override public void release() {
+            releaseCalls++;
+            order.add("port-release");
+        }
 
         void completeRelease() {
             if (listener != null) listener.onReleased();

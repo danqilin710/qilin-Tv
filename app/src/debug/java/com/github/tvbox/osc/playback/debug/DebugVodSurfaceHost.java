@@ -17,15 +17,17 @@ import com.github.tvbox.osc.playback.contract.PlaybackControlPort;
  * playback position needed for rollback. It releases the old Doikki render
  * target without releasing the DanmakuView or removing the controller.
  */
-public final class DebugVodSurfaceHost implements TextureView.SurfaceTextureListener {
+public final class DebugVodSurfaceHost implements TextureView.SurfaceTextureListener, DebugVodPlaybackSessionCoordinator.SurfaceHost {
     private final MyVideoView videoView;
     private final PlaybackControlPort port;
     private final TextureView textureView;
 
     private Surface surface;
+    @Nullable private SurfaceTexture attachedTexture;
     @Nullable private Listener listener;
     @Nullable private RuntimeException surfaceAttachFailure;
     private boolean disposed;
+    private boolean resumeAfterLifecyclePause;
 
     public interface Listener {
         void onSurfaceAttached();
@@ -78,6 +80,7 @@ public final class DebugVodSurfaceHost implements TextureView.SurfaceTextureList
     public void dispose() {
         if (disposed) return;
         disposed = true;
+        resumeAfterLifecyclePause = false;
         textureView.setSurfaceTextureListener(null);
         clearAndReleaseSurface();
         videoView.detachEngineTextureView(textureView);
@@ -87,21 +90,28 @@ public final class DebugVodSurfaceHost implements TextureView.SurfaceTextureList
     public void onSurfaceTextureAvailable(
             @NonNull SurfaceTexture surfaceTexture, int width, int height) {
         if (disposed) return;
+        if (attachedTexture == surfaceTexture && surface != null && surface.isValid()) return;
         clearAndReleaseSurface();
         Surface next = new Surface(surfaceTexture);
         try {
             port.attachSurface(next);
             surface = next;
+            attachedTexture = surfaceTexture;
             surfaceAttachFailure = null;
         } catch (RuntimeException failure) {
             next.release();
             surfaceAttachFailure = failure;
+            attachedTexture = null;
             Listener current = listener;
             if (current != null) current.onSurfaceAttachFailed(failure);
             return;
         }
         Listener current = listener;
         if (current != null) current.onSurfaceAttached();
+        if (resumeAfterLifecyclePause && !disposed) {
+            resumeAfterLifecyclePause = false;
+            port.play();
+        }
     }
 
     @Override
@@ -112,8 +122,35 @@ public final class DebugVodSurfaceHost implements TextureView.SurfaceTextureList
 
     @Override
     public boolean onSurfaceTextureDestroyed(@NonNull SurfaceTexture surfaceTexture) {
-        clearAndReleaseSurface();
+        if (attachedTexture == surfaceTexture) clearAndReleaseSurface();
         return true;
+    }
+
+    @Override
+    public void onHostPause() {
+        if (disposed || resumeAfterLifecyclePause) return;
+        try {
+            if (port.snapshot().isPlaying()) {
+                resumeAfterLifecyclePause = true;
+                port.pause();
+            }
+        } catch (IllegalStateException ignored) {
+            // The coordinator may already be releasing this session.
+        }
+    }
+
+    @Override
+    public void onHostResume() {
+        if (disposed || !resumeAfterLifecyclePause) return;
+        if (surface != null && surface.isValid()) {
+            resumeAfterLifecyclePause = false;
+            port.play();
+        }
+        // If the TextureView is being recreated, onSurfaceTextureAvailable resumes it.
+    }
+
+    public boolean isOverlayStructureIntact() {
+        return !disposed && videoView.isEngineOverlayStructureIntact(textureView);
     }
 
     @Override
@@ -124,6 +161,7 @@ public final class DebugVodSurfaceHost implements TextureView.SurfaceTextureList
     private void clearAndReleaseSurface() {
         Surface current = surface;
         surface = null;
+        attachedTexture = null;
         if (current == null) return;
         try {
             port.clearSurface();

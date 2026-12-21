@@ -28,8 +28,20 @@ public final class DebugVodPlaybackSessionCoordinator {
         void onSessionCreationFailed(long sessionId, @NonNull Throwable failure);
     }
 
+    public interface SurfaceHost {
+        void onHostPause();
+        void onHostResume();
+        void dispose();
+    }
+
+    public interface SurfaceHostFactory {
+        @NonNull SurfaceHost create(@NonNull PlaybackControlPort port);
+    }
+
     private final PortFactory factory;
+    @Nullable private final SurfaceHostFactory surfaceHostFactory;
     private final DebugVodControllerEventAdapter eventAdapter;
+    @Nullable private SurfaceHost activeSurfaceHost;
     @Nullable private Listener listener;
     @Nullable private PlaybackControlPort activePort;
     private long activeSessionId;
@@ -42,16 +54,35 @@ public final class DebugVodPlaybackSessionCoordinator {
             @NonNull Context context,
             @NonNull DebugVodControllerEventAdapter eventAdapter,
             @Nullable Listener listener) {
-        this(() -> new DebugVodPlaybackControlPort(context), eventAdapter, listener);
+        this(() -> new DebugVodPlaybackControlPort(context), null, eventAdapter, listener);
     }
 
     public DebugVodPlaybackSessionCoordinator(
             @NonNull PortFactory factory,
             @NonNull DebugVodControllerEventAdapter eventAdapter,
             @Nullable Listener listener) {
+        this(factory, null, eventAdapter, listener);
+    }
+
+    public DebugVodPlaybackSessionCoordinator(
+            @NonNull PortFactory factory,
+            @Nullable SurfaceHostFactory surfaceHostFactory,
+            @NonNull DebugVodControllerEventAdapter eventAdapter,
+            @Nullable Listener listener) {
         this.factory = factory;
+        this.surfaceHostFactory = surfaceHostFactory;
         this.eventAdapter = eventAdapter;
         this.listener = listener;
+    }
+
+    public void onHostPause() {
+        SurfaceHost host = activeSurfaceHost;
+        if (host != null && !releaseRequested) host.onHostPause();
+    }
+
+    public void onHostResume() {
+        SurfaceHost host = activeSurfaceHost;
+        if (host != null && !releaseRequested) host.onHostResume();
     }
 
     /** Creates the first port. Subsequent calls request an orderly replacement. */
@@ -133,6 +164,21 @@ public final class DebugVodPlaybackSessionCoordinator {
                 handleReleased(callbackSessionId, callbackPort);
             }
         });
+        if (surfaceHostFactory != null) {
+            try {
+                activeSurfaceHost = surfaceHostFactory.create(created);
+                if (activeSurfaceHost == null) {
+                    throw new IllegalStateException("SurfaceHostFactory returned null");
+                }
+            } catch (Throwable failure) {
+                activeSurfaceHost = null;
+                Listener current = listener;
+                if (current != null) current.onSessionCreationFailed(sessionId, failure);
+                requestActiveRelease();
+                return;
+            }
+        }
+
         Listener current = listener;
         if (current != null) current.onSessionCreated(sessionId, created);
     }
@@ -149,6 +195,17 @@ public final class DebugVodPlaybackSessionCoordinator {
             throw new IllegalStateException("Unable to close active playback session");
         }
         releaseRequested = true;
+        SurfaceHost host = activeSurfaceHost;
+        activeSurfaceHost = null;
+        if (host != null) {
+            try {
+                host.dispose();
+            } catch (Throwable failure) {
+                Listener current = listener;
+                if (current != null) current.onSessionCreationFailed(releasingSessionId, failure);
+                // Engine release still runs; Media3 clears its output before player.release().
+            }
+        }
         try {
             releasingPort.release();
         } catch (Throwable failure) {
@@ -163,6 +220,7 @@ public final class DebugVodPlaybackSessionCoordinator {
         if (!eventAdapter.onSessionReleased(sessionId)) return;
 
         activePort = null;
+        activeSurfaceHost = null;
         releaseRequested = false;
         if (replacementPending && !terminalRelease) {
             replacementPending = false;
