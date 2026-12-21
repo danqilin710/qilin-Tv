@@ -93,14 +93,15 @@ public final class DebugVodSurfaceHost implements TextureView.SurfaceTextureList
             port.attachSurface(next);
             surface = next;
             surfaceAttachFailure = null;
-            Listener current = listener;
-            if (current != null) current.onSurfaceAttached();
         } catch (RuntimeException failure) {
             next.release();
             surfaceAttachFailure = failure;
             Listener current = listener;
             if (current != null) current.onSurfaceAttachFailed(failure);
+            return;
         }
+        Listener current = listener;
+        if (current != null) current.onSurfaceAttached();
     }
 
     @Override
