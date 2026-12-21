@@ -17,20 +17,128 @@ public final class BufferRepository implements AutoCloseable {
     public interface Clock { long nowMillis(); }
     public interface ProducerHandle { boolean isRunning(); void cancel(); }
 
+    /**
+     * Opaque, policy-qualified identity for one representation generation.
+     *
+     * The repository never parses validators or decides HTTP freshness. The host adapter
+     * must create CROSS_SESSION identities only after its own validation has succeeded.
+     * Raw ETags, Last-Modified values, credentials and URLs must not be passed as opaque keys;
+     * pass a host-generated, non-sensitive generation key instead.
+     */
     public static final class RepresentationIdentity {
+        public enum VersionKind {
+            IMMUTABLE_REVISION,
+            VALIDATED_STRONG_ETAG,
+            WEAK_ETAG,
+            LAST_MODIFIED
+        }
+
+        public enum ReuseScope {
+            CROSS_SESSION,
+            SESSION_ONLY
+        }
+
         private final String opaqueVersionKey;
-        public RepresentationIdentity(String opaqueVersionKey) {
-            if (opaqueVersionKey == null || opaqueVersionKey.trim().isEmpty()) {
-                throw new IllegalArgumentException("representation identity is required");
+        private final VersionKind versionKind;
+        private final ReuseScope reuseScope;
+        private final String sessionId;
+        private final String validationPolicyVersion;
+
+        private RepresentationIdentity(String opaqueVersionKey,
+                                       VersionKind versionKind,
+                                       ReuseScope reuseScope,
+                                       String sessionId,
+                                       String validationPolicyVersion) {
+            this.opaqueVersionKey = requireText(opaqueVersionKey, "opaqueVersionKey");
+            if (versionKind == null || reuseScope == null) {
+                throw new IllegalArgumentException("versionKind/reuseScope == null");
             }
-            this.opaqueVersionKey = opaqueVersionKey;
+            this.versionKind = versionKind;
+            this.reuseScope = reuseScope;
+            this.sessionId = sessionId;
+            this.validationPolicyVersion = requireText(validationPolicyVersion,
+                    "validationPolicyVersion");
+            if (reuseScope == ReuseScope.CROSS_SESSION
+                    && versionKind != VersionKind.IMMUTABLE_REVISION
+                    && versionKind != VersionKind.VALIDATED_STRONG_ETAG) {
+                throw new IllegalArgumentException("version kind is not eligible for cross-session reuse");
+            }
+            if (reuseScope == ReuseScope.SESSION_ONLY) {
+                this.sessionId = requireText(sessionId, "sessionId");
+                if (versionKind != VersionKind.WEAK_ETAG
+                        && versionKind != VersionKind.LAST_MODIFIED) {
+                    throw new IllegalArgumentException("session-only identity requires a weak validator");
+                }
+            } else if (sessionId != null) {
+                throw new IllegalArgumentException("cross-session identity must not contain sessionId");
+            }
         }
+
+        /** Caller asserts that the revision is immutable for the lifetime of the key. */
+        public static RepresentationIdentity immutableRevision(String opaqueRevisionKey,
+                                                                String policyVersion) {
+            return new RepresentationIdentity(opaqueRevisionKey, VersionKind.IMMUTABLE_REVISION,
+                    ReuseScope.CROSS_SESSION, null, policyVersion);
+        }
+
+        /**
+         * Call only after the host's freshness resolution has validated the strong ETag
+         * and bound the corresponding media request to that validator (for example If-Match).
+         */
+        public static RepresentationIdentity validatedStrongEtag(String opaqueGenerationKey,
+                                                                  String policyVersion) {
+            return new RepresentationIdentity(opaqueGenerationKey, VersionKind.VALIDATED_STRONG_ETAG,
+                    ReuseScope.CROSS_SESSION, null, policyVersion);
+        }
+
+        /** Weak ETag and Last-Modified may identify data within one session, never across sessions. */
+        public static RepresentationIdentity sessionOnly(VersionKind kind,
+                                                          String opaqueGenerationKey,
+                                                          String sessionId,
+                                                          String policyVersion) {
+            if (kind != VersionKind.WEAK_ETAG && kind != VersionKind.LAST_MODIFIED) {
+                throw new IllegalArgumentException("sessionOnly supports WEAK_ETAG or LAST_MODIFIED");
+            }
+            return new RepresentationIdentity(opaqueGenerationKey, kind, ReuseScope.SESSION_ONLY,
+                    sessionId, policyVersion);
+        }
+
         public String value() { return opaqueVersionKey; }
+        public VersionKind versionKind() { return versionKind; }
+        public ReuseScope reuseScope() { return reuseScope; }
+        public String sessionId() { return sessionId; }
+        public String validationPolicyVersion() { return validationPolicyVersion; }
+        public boolean canReuseAcrossSessions() { return reuseScope == ReuseScope.CROSS_SESSION; }
+
         @Override public boolean equals(Object other) {
-            return other instanceof RepresentationIdentity
-                    && opaqueVersionKey.equals(((RepresentationIdentity) other).opaqueVersionKey);
+            if (!(other instanceof RepresentationIdentity)) return false;
+            RepresentationIdentity that = (RepresentationIdentity) other;
+            return opaqueVersionKey.equals(that.opaqueVersionKey)
+                    && versionKind == that.versionKind
+                    && reuseScope == that.reuseScope
+                    && equalNullable(sessionId, that.sessionId)
+                    && validationPolicyVersion.equals(that.validationPolicyVersion);
         }
-        @Override public int hashCode() { return opaqueVersionKey.hashCode(); }
+
+        @Override public int hashCode() {
+            int result = opaqueVersionKey.hashCode();
+            result = 31 * result + versionKind.hashCode();
+            result = 31 * result + reuseScope.hashCode();
+            result = 31 * result + (sessionId == null ? 0 : sessionId.hashCode());
+            result = 31 * result + validationPolicyVersion.hashCode();
+            return result;
+        }
+
+        private static boolean equalNullable(Object left, Object right) {
+            return left == null ? right == null : left.equals(right);
+        }
+
+        private static String requireText(String value, String name) {
+            if (value == null || value.trim().isEmpty()) {
+                throw new IllegalArgumentException(name + " is required");
+            }
+            return value;
+        }
     }
 
     public static final class Key {

@@ -23,6 +23,71 @@ public class BufferRepositoryTest {
         repository.close();
     }
 
+    @Test public void immutableRevisionAndValidatedStrongEtagAreCrossSessionIdentities() {
+        BufferRepository.RepresentationIdentity revision =
+                BufferRepository.RepresentationIdentity.immutableRevision("generation-7", "p1-policy-1");
+        BufferRepository.RepresentationIdentity strong =
+                BufferRepository.RepresentationIdentity.validatedStrongEtag("generation-7", "p1-policy-1");
+        assertTrue(revision.canReuseAcrossSessions());
+        assertTrue(strong.canReuseAcrossSessions());
+        assertNotEquals(revision, strong);
+        assertEquals(BufferRepository.RepresentationIdentity.immutableRevision("generation-7", "p1-policy-1"),
+                revision);
+    }
+
+    @Test public void weakEtagAndLastModifiedAreSessionScoped() {
+        BufferRepository.RepresentationIdentity weakA =
+                BufferRepository.RepresentationIdentity.sessionOnly(
+                        BufferRepository.RepresentationIdentity.VersionKind.WEAK_ETAG,
+                        "opaque-weak-generation", "session-A", "p1-policy-1");
+        BufferRepository.RepresentationIdentity weakASameSession =
+                BufferRepository.RepresentationIdentity.sessionOnly(
+                        BufferRepository.RepresentationIdentity.VersionKind.WEAK_ETAG,
+                        "opaque-weak-generation", "session-A", "p1-policy-1");
+        BufferRepository.RepresentationIdentity weakB =
+                BufferRepository.RepresentationIdentity.sessionOnly(
+                        BufferRepository.RepresentationIdentity.VersionKind.WEAK_ETAG,
+                        "opaque-weak-generation", "session-B", "p1-policy-1");
+        BufferRepository.RepresentationIdentity modified =
+                BufferRepository.RepresentationIdentity.sessionOnly(
+                        BufferRepository.RepresentationIdentity.VersionKind.LAST_MODIFIED,
+                        "opaque-last-modified-generation", "session-A", "p1-policy-1");
+
+        assertFalse(weakA.canReuseAcrossSessions());
+        assertEquals(weakA, weakASameSession);
+        assertNotEquals(weakA, weakB);
+        assertNotEquals(weakA, modified);
+    }
+
+    @Test public void identityPolicyVersionParticipatesInEquality() {
+        BufferRepository.RepresentationIdentity oldPolicy =
+                BufferRepository.RepresentationIdentity.validatedStrongEtag("same-generation", "policy-1");
+        BufferRepository.RepresentationIdentity newPolicy =
+                BufferRepository.RepresentationIdentity.validatedStrongEtag("same-generation", "policy-2");
+        assertNotEquals(oldPolicy, newPolicy);
+    }
+
+    @Test public void crossSessionReuseRejectsWeakAndLastModifiedValidators() {
+        try {
+            BufferRepository.RepresentationIdentity.sessionOnly(
+                    BufferRepository.RepresentationIdentity.VersionKind.WEAK_ETAG,
+                    "opaque", "session", "policy");
+            fail("session-only factory must not create a cross-session identity");
+        } catch (IllegalArgumentException expected) { }
+        try {
+            BufferRepository.RepresentationIdentity.sessionOnly(
+                    BufferRepository.RepresentationIdentity.VersionKind.LAST_MODIFIED,
+                    "opaque", "", "policy");
+            fail("session id is mandatory");
+        } catch (IllegalArgumentException expected) { }
+        try {
+            BufferRepository.RepresentationIdentity.sessionOnly(
+                    BufferRepository.RepresentationIdentity.VersionKind.VALIDATED_STRONG_ETAG,
+                    "opaque", "session", "policy");
+            fail("strong ETag must use the validated cross-session factory");
+        } catch (IllegalArgumentException expected) { }
+    }
+
     @Test public void ttlCannotEvictActiveReaderButReleasesAfterLeaseCloses() throws Exception {
         AtomicLong now = new AtomicLong(1000L);
         BufferRepository repository = newRepository(now, 1024L);
@@ -146,7 +211,6 @@ public class BufferRepositoryTest {
         repository.close();
     }
 
-
     @Test public void producerHandleMustBeDetachedAndCanThenBeReplaced() throws Exception {
         BufferRepository repository = newRepository(new AtomicLong(100L), 128L);
         BufferRepository.Key key = key("resource", "etag:1");
@@ -179,13 +243,11 @@ public class BufferRepositoryTest {
         writer.fail(new java.io.IOException("network failed"));
         assertEquals(32L, repository.retainedBytes());
         repository.evictExpired();
-        // Not expired yet: failed stream remains available to drain any produced bytes.
         assertTrue(repository.contains(key));
         repository.close();
         assertEquals(0L, repository.retainedBytes());
         assertEquals(BufferStream.State.DISPOSED, stream.state());
     }
-
 
     @Test public void explicitTrimReleasesIdleEntriesToTargetBudget() throws Exception {
         BufferRepository repository = newRepository(new AtomicLong(100L), 64L);
@@ -210,6 +272,7 @@ public class BufferRepositoryTest {
     }
 
     private static BufferRepository.Key key(String resource, String version) {
-        return new BufferRepository.Key(resource, new BufferRepository.RepresentationIdentity(version));
+        return new BufferRepository.Key(resource,
+                BufferRepository.RepresentationIdentity.immutableRevision(version, "test-policy-1"));
     }
 }
