@@ -32,6 +32,9 @@ public final class VodPlaybackBuildIntegration {
         return false;
     }
 
+    public boolean onHostPause() { return false; }
+    public boolean onHostResume() { return false; }
+
     public boolean onStartWatchdog() { return false; }
 
     public void release() { }

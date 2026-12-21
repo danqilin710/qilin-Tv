@@ -1339,12 +1339,14 @@ public class PlayFragment extends BaseLazyFragment {
     // takagen99 : Picture-in-Picture support
     public boolean extPlay;
     
-    @Override
+        @Override
     public void onPause() {
         super.onPause();
         if (mVideoView != null) {
             getVodController().mProgressTop.setAlpha(0);
-            mVideoView.pause();
+            boolean engineHandled = vodPlaybackBuildIntegration != null
+                    && vodPlaybackBuildIntegration.onHostPause();
+            if (!engineHandled) mVideoView.pause();
         }
     }
 
@@ -1353,26 +1355,25 @@ public class PlayFragment extends BaseLazyFragment {
         super.onResume();
         if (mVideoView != null) {
             getVodController().mProgressTop.setAlpha(1);
-            mVideoView.resume();
+            boolean engineHandled = vodPlaybackBuildIntegration != null
+                    && vodPlaybackBuildIntegration.onHostResume();
+            if (!engineHandled) mVideoView.resume();
         }
     }
 
     @Override
     public void onHiddenChanged(boolean hidden) {
-        if (hidden) {
-            if (mVideoView != null) {
-                mVideoView.pause();
-            }
-        } else {
-            if (mVideoView != null) {
-                mVideoView.resume();
-            }
+        boolean engineHandled = vodPlaybackBuildIntegration != null
+                && (hidden ? vodPlaybackBuildIntegration.onHostPause()
+                           : vodPlaybackBuildIntegration.onHostResume());
+        if (!engineHandled && mVideoView != null) {
+            if (hidden) mVideoView.pause();
+            else mVideoView.resume();
         }
         super.onHiddenChanged(hidden);
     }
 
-    @Override
-    public void onDestroyView() {
+public void onDestroyView() {
         super.onDestroyView();
         if(executorService!=null){
             executorService.shutdownNow();

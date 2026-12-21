@@ -169,6 +169,18 @@ public final class VodPlaybackBuildIntegration {
         if (current != null) current.onFallback(Math.max(0L, positionMs), reason);
     }
 
+    public boolean onHostPause() {
+        if (coordinator == null) return false;
+        coordinator.onHostPause();
+        return true;
+    }
+
+    public boolean onHostResume() {
+        if (coordinator == null) return false;
+        coordinator.onHostResume();
+        return true;
+    }
+
     public boolean onStartWatchdog() {
         if (coordinator == null || fallbackDelivered) return false;
         PlaybackSnapshot snapshot = currentSnapshot();
