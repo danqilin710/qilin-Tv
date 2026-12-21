@@ -18,7 +18,6 @@ import com.github.tvbox.osc.player.MyVideoView;
 import com.github.tvbox.osc.player.controller.DebugEngineVodPlaybackControl;
 import com.github.tvbox.osc.player.controller.VodController;
 import com.github.tvbox.osc.playback.contract.PlaybackControlPort;
-import com.github.tvbox.osc.playback.contract.PlaybackRequest;
 import com.github.tvbox.osc.playback.controller.DebugVodControllerEventAdapter;
 import com.github.tvbox.osc.playback.debug.DebugVodPlaybackSessionCoordinator;
 import com.github.tvbox.osc.playback.routing.DebugVodPlaybackRouteFactory;
@@ -32,7 +31,6 @@ import org.json.JSONObject;
 
 import master.flame.danmaku.ui.widget.DanmakuView;
 
-import java.net.URI;
 
 public final class DebugVodSurfaceHostTestActivity extends Activity {
     private static final String TAG = "QilinVodSurfaceTest";
