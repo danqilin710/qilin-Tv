@@ -62,6 +62,8 @@ public final class DebugVodPlaybackControlPort implements PlaybackControlPort {
     @Override public void play() { engine.play(); }
     @Override public void pause() { engine.pause(); }
     @Override public void seekTo(long positionMs) { engine.seekTo(positionMs); }
+    @Override public void setPlaybackSpeed(float speed) { engine.setPlaybackSpeed(speed); }
+    @Override public float playbackSpeed() { return engine.playbackSpeed(); }
     @Override public void stop() { engine.stop(); }
     @Override public void attachSurface(@NonNull Surface surface) { engine.attachSurface(surface); }
     @Override public void clearSurface() { engine.clearSurface(); }
