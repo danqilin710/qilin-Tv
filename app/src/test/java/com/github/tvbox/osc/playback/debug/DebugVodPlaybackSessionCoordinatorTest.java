@@ -122,6 +122,8 @@ public class DebugVodPlaybackSessionCoordinatorTest {
         @Override public void play() { }
         @Override public void pause() { }
         @Override public void seekTo(long positionMs) { }
+        @Override public void setPlaybackSpeed(float speed) { }
+        @Override public float playbackSpeed() { return 1.0f; }
         @Override public void stop() { }
         @Override public void attachSurface(Surface surface) { }
         @Override public void clearSurface() { }
