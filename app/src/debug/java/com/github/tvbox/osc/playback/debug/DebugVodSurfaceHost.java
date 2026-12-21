@@ -83,8 +83,11 @@ public final class DebugVodSurfaceHost implements TextureView.SurfaceTextureList
         disposed = true;
         resumeAfterLifecyclePause = false;
         textureView.setSurfaceTextureListener(null);
-        clearAndReleaseSurface();
-        videoView.detachEngineTextureView(textureView);
+        try {
+            clearAndReleaseSurface();
+        } finally {
+            videoView.detachEngineTextureView(textureView);
+        }
     }
 
     @Override
@@ -168,6 +171,10 @@ public final class DebugVodSurfaceHost implements TextureView.SurfaceTextureList
             port.clearSurface();
         } catch (IllegalStateException ignored) {
             // Engine may already be in its asynchronous release sequence.
+        } catch (RuntimeException failure) {
+            surfaceAttachFailure = failure;
+            Listener currentListener = listener;
+            if (currentListener != null) currentListener.onSurfaceAttachFailed(failure);
         } finally {
             current.release();
         }
