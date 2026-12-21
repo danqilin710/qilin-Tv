@@ -959,7 +959,17 @@ public class PlayFragment extends BaseLazyFragment {
                 url = ControlManager.get().getAddress(true) + "dash/proxy.mpd";
             }
 
-            if (allowDebugEngine) {
+            String routeHost = Uri.parse(url).getHost();
+            boolean loopbackProxy = "127.0.0.1".equalsIgnoreCase(routeHost)
+                    || "localhost".equalsIgnoreCase(routeHost);
+            boolean segmentedRequest = videoSegmentationURL != null
+                    && videoSegmentationURL.contains(url);
+            boolean externalSubtitleSelected = playSubtitle != null && !playSubtitle.trim().isEmpty();
+            boolean media3PlayerSelected = curPl == PlaybackCompatProfile.PLAYER_EXO_HW
+                    || curPl == PlaybackCompatProfile.PLAYER_EXO_SW;
+
+            if (allowDebugEngine && media3PlayerSelected && !dashMedia
+                    && !loopbackProxy && !segmentedRequest && !externalSubtitleSelected) {
                 if (vodPlaybackBuildIntegration == null) {
                     vodPlaybackBuildIntegration = new VodPlaybackBuildIntegration();
                 }
@@ -1648,7 +1658,15 @@ public void onDestroyView() {
         }
     }
 
-    private void onStartWatchdog() {        if (vodPlaybackBuildIntegration != null
+    private void onStartWatchdog() {
+        if (vodPlaybackBuildIntegration != null && !isResumed()) {
+            mHandler.sendEmptyMessageDelayed(MSG_START_WATCHDOG, START_WATCHDOG_MS);
+            return;
+        }
+        if (vodPlaybackBuildIntegration != null
+                && vodPlaybackBuildIntegration.onStartWatchdog()) {
+            return;
+        }        if (vodPlaybackBuildIntegration != null
                 && vodPlaybackBuildIntegration.onStartWatchdog()) {
             return;
         }
