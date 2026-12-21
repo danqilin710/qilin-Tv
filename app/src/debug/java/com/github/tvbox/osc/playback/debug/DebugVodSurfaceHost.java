@@ -126,7 +126,12 @@ public final class DebugVodSurfaceHost
                 Log.i(TAG, "legacy_doikki_released after_surface_attach=true");
             }
         } catch (RuntimeException failure) {
-            next.release();
+            if (surface == next) {
+                // attachSurface succeeded but legacy handoff failed; undo the new binding.
+                clearAndReleaseSurface();
+            } else {
+                next.release();
+            }
             attachedTexture = null;
             reportSurfaceFailure(failure);
             return;
