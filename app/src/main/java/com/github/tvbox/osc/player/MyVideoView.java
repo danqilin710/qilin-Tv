@@ -18,6 +18,7 @@ import master.flame.danmaku.danmaku.model.DanmakuTimer;
 import master.flame.danmaku.ui.widget.DanmakuView;
 import xyz.doikki.videoplayer.player.AbstractPlayer;
 import xyz.doikki.videoplayer.player.VideoView;
+import xyz.doikki.videoplayer.player.ProgressManager;
 
 public class MyVideoView extends VideoView implements DrawHandler.Callback {
     private DanmakuView danmuView;
@@ -89,6 +90,22 @@ public class MyVideoView extends VideoView implements DrawHandler.Callback {
      * The caller must capture the legacy playback position before invoking
      * this method because BaseVideoView.release() resets its internal position.
      */
+    /**
+     * Release Doikki and its danmaku view without allowing its stale position
+     * to overwrite the newer Media3 fallback position already persisted by the host.
+     */
+    public void releaseWithoutSavingProgress() {
+        restoreLegacyRenderViewAfterEngine();
+        ProgressManager previousManager = mProgressManager;
+        mProgressManager = null;
+        try {
+            super.release();
+            if (haveDanmu()) danmuView.release();
+        } finally {
+            mProgressManager = previousManager;
+        }
+    }
+
     public void releaseLegacyPlayerPreservingDanmaku() {
         restoreLegacyRenderViewAfterEngine();
         super.release();

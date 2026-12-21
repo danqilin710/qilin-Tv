@@ -1014,7 +1014,8 @@ public class PlayFragment extends BaseLazyFragment {
 
             // Rejected formats, Release builds and fallback all retain Doikki.
             releaseDebugVodIntegration();
-            mVideoView.release();
+            if (fallbackPositionMs >= 0L) mVideoView.releaseWithoutSavingProgress();
+            else mVideoView.release();
             PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg, dashMedia ? dashExoPl : -1, true);
             mVideoView.setProgressKey(progressKey);
             if (headers != null) mVideoView.setUrl(url, headers);
