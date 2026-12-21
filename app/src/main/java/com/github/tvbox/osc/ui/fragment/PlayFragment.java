@@ -93,6 +93,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.github.tvbox.osc.util.PlaybackCompatProfile;
 import com.github.tvbox.osc.util.PlayerHelper;
+import com.github.tvbox.osc.playback.integration.VodPlaybackBuildIntegration;
 import com.github.tvbox.osc.util.LineOrder;
 import com.github.tvbox.osc.util.PlaybackCandidates;
 import com.github.tvbox.osc.util.SiteQualityStore;
@@ -189,6 +190,7 @@ public class PlayFragment extends BaseLazyFragment {
     private ImageView mPlayLoadErr;
     private ProgressBar mPlayLoading;
     private VodController mController;
+    @Nullable private VodPlaybackBuildIntegration vodPlaybackBuildIntegration;
     private SourceViewModel sourceViewModel;
     private Handler mHandler;
 
@@ -883,85 +885,151 @@ public class PlayFragment extends BaseLazyFragment {
     }
 
     void startPlayUrl(String url, HashMap<String, String> headers) {
+        startPlayUrlInternal(url, headers, true, -1L);
+    }
+
+    private void startPlayUrlInternal(
+            String requestedUrl,
+            HashMap<String, String> headers,
+            boolean allowDebugEngine,
+            long fallbackPositionMs) {
         if (!isAdded()) return;
-        final String finalUrl = url;
-        requireActivity().runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
-                stopParse();
-                if (mVideoView != null) {
-                    mVideoView.release();
-                    if (finalUrl != null) {
-                        String url = finalUrl;
-                        videoURL = url;
-                        if (!url.equals(currentPlayUrl)) {
-                            currentPlayUrl = url;
-                            currentPlayHeaders = headers;
-                            triedCompatModes.clear();
-                            compatDowngraded = false;
-                        }
-                        recordCurrentCompatMode();
-                        try {
-                            int playerType = mVodPlayerCfg.getInt("pl");
-                            // takagen99: Check for External Player
-                            extPlay = false;
-                            if (playerType >= 10) {
-                                VodInfo.VodSeries vs = mVodInfo.seriesMap.get(mVodInfo.playFlag).get(mVodInfo.playIndex);
-                                String playTitle = mVodInfo.name + " : " + vs.name;
-                                setTip("调用外部播放器" + PlayerHelper.getPlayerName(playerType) + "进行播放", true, false);
-                                boolean callResult = false;
-                                switch (playerType) {
-                                    case 10: {
-                                        extPlay = true;
-                                        callResult = MXPlayer.run(requireActivity(), url, playTitle, playSubtitle, headers);
-                                        break;
-                                    }
-                                    case 11: {
-                                        extPlay = true;
-                                        callResult = ReexPlayer.run(requireActivity(), url, playTitle, playSubtitle, headers);
-                                        break;
-                                    }
-                                    case 12: {
-                                        extPlay = true;
-                                        callResult = Kodi.run(requireActivity(), url, playTitle, playSubtitle, headers);
-                                        break;
-                                    }
-                                }
-                                setTip("调用外部播放器" + PlayerHelper.getPlayerName(playerType) + (callResult ? "成功" : "失败"), callResult, !callResult);
-                                return;
-                            }
-                        } catch (JSONException e) {
-                            e.printStackTrace();
-                        }
-                        hideTip();
-                        int curPl = mVodPlayerCfg != null ? mVodPlayerCfg.optInt("pl", PlaybackCompatProfile.PLAYER_EXO_HW) : PlaybackCompatProfile.PLAYER_EXO_HW;
-                        int dashExoPl = (curPl == PlaybackCompatProfile.PLAYER_EXO_SW) ? PlaybackCompatProfile.PLAYER_EXO_SW : PlaybackCompatProfile.PLAYER_EXO_HW;
-                        if (url.startsWith("data:application/dash+xml;base64,")) {
-                            PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg, dashExoPl, true);
-                            App.getInstance().setDashData(url.split("base64,")[1]);
-                            url = ControlManager.get().getAddress(true) + "dash/proxy.mpd";
-                        } else if (url.contains(".mpd") || url.contains("type=mpd")) {
-                            PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg, dashExoPl, true);
-                        } else {
-                            PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg, -1, true);
-                        }
-                        mVideoView.setProgressKey(progressKey);
-                        if (headers != null) {
-                            mVideoView.setUrl(url, headers);
-                        } else {
-                            mVideoView.setUrl(url);
-                        }
-                        playerStartAt = SystemClock.elapsedRealtime();
-                        if (playRequestAt > 0) PlaybackPerfLog.log("player_start_after_request", playRequestAt, "");
-                        mVideoView.start();
-                        mController.resetSpeed();
-                        // 起播看门狗：一直缓冲却不报错时（Exo 常见）按失败处理，进入换线 / 换源
-                        mHandler.removeMessages(MSG_START_WATCHDOG);
-                        mHandler.sendEmptyMessageDelayed(MSG_START_WATCHDOG, START_WATCHDOG_MS);
-                    }
-                }
+        final String finalUrl = requestedUrl;
+        requireActivity().runOnUiThread(() -> {
+            stopParse();
+            if (mVideoView == null) return;
+            if (finalUrl == null) {
+                releaseDebugVodIntegration();
+                mVideoView.release();
+                return;
             }
+
+            String url = finalUrl;
+            videoURL = url;
+            if (!url.equals(currentPlayUrl)) {
+                currentPlayUrl = url;
+                currentPlayHeaders = headers;
+                triedCompatModes.clear();
+                compatDowngraded = false;
+            }
+            recordCurrentCompatMode();
+
+            try {
+                int playerType = mVodPlayerCfg.getInt("pl");
+                extPlay = false;
+                if (playerType >= 10) {
+                    releaseDebugVodIntegration();
+                    mVideoView.release();
+                    VodInfo.VodSeries vs = mVodInfo.seriesMap.get(mVodInfo.playFlag).get(mVodInfo.playIndex);
+                    String playTitle = mVodInfo.name + " : " + vs.name;
+                    setTip("调用外部播放器" + PlayerHelper.getPlayerName(playerType) + "进行播放", true, false);
+                    boolean callResult = false;
+                    switch (playerType) {
+                        case 10:
+                            extPlay = true;
+                            callResult = MXPlayer.run(requireActivity(), url, playTitle, playSubtitle, headers);
+                            break;
+                        case 11:
+                            extPlay = true;
+                            callResult = ReexPlayer.run(requireActivity(), url, playTitle, playSubtitle, headers);
+                            break;
+                        case 12:
+                            extPlay = true;
+                            callResult = Kodi.run(requireActivity(), url, playTitle, playSubtitle, headers);
+                            break;
+                    }
+                    setTip("调用外部播放器" + PlayerHelper.getPlayerName(playerType)
+                            + (callResult ? "成功" : "失败"), callResult, !callResult);
+                    return;
+                }
+            } catch (JSONException e) {
+                e.printStackTrace();
+            }
+
+            hideTip();
+            int curPl = mVodPlayerCfg != null
+                    ? mVodPlayerCfg.optInt("pl", PlaybackCompatProfile.PLAYER_EXO_HW)
+                    : PlaybackCompatProfile.PLAYER_EXO_HW;
+            int dashExoPl = (curPl == PlaybackCompatProfile.PLAYER_EXO_SW)
+                    ? PlaybackCompatProfile.PLAYER_EXO_SW : PlaybackCompatProfile.PLAYER_EXO_HW;
+            if (url.startsWith("data:application/dash+xml;base64,")) {
+                PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg, dashExoPl, true);
+                App.getInstance().setDashData(url.split("base64,")[1]);
+                url = ControlManager.get().getAddress(true) + "dash/proxy.mpd";
+            } else if (url.contains(".mpd") || url.contains("type=mpd")) {
+                PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg, dashExoPl, true);
+            }
+
+            if (allowDebugEngine) {
+                if (vodPlaybackBuildIntegration == null) {
+                    vodPlaybackBuildIntegration = new VodPlaybackBuildIntegration();
+                }
+                final String engineUrl = url;
+                final long startPosition = fallbackPositionMs >= 0L
+                        ? fallbackPositionMs : getSavedPlaybackStartPosition();
+                String contentId = MD5.string2MD5(
+                        String.valueOf(mVodInfo == null ? "" : mVodInfo.id));
+                String requestSourceId = sourceKey == null || sourceKey.trim().isEmpty()
+                        ? "unknown-source" : sourceKey;
+                String variantId = String.valueOf(mVodInfo == null ? "" : mVodInfo.playFlag)
+                        + ":" + (mVodInfo == null ? -1 : mVodInfo.playIndex);
+
+                boolean routed = vodPlaybackBuildIntegration.tryStart(
+                        requireActivity(), mVideoView, mController,
+                        engineUrl, headers, contentId, requestSourceId, variantId,
+                        startPosition,
+                        new VodPlaybackBuildIntegration.Callback() {
+                            @Override public void onFirstFrame() {
+                                PlayFragment.this.onFirstFrame();
+                            }
+
+                            @Override public void onCompleted() {
+                                PlayFragment.this.playNext(true);
+                            }
+
+                            @Override public void onFallback(long positionMs, String reason) {
+                                if (!isAdded() || mVideoView == null) return;
+                                if (progressKey != null && positionMs >= 0L) {
+                                    CacheManager.save(MD5.string2MD5(progressKey), positionMs);
+                                }
+                                LOG.i("Debug VOD engine fallback: " + reason);
+                                startPlayUrlInternal(engineUrl, headers, false, positionMs);
+                            }
+                        });
+                if (routed) return;
+            }
+
+            // Rejected formats, Release builds and fallback all retain Doikki.
+            releaseDebugVodIntegration();
+            mVideoView.release();
+            PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg, -1, true);
+            mVideoView.setProgressKey(progressKey);
+            if (headers != null) mVideoView.setUrl(url, headers);
+            else mVideoView.setUrl(url);
+            playerStartAt = SystemClock.elapsedRealtime();
+            if (playRequestAt > 0) PlaybackPerfLog.log("player_start_after_request", playRequestAt, "");
+            mVideoView.start();
+            mController.resetSpeed();
+            mHandler.removeMessages(MSG_START_WATCHDOG);
+            mHandler.sendEmptyMessageDelayed(MSG_START_WATCHDOG, START_WATCHDOG_MS);
         });
+    }
+
+    private long getSavedPlaybackStartPosition() {
+        long saved = 0L;
+        if (progressKey != null) {
+            Object cached = CacheManager.getCache(MD5.string2MD5(progressKey));
+            if (cached instanceof Number) saved = Math.max(0L, ((Number) cached).longValue());
+        }
+        long skip = mVodPlayerCfg == null ? 0L
+                : Math.max(0, mVodPlayerCfg.optInt("st", 0)) * 1000L;
+        return Math.max(saved, skip);
+    }
+
+    private void releaseDebugVodIntegration() {
+        if (vodPlaybackBuildIntegration == null) return;
+        vodPlaybackBuildIntegration.release();
+        vodPlaybackBuildIntegration = null;
     }
 
     private void initSubtitleView() {
@@ -1318,6 +1386,7 @@ public class PlayFragment extends BaseLazyFragment {
         }
         EventBus.getDefault().unregister(this);
         if (mVideoView != null) {
+            releaseDebugVodIntegration();
             mVideoView.release();
             mVideoView = null;
         }

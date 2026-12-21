@@ -1,0 +1,181 @@
+package com.github.tvbox.osc.playback.integration;
+
+import android.app.Activity;
+import android.util.Log;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import com.github.tvbox.osc.player.MyVideoView;
+import com.github.tvbox.osc.player.controller.VodController;
+import com.github.tvbox.osc.playback.contract.PlaybackControlPort;
+import com.github.tvbox.osc.playback.contract.PlaybackSnapshot;
+import com.github.tvbox.osc.playback.controller.DebugVodControllerEventAdapter;
+import com.github.tvbox.osc.playback.debug.DebugVodPlaybackSessionCoordinator;
+import com.github.tvbox.osc.playback.debug.DebugVodSurfaceHost;
+import com.github.tvbox.osc.playback.routing.DebugVodPlaybackRouteFactory;
+import com.github.tvbox.osc.playback.routing.Mp4PlaybackClassifier;
+import com.github.tvbox.osc.player.controller.DebugEngineVodPlaybackControl;
+
+import java.util.HashMap;
+
+/** Debug-only VOD bridge. Doikki remains paused and available until fallback is no longer needed. */
+public final class VodPlaybackBuildIntegration {
+    private static final String TAG = "QilinVodIntegration";
+
+    public interface Callback {
+        void onFirstFrame();
+        void onCompleted();
+        void onFallback(long positionMs, String reason);
+    }
+
+    @Nullable private DebugVodPlaybackSessionCoordinator coordinator;
+    @Nullable private DebugVodPlaybackRouteFactory routeFactory;
+    @Nullable private DebugEngineVodPlaybackControl control;
+    @Nullable private Callback callback;
+    private long requestedStartPositionMs;
+    private boolean fallbackDelivered;
+
+    public boolean tryStart(
+            @NonNull Activity activity,
+            @NonNull MyVideoView videoView,
+            @NonNull VodController controller,
+            @NonNull String url,
+            @Nullable HashMap<String, String> headers,
+            @NonNull String contentId,
+            @NonNull String sourceId,
+            @NonNull String variantId,
+            long startPositionMs,
+            @NonNull Callback callback) {
+        Mp4PlaybackClassifier.Result admission = Mp4PlaybackClassifier.classify(url, null);
+        if (!admission.isAccepted()) {
+            release();
+            return false;
+        }
+
+        this.callback = callback;
+        requestedStartPositionMs = Math.max(0L, startPositionMs);
+        fallbackDelivered = false;
+
+        if (coordinator == null) {
+            videoView.pause();
+            videoView.pauseDanmakuForEngine();
+            createSession(activity, videoView, controller);
+            routeFactory = new DebugVodPlaybackRouteFactory(() -> request -> {
+                PlaybackControlPort active = coordinator == null ? null : coordinator.currentPort();
+                if (active == null || control == null) {
+                    throw new IllegalStateException("Debug Media3 session is unavailable");
+                }
+                control.prepare(request);
+                if (requestedStartPositionMs > 0L) active.seekTo(requestedStartPositionMs);
+                control.start();
+            });
+        }
+
+        DebugVodPlaybackRouteFactory.RouteResult result = routeFactory.route(
+                url, null, contentId, sourceId, variantId, headers);
+        if (!result.isAccepted()) {
+            release();
+            return false;
+        }
+        if (!result.isDispatched()) {
+            deliverFallback(requestedStartPositionMs,
+                    result.failure() == null ? "DISPATCH_FAILED"
+                            : result.failure().getClass().getSimpleName());
+        }
+        return true;
+    }
+
+    private void createSession(
+            Activity activity, MyVideoView videoView, VodController controller) {
+        DebugVodControllerEventAdapter adapter = new DebugVodControllerEventAdapter(
+                new DebugVodControllerEventAdapter.Listener() {
+                    @Override public void onStateChanged(int state) { }
+                    @Override public void prepared() { }
+                    @Override public void playStarted() {
+                        PlaybackSnapshot snapshot = currentSnapshot();
+                        if (videoView.getDanmuView() != null && videoView.getDanmuView().isPrepared()) {
+                            videoView.getDanmuView().start(snapshot == null
+                                    ? requestedStartPositionMs : snapshot.positionMs());
+                        }
+                        Callback current = VodPlaybackBuildIntegration.this.callback;
+                        if (current != null && !fallbackDelivered) current.onFirstFrame();
+                    }
+                    @Override public void playNext(boolean removeProgress) {
+                        Callback current = VodPlaybackBuildIntegration.this.callback;
+                        if (current != null && !fallbackDelivered) current.onCompleted();
+                    }
+                    @Override public void errReplay() {
+                        PlaybackSnapshot snapshot = currentSnapshot();
+                        long position = snapshot == null
+                                ? requestedStartPositionMs : snapshot.positionMs();
+                        deliverFallback(position, "ENGINE_ERROR");
+                    }
+                });
+
+        coordinator = new DebugVodPlaybackSessionCoordinator(
+                activity,
+                adapter,
+                port -> new DebugVodSurfaceHost(videoView, port,
+                        new DebugVodSurfaceHost.Listener() {
+                            @Override public void onSurfaceAttached() {
+                                Log.i(TAG, "MEDIA3_SURFACE_ATTACHED");
+                            }
+                            @Override public void onSurfaceAttachFailed(RuntimeException failure) {
+                                deliverFallback(requestedStartPositionMs,
+                                        "SURFACE_" + failure.getClass().getSimpleName());
+                            }
+                        }),
+                new DebugVodPlaybackSessionCoordinator.Listener() {
+                    @Override public void onSessionCreated(long sessionId, PlaybackControlPort port) {
+                        control = new DebugEngineVodPlaybackControl(controller, port);
+                        Log.i(TAG, "MEDIA3_SESSION_CREATED id=" + sessionId);
+                    }
+                    @Override public void onSessionCreationFailed(long sessionId, Throwable failure) {
+                        deliverFallback(requestedStartPositionMs,
+                                "SESSION_" + failure.getClass().getSimpleName());
+                    }
+                });
+        coordinator.startOrReplace();
+    }
+
+    @Nullable
+    private PlaybackSnapshot currentSnapshot() {
+        try {
+            PlaybackControlPort port = coordinator == null ? null : coordinator.currentPort();
+            return port == null ? null : port.snapshot();
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
+    }
+
+    private void deliverFallback(long positionMs, String reason) {
+        if (fallbackDelivered) return;
+        fallbackDelivered = true;
+        Callback current = callback;
+        DebugVodPlaybackSessionCoordinator oldCoordinator = coordinator;
+        coordinator = null;
+        routeFactory = null;
+        control = null;
+        if (oldCoordinator != null) {
+            try {
+                oldCoordinator.release();
+            } catch (RuntimeException failure) {
+                Log.e(TAG, "Media3 release during fallback failed", failure);
+            }
+        }
+        Log.w(TAG, "FALLBACK_TO_DOIKKI reason=" + reason
+                + " positionMs=" + Math.max(0L, positionMs));
+        if (current != null) current.onFallback(Math.max(0L, positionMs), reason);
+    }
+
+    public void release() {
+        DebugVodPlaybackSessionCoordinator oldCoordinator = coordinator;
+        coordinator = null;
+        routeFactory = null;
+        control = null;
+        callback = null;
+        fallbackDelivered = true;
+        if (oldCoordinator != null) oldCoordinator.release();
+    }
+}

@@ -126,12 +126,8 @@ public final class DebugVodSurfaceHost
             Log.i(TAG, "surface_attached count=" + surfaceAttachCount
                     + " texture=" + System.identityHashCode(surfaceTexture));
 
-            // Handoff only after Media3 accepted the new output Surface.
-            if (!legacyPlayerReleased) {
-                videoView.releaseLegacyPlayerPreservingDanmaku();
-                legacyPlayerReleased = true;
-                Log.i(TAG, "legacy_doikki_released after_surface_attach=true");
-            }
+            // Keep the paused Doikki player alive as a Debug-only fallback.
+            // Surface attachment is not proof that Media3 can decode the media.
         } catch (RuntimeException failure) {
             if (surface == next) {
                 // attachSurface succeeded but legacy handoff failed; undo the new binding.
