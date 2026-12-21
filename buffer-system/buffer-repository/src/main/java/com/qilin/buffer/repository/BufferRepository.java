@@ -187,14 +187,25 @@ public final class BufferRepository implements AutoCloseable {
         @Override void close();
     }
 
+    /** A bounded, read-only view over a fully completed representation. */
+    public interface CompletedReader extends AutoCloseable {
+        int read(byte[] target, int offset, int length) throws IOException;
+        long position();
+        long contentLength();
+        String contentType();
+        @Override void close();
+    }
+
     private static final class Entry {
         final BufferStream stream;
         final long createdAt;
+        final String contentType;
         long lastAccess;
         int activeReaders;
         ProducerHandle producer;
-        Entry(BufferStream stream, long now) {
+        Entry(BufferStream stream, long now, String contentType) {
             this.stream = stream;
+            this.contentType = contentType;
             createdAt = now;
             lastAccess = now;
         }
@@ -223,6 +234,12 @@ public final class BufferRepository implements AutoCloseable {
     }
 
     public synchronized BufferStream create(Key key, BufferStream.Limits limits) throws IOException {
+        return create(key, limits, null);
+    }
+
+    /** Creates an entry with optional non-sensitive representation metadata. */
+    public synchronized BufferStream create(Key key, BufferStream.Limits limits,
+                                             String contentType) throws IOException {
         ensureOpen();
         evictExpired();
         requireNewKey(key);
@@ -233,7 +250,7 @@ public final class BufferRepository implements AutoCloseable {
             throw new IllegalArgumentException("chunk size exceeds repository memory budget");
         }
         BufferStream stream = new BufferStream.Segmented(limits, memoryBudget);
-        entries.put(key, new Entry(stream, clock.nowMillis()));
+        entries.put(key, new Entry(stream, clock.nowMillis(), contentType));
         return stream;
     }
 
@@ -264,6 +281,35 @@ public final class BufferRepository implements AutoCloseable {
         entry.activeReaders++;
         entry.lastAccess = clock.nowMillis();
         return new Lease(key, entry, reader);
+    }
+
+    /**
+     * Opens only a complete, fully retained byte range. A miss (including an OPEN,
+     * failed, cancelled, expired, or insufficient-range entry) returns null.
+     * The returned reader cannot read beyond the requested length.
+     */
+    public synchronized CompletedReader openCompletedReader(Key key, long position,
+                                                               long length) throws IOException {
+        ensureOpen();
+        evictExpired();
+        if (key == null || position < 0L || length < 0L) return null;
+        Entry entry = entries.get(key);
+        if (entry == null || entry.stream.state() != BufferStream.State.COMPLETED) return null;
+
+        long produced = entry.stream.producedBytes();
+        if (position > produced || length > produced - position) return null;
+
+        final BufferStream.Reader reader;
+        try {
+            // openReader atomically verifies the retained start and registers this cursor,
+            // protecting the requested bytes from subsequent reclamation.
+            reader = entry.stream.openReader(position);
+        } catch (IOException unavailableRange) {
+            return null;
+        }
+        entry.activeReaders++;
+        entry.lastAccess = clock.nowMillis();
+        return new CompletedLeaseReader(key, entry, reader, position, length);
     }
 
     public synchronized boolean contains(Key key) {
@@ -404,6 +450,47 @@ public final class BufferRepository implements AutoCloseable {
             }
         });
         return result;
+    }
+
+    private final class CompletedLeaseReader implements CompletedReader {
+        private final Key key;
+        private final Entry entry;
+        private final BufferStream.Reader reader;
+        private final long start;
+        private final long length;
+        private final AtomicBoolean released = new AtomicBoolean(false);
+
+        CompletedLeaseReader(Key key, Entry entry, BufferStream.Reader reader,
+                             long start, long length) {
+            this.key = key;
+            this.entry = entry;
+            this.reader = reader;
+            this.start = start;
+            this.length = length;
+        }
+
+        @Override public int read(byte[] target, int offset, int requested) throws IOException {
+            if (target == null) throw new NullPointerException("target");
+            if (offset < 0 || requested < 0 || offset > target.length - requested) {
+                throw new IndexOutOfBoundsException();
+            }
+            if (released.get()) throw new IOException("completed reader closed");
+            if (requested == 0) return 0;
+            long consumed = reader.position() - start;
+            if (consumed >= length) return -1;
+            int bounded = (int) Math.min((long) requested, length - consumed);
+            return reader.read(target, offset, bounded);
+        }
+
+        @Override public long position() { return reader.position(); }
+        @Override public long contentLength() { return length; }
+        @Override public String contentType() { return entry.contentType; }
+
+        @Override public void close() {
+            if (!released.compareAndSet(false, true)) return;
+            reader.close();
+            release(key, entry);
+        }
     }
 
     private final class Lease implements ReaderLease {
