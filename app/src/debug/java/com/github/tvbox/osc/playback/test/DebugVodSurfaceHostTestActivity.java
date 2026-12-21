@@ -157,7 +157,7 @@ public final class DebugVodSurfaceHostTestActivity extends Activity {
         try {
             URI uri = URI.create(urlInput.getText().toString().trim());
             PlaybackRequest request = PlaybackRequest.progressiveVod(
-                    uri, "debug-surface-host", "debug-host-test", "progressive-mp4");
+                    uri, "debug-surface-host", "debug-host-test", "progressive-mp4").build();
             port.prepare(request);
             append("PREPARE_REQUESTED hostPresent=" + (uri.getHost() != null));
         } catch (RuntimeException failure) {
