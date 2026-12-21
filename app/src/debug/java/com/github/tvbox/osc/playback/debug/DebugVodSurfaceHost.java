@@ -57,6 +57,8 @@ public final class DebugVodSurfaceHost
 
         // Keep Doikki alive until the new Engine has accepted a valid Surface.
         videoView.attachEngineTextureView(textureView);
+        Log.i(TAG, "overlay_structure_intact="
+                + videoView.isEngineOverlayStructureIntact(textureView));
     }
 
     public TextureView textureView() {
