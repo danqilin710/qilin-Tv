@@ -28,6 +28,7 @@ public final class DebugVodSurfaceHost implements TextureView.SurfaceTextureList
     @Nullable private RuntimeException surfaceAttachFailure;
     private boolean disposed;
     private boolean resumeAfterLifecyclePause;
+    private boolean resumeAfterLifecyclePause;
 
     public interface Listener {
         void onSurfaceAttached();
