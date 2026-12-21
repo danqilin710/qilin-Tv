@@ -24,6 +24,8 @@ import com.github.tvbox.osc.playback.contract.PlaybackEngine;
 import com.github.tvbox.osc.playback.contract.PlaybackListener;
 import com.github.tvbox.osc.playback.contract.PlaybackRequest;
 import com.github.tvbox.osc.playback.contract.PlaybackSnapshot;
+import com.github.tvbox.osc.util.PlaybackRequestFingerprint;
+import com.github.tvbox.osc.BuildConfig;
 import com.qilin.playback.engine.media3.VodMediaSourceFactory;
 import com.qilin.playback.engine.vod.VodPlaybackReadCoordinator;
 import com.qilin.playback.engine.vod.VodRequest;
@@ -139,6 +141,13 @@ public final class Media3VodEngineAdapter implements PlaybackEngine {
     public void prepare(PlaybackRequest request) {
         requireUsable();
         if (request == null) throw new NullPointerException("request");
+        if (BuildConfig.DEBUG) {
+            Log.i(TAG, "REQUEST_FINGERPRINT stage=ENGINE_PREPARE"
+                    + " url_fp=" + PlaybackRequestFingerprint.url(request.uri().toString())
+                    + " headers_fp=" + PlaybackRequestFingerprint.headers(request.headers())
+                    + " identity_fp=" + PlaybackRequestFingerprint.identity(
+                            request.contentId(), request.sourceId(), request.variantId()));
+        }
         activeRequest = request;
         clearLastError();
         MediaItem item = new MediaItem.Builder()

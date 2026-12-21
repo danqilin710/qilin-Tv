@@ -910,10 +910,11 @@ public class PlayFragment extends BaseLazyFragment {
             videoURL = url;
             if (!url.equals(currentPlayUrl)) {
                 currentPlayUrl = url;
-                currentPlayHeaders = headers;
                 triedCompatModes.clear();
                 compatDowngraded = false;
             }
+            // Headers belong to each resolved playback request, even when its URL is unchanged.
+            currentPlayHeaders = headers == null ? null : new HashMap<>(headers);
             recordCurrentCompatMode();
 
             try {

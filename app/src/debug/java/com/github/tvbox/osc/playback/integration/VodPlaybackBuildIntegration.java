@@ -15,6 +15,8 @@ import com.github.tvbox.osc.playback.debug.DebugVodPlaybackSessionCoordinator;
 import com.github.tvbox.osc.playback.debug.DebugVodSurfaceHost;
 import com.github.tvbox.osc.playback.routing.DebugVodPlaybackRouteFactory;
 import com.github.tvbox.osc.playback.routing.Mp4PlaybackClassifier;
+import com.github.tvbox.osc.util.PlaybackRequestFingerprint;
+
 import com.github.tvbox.osc.player.controller.DebugEngineVodPlaybackControl;
 
 import java.util.HashMap;
@@ -58,6 +60,11 @@ public final class VodPlaybackBuildIntegration {
         this.legacyVideoView = videoView;
         requestedStartPositionMs = Math.max(0L, startPositionMs);
         fallbackDelivered = false;
+        Log.i(TAG, "REQUEST_FINGERPRINT stage=HOST_ENTRY"
+                + " url_fp=" + PlaybackRequestFingerprint.url(url)
+                + " headers_fp=" + PlaybackRequestFingerprint.headers(headers)
+                + " identity_fp=" + PlaybackRequestFingerprint.identity(
+                        contentId, sourceId, variantId));
 
         if (coordinator == null) {
             videoView.pause();
