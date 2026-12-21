@@ -21,6 +21,7 @@ import com.github.tvbox.osc.playback.contract.PlaybackControlPort;
 import com.github.tvbox.osc.playback.contract.PlaybackRequest;
 import com.github.tvbox.osc.playback.controller.DebugVodControllerEventAdapter;
 import com.github.tvbox.osc.playback.debug.DebugVodPlaybackSessionCoordinator;
+import com.github.tvbox.osc.playback.routing.DebugVodPlaybackRouteFactory;
 import com.github.tvbox.osc.playback.debug.DebugVodSurfaceHost;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.PlaybackCompatProfile;
@@ -45,6 +46,7 @@ public final class DebugVodSurfaceHostTestActivity extends Activity {
     private PlaybackControlPort port;
     private DebugEngineVodPlaybackControl control;
     private DebugVodSurfaceHost surfaceHost;
+    private DebugVodPlaybackRouteFactory routeFactory;
 
     @Override protected void onCreate(Bundle state) {
         // The controller layout uses ?attr/color_theme; the application base theme does not define it.
@@ -54,7 +56,7 @@ public final class DebugVodSurfaceHostTestActivity extends Activity {
         getWindow().getDecorView().setBackgroundColor(Color.BLACK);
         setContentView(buildContent());
         initializeControllerPlayerConfig();
-        createPlaybackSession();
+        initializePlaybackRouteFactory();
     }
 
     private View buildContent() {
@@ -183,16 +185,41 @@ public final class DebugVodSurfaceHostTestActivity extends Activity {
         coordinator.startOrReplace();
     }
 
+    private void initializePlaybackRouteFactory() {
+        routeFactory = new DebugVodPlaybackRouteFactory(() -> {
+            createPlaybackSession();
+            return request -> {
+                if (coordinator == null) {
+                    throw new IllegalStateException("Debug playback coordinator unavailable");
+                }
+                if (coordinator.currentPort() == null) coordinator.startOrReplace();
+                PlaybackControlPort activePort = coordinator.currentPort();
+                if (activePort == null) {
+                    throw new IllegalStateException("Debug playback port unavailable");
+                }
+                port = activePort;
+                activePort.prepare(request);
+            };
+        });
+    }
+
     private void prepare() {
-        if (port == null) { append("PREPARE_REJECTED port_missing"); return; }
-        try {
-            URI uri = URI.create(urlInput.getText().toString().trim());
-            PlaybackRequest request = PlaybackRequest.progressiveVod(
-                    uri, "debug-surface-host", "debug-host-test", "progressive-mp4").build();
-            port.prepare(request);
-            append("PREPARE_REQUESTED hostPresent=" + (uri.getHost() != null));
-        } catch (RuntimeException failure) {
-            append("PREPARE_FAILED " + failure.getClass().getSimpleName());
+        if (routeFactory == null) { append("PREPARE_REJECTED route_factory_missing"); return; }
+        DebugVodPlaybackRouteFactory.RouteResult result = routeFactory.route(
+                urlInput.getText().toString().trim(),
+                null,
+                "debug-surface-host",
+                "debug-host-test",
+                "progressive-mp4",
+                null);
+        if (!result.isAccepted()) {
+            append("ROUTE_REJECTED reason=" + result.reason() + " legacy=DOIKKI");
+        } else if (!result.isDispatched()) {
+            RuntimeException failure = result.failure();
+            append("ROUTE_ACCEPTED dispatch_failed="
+                    + (failure == null ? "unknown" : failure.getClass().getSimpleName()));
+        } else {
+            append("ROUTE_ACCEPTED engine=MEDIA3 reason=" + result.reason());
         }
     }
 
