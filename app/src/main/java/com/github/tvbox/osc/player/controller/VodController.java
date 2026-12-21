@@ -7,6 +7,7 @@ import android.animation.AnimatorListenerAdapter;
 import android.annotation.SuppressLint;
 import android.annotation.TargetApi;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.content.pm.ActivityInfo;
 import android.os.Build;
 import android.os.Message;
@@ -155,7 +156,8 @@ public class VodController extends BaseController {
                         mHandler.postDelayed(mUpdateLayout, 255);   // Workaround Fix : SurfaceView
 
                         // takagen99: Check if Touch Screen, show back button
-                        if (((BaseActivity) mActivity).supportsTouch()) {
+                        if (mActivity != null && mActivity.getPackageManager()
+                                .hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)) {
                             mBack.setVisibility(VISIBLE);
                         }
                         updateDanmuBtn();
