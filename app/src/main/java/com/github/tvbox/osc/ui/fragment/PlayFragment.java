@@ -952,12 +952,11 @@ public class PlayFragment extends BaseLazyFragment {
                     : PlaybackCompatProfile.PLAYER_EXO_HW;
             int dashExoPl = (curPl == PlaybackCompatProfile.PLAYER_EXO_SW)
                     ? PlaybackCompatProfile.PLAYER_EXO_SW : PlaybackCompatProfile.PLAYER_EXO_HW;
+            boolean dashMedia = url.startsWith("data:application/dash+xml;base64,")
+                    || url.contains(".mpd") || url.contains("type=mpd");
             if (url.startsWith("data:application/dash+xml;base64,")) {
-                PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg, dashExoPl, true);
                 App.getInstance().setDashData(url.split("base64,")[1]);
                 url = ControlManager.get().getAddress(true) + "dash/proxy.mpd";
-            } else if (url.contains(".mpd") || url.contains("type=mpd")) {
-                PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg, dashExoPl, true);
             }
 
             if (allowDebugEngine) {
@@ -974,6 +973,10 @@ public class PlayFragment extends BaseLazyFragment {
                 String variantId = String.valueOf(mVodInfo == null ? "" : mVodInfo.playFlag)
                         + ":" + (mVodInfo == null ? -1 : mVodInfo.playIndex);
 
+                playerStartAt = SystemClock.elapsedRealtime();
+                if (playRequestAt > 0) PlaybackPerfLog.log("player_start_after_request", playRequestAt, "");
+                mHandler.removeMessages(MSG_START_WATCHDOG);
+                mHandler.sendEmptyMessageDelayed(MSG_START_WATCHDOG, START_WATCHDOG_MS);
                 boolean routed = vodPlaybackBuildIntegration.tryStart(
                         requireActivity(), mVideoView, mController,
                         engineUrl, headers, contentId, requestSourceId, variantId,
@@ -1002,7 +1005,7 @@ public class PlayFragment extends BaseLazyFragment {
             // Rejected formats, Release builds and fallback all retain Doikki.
             releaseDebugVodIntegration();
             mVideoView.release();
-            PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg, -1, true);
+            PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg, dashMedia ? dashExoPl : -1, true);
             mVideoView.setProgressKey(progressKey);
             if (headers != null) mVideoView.setUrl(url, headers);
             else mVideoView.setUrl(url);
@@ -1644,7 +1647,11 @@ public class PlayFragment extends BaseLazyFragment {
         }
     }
 
-    private void onStartWatchdog() {
+    private void onStartWatchdog() {        if (vodPlaybackBuildIntegration != null
+                && vodPlaybackBuildIntegration.onStartWatchdog()) {
+            return;
+        }
+
         // 详情页小窗没有换线链，慢源就让它继续缓冲
         if (firstFrameRecorded || mVideoView == null || extPlay || !isStandalone() || !isResumed()) return;
         int state = mVideoView.getCurrentPlayState();
