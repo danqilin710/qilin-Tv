@@ -307,6 +307,10 @@ public class BufferRepositoryTest {
         assertEquals(-1, reader.read(actual, 0, actual.length));
         reader.close();
         reader.close();
+        try {
+            reader.read(actual, 0, actual.length);
+            fail("closed completed reader must reject further reads");
+        } catch (java.io.IOException expectedClosed) { }
         repository.close();
     }
 
