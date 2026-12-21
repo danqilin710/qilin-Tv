@@ -6,6 +6,7 @@ import android.os.Looper;
 import androidx.annotation.NonNull;
 
 import com.github.tvbox.osc.playback.contract.PlaybackControlPort;
+import com.github.tvbox.osc.player.MyVideoView;
 import com.github.tvbox.osc.playback.contract.PlaybackRequest;
 import com.github.tvbox.osc.playback.contract.PlaybackSnapshot;
 import com.github.tvbox.osc.playback.contract.PlaybackStateMapper;
@@ -22,6 +23,8 @@ public final class DebugEngineVodPlaybackControl
 
     private final BaseController controller;
     private final PlaybackControlPort port;
+    @Nullable private final MyVideoView videoView;
+    private boolean firstFrameRendered;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final PlaybackStateMapper stateMapper = new PlaybackStateMapper();
 
@@ -46,10 +49,18 @@ public final class DebugEngineVodPlaybackControl
     public DebugEngineVodPlaybackControl(
             @NonNull BaseController controller,
             @NonNull PlaybackControlPort port) {
+        this(controller, port, null);
+    }
+
+    public DebugEngineVodPlaybackControl(
+            @NonNull BaseController controller,
+            @NonNull PlaybackControlPort port,
+            @Nullable MyVideoView videoView) {
         if (controller == null) throw new NullPointerException("controller");
         if (port == null) throw new NullPointerException("port");
         this.controller = controller;
         this.port = port;
+        this.videoView = videoView;
         port.setListener(this);
         controller.bindPlaybackControl(this);
     }
@@ -57,6 +68,7 @@ public final class DebugEngineVodPlaybackControl
     /** Begin a new item and publish the legacy PREPARING state before prepare. */
     public void prepare(@NonNull PlaybackRequest request) {
         stateMapper.resetForNewItem();
+        firstFrameRendered = false;
         controller.dispatchPlaybackSnapshot(
                 xyz.doikki.videoplayer.player.VideoView.STATE_PREPARING, 0L, 0L);
         port.prepare(request);
@@ -88,6 +100,11 @@ public final class DebugEngineVodPlaybackControl
     @Override
     public void onFirstFrameRendered() {
         PlaybackSnapshot snapshot = port.snapshot();
+        firstFrameRendered = true;
+        if (videoView != null && videoView.getDanmuView() != null
+                && videoView.getDanmuView().isPrepared()) {
+            videoView.getDanmuView().start(snapshot.positionMs());
+        }
         dispatch(snapshot, stateMapper.onFirstFrame(snapshot));
     }
 
@@ -107,8 +124,17 @@ public final class DebugEngineVodPlaybackControl
                 transition.legacyState(), snapshot.durationMs(), snapshot.positionMs());
     }
 
-    @Override public void start() { port.play(); startProgress(); }
-    @Override public void pause() { port.pause(); dispatchCurrentSnapshot(); }
+    @Override public void start() {
+        port.play();
+        if (firstFrameRendered && videoView != null) videoView.resumeDanmakuForEngine();
+        startProgress();
+    }
+
+    @Override public void pause() {
+        port.pause();
+        if (firstFrameRendered && videoView != null) videoView.pauseDanmakuForEngine();
+        dispatchCurrentSnapshot();
+    }
     @Override public void togglePlay() { if (isPlaying()) pause(); else start(); }
     @Override public boolean isPlaying() { return port.snapshot().isPlaying(); }
     @Override public long getDuration() { return Math.max(0L, port.snapshot().durationMs()); }
@@ -116,7 +142,12 @@ public final class DebugEngineVodPlaybackControl
 
     @Override
     public void seekTo(long positionMs) {
-        port.seekTo(Math.max(0L, positionMs));
+        long position = Math.max(0L, positionMs);
+        port.seekTo(position);
+        if (firstFrameRendered && videoView != null
+                && videoView.getDanmuView() != null && videoView.getDanmuView().isPrepared()) {
+            videoView.getDanmuView().seekTo(position);
+        }
         dispatchCurrentSnapshot();
     }
 

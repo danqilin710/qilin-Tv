@@ -75,6 +75,9 @@ public final class VodPlaybackBuildIntegration {
             });
         }
 
+        if (coordinator != null && control != null) {
+            videoView.pauseDanmakuForEngine();
+        }
         DebugVodPlaybackRouteFactory.RouteResult result = routeFactory.route(
                 url, null, contentId, sourceId, variantId, headers);
         if (!result.isAccepted()) {
@@ -96,11 +99,6 @@ public final class VodPlaybackBuildIntegration {
                     @Override public void onStateChanged(int state) { }
                     @Override public void prepared() { }
                     @Override public void playStarted() {
-                        PlaybackSnapshot snapshot = currentSnapshot();
-                        if (videoView.getDanmuView() != null && videoView.getDanmuView().isPrepared()) {
-                            videoView.getDanmuView().start(snapshot == null
-                                    ? requestedStartPositionMs : snapshot.positionMs());
-                        }
                         Callback current = VodPlaybackBuildIntegration.this.callback;
                         if (current != null && !fallbackDelivered) current.onFirstFrame();
                     }
@@ -131,7 +129,7 @@ public final class VodPlaybackBuildIntegration {
                         }),
                 new DebugVodPlaybackSessionCoordinator.Listener() {
                     @Override public void onSessionCreated(long sessionId, PlaybackControlPort port) {
-                        control = new DebugEngineVodPlaybackControl(controller, port);
+                        control = new DebugEngineVodPlaybackControl(controller, port, videoView);
                         Log.i(TAG, "MEDIA3_SESSION_CREATED id=" + sessionId);
                     }
                     @Override public void onSessionCreationFailed(long sessionId, Throwable failure) {
