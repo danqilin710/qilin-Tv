@@ -76,6 +76,13 @@ public final class DebugEngineVodPlaybackControl
     @Override
     public void onSnapshotChanged(@NonNull PlaybackSnapshot snapshot) {
         dispatch(snapshot, stateMapper.map(snapshot));
+        if (snapshot.isPlaying() || snapshot.state() == PlaybackSnapshot.State.BUFFERING) {
+            startProgress();
+        } else if (snapshot.state() == PlaybackSnapshot.State.ENDED
+                || snapshot.state() == PlaybackSnapshot.State.ERROR
+                || snapshot.state() == PlaybackSnapshot.State.IDLE) {
+            stopProgress();
+        }
     }
 
     @Override
