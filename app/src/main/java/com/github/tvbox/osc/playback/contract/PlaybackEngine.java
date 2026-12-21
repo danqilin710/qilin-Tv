@@ -20,6 +20,10 @@ public interface PlaybackEngine {
 
     void seekTo(long positionMs);
 
+    void setPlaybackSpeed(float speed);
+
+    float playbackSpeed();
+
     void stop();
 
     void attachSurface(Surface surface);
