@@ -22,7 +22,7 @@ Per-stream `Limits.maxRetainedBytes` remains an additional cap. It is not a subs
 - Closing/cancelling one reader never cancels another reader or the producer.
 - Producer cancellation transitions the stream and wakes blocked readers/writers; producer task cancellation remains owned by the task's handle.
 - Repository close detaches entries, invokes producer cancellation outside the repository monitor, disposes streams, and closes the budget.
-- Producer completion/failure is explicit: the producer must call `complete()` or `fail(cause)`. Terminal streams retain unread data until consumed or evicted.
+- Producer completion/failure is explicit: the producer must call `complete()` or `fail(cause)`, then call `detachProducer(key, handle)` in its task's `finally` block to release the repository's handle reference. Terminal streams retain unread data until consumed or evicted.
 
 ## Build and stress validation
 

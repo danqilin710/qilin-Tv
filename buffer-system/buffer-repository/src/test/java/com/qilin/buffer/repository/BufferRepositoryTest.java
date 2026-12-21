@@ -126,14 +126,16 @@ public class BufferRepositoryTest {
         BufferRepository.Key key = key("resource", "etag:1");
         BufferStream stream = repository.create(key, new BufferStream.Limits(16, 128));
         final AtomicBoolean running = new AtomicBoolean(true);
-        repository.attachProducer(key, new BufferRepository.ProducerHandle() {
+        final BufferRepository.ProducerHandle producerHandle = new BufferRepository.ProducerHandle() {
             @Override public boolean isRunning() { return running.get(); }
             @Override public void cancel() { running.set(false); }
-        });
+        };
+        repository.attachProducer(key, producerHandle);
         BufferStream.Writer writer = stream.openWriter();
         writer.write(new byte[48], 0, 48);
         writer.complete();
         running.set(false);
+        repository.detachProducer(key, producerHandle);
         assertEquals(48L, repository.retainedBytes());
         now.addAndGet(10_001L);
         repository.evictExpired();
@@ -142,6 +144,46 @@ public class BufferRepositoryTest {
         assertEquals(0L, stream.retainedBytes());
         assertEquals(0L, repository.retainedBytes());
         repository.close();
+    }
+
+
+    @Test public void producerHandleMustBeDetachedAndCanThenBeReplaced() throws Exception {
+        BufferRepository repository = newRepository(new AtomicLong(100L), 128L);
+        BufferRepository.Key key = key("resource", "etag:1");
+        repository.create(key, new BufferStream.Limits(16, 128));
+        final AtomicBoolean running = new AtomicBoolean(false);
+        BufferRepository.ProducerHandle first = new BufferRepository.ProducerHandle() {
+            @Override public boolean isRunning() { return running.get(); }
+            @Override public void cancel() { running.set(false); }
+        };
+        BufferRepository.ProducerHandle second = new BufferRepository.ProducerHandle() {
+            @Override public boolean isRunning() { return false; }
+            @Override public void cancel() { }
+        };
+        repository.attachProducer(key, first);
+        try {
+            repository.attachProducer(key, second);
+            fail("old producer handle must be explicitly detached");
+        } catch (java.io.IOException expected) { }
+        repository.detachProducer(key, first);
+        repository.attachProducer(key, second);
+        repository.close();
+    }
+
+    @Test public void failedProducerMemoryIsReleasedWhenEntryIsEvicted() throws Exception {
+        BufferRepository repository = newRepository(new AtomicLong(100L), 128L);
+        BufferRepository.Key key = key("failed", "v1");
+        BufferStream stream = repository.create(key, new BufferStream.Limits(16, 128));
+        BufferStream.Writer writer = stream.openWriter();
+        writer.write(new byte[32], 0, 32);
+        writer.fail(new java.io.IOException("network failed"));
+        assertEquals(32L, repository.retainedBytes());
+        repository.evictExpired();
+        // Not expired yet: failed stream remains available to drain any produced bytes.
+        assertTrue(repository.contains(key));
+        repository.close();
+        assertEquals(0L, repository.retainedBytes());
+        assertEquals(BufferStream.State.DISPOSED, stream.state());
     }
 
     private static BufferRepository newRepository(final AtomicLong now, long budget) {

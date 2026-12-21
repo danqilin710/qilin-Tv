@@ -119,6 +119,10 @@ public final class BufferRepository implements AutoCloseable {
         requireNewKey(key);
         makeEntryRoom();
         if (entries.size() >= policy.maxEntries) throw new IOException("buffer repository entry limit reached");
+        if (limits == null) throw new IllegalArgumentException("limits == null");
+        if (limits.chunkBytes > policy.maxRetainedBytes) {
+            throw new IllegalArgumentException("chunk size exceeds repository memory budget");
+        }
         BufferStream stream = new BufferStream.Segmented(limits, memoryBudget);
         entries.put(key, new Entry(stream, clock.nowMillis()));
         return stream;
@@ -128,11 +132,18 @@ public final class BufferRepository implements AutoCloseable {
         ensureOpen();
         Entry entry = entries.get(key);
         if (entry == null) throw new IOException("buffer entry not found");
-        if (entry.producer != null && entry.producer.isRunning()) {
-            throw new IOException("producer already attached");
-        }
+        if (entry.producer != null) throw new IOException("producer handle must be detached before replacement");
         if (producer == null) throw new IllegalArgumentException("producer == null");
         entry.producer = producer;
+    }
+
+    /** Called by the producer task in finally after complete/fail/cancel; drops its retained handle. */
+    public void detachProducer(Key key, ProducerHandle producer) {
+        synchronized (this) {
+            Entry entry = entries.get(key);
+            if (entry != null && entry.producer == producer) entry.producer = null;
+        }
+        evictExpired();
     }
 
     public synchronized ReaderLease openReader(Key key, long startPosition) throws IOException {
