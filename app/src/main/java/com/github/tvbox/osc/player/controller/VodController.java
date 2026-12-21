@@ -1297,6 +1297,8 @@ public class VodController extends BaseController {
     protected void onPlayStateChanged(int playState) {
         super.onPlayStateChanged(playState);
         EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_REFRESH_NOTIFY, null));
+        boolean dispatchLegacyCallbacks = mPlaybackControl == null
+                || mPlaybackControl.dispatchesLegacyCallbacks();
         switch (playState) {
             case VideoView.STATE_IDLE:
                 break;
@@ -1305,7 +1307,7 @@ public class VodController extends BaseController {
                 mPauseImg.setImageDrawable(getResources().getDrawable(R.drawable.v_pause));
                 mPlaybackControl.startProgress();
                 MonetizationManager.get().trackPlaySuccess("vod");
-                listener.playStarted();
+                if (dispatchLegacyCallbacks) listener.playStarted();
                 break;
             case VideoView.STATE_PAUSED:
                 isPaused = true;
@@ -1313,10 +1315,10 @@ public class VodController extends BaseController {
                 break;
             case VideoView.STATE_ERROR:
                 MonetizationManager.get().trackPlayFail("vod");
-                listener.errReplay();
+                if (dispatchLegacyCallbacks) listener.errReplay();
                 break;
             case VideoView.STATE_PREPARED:
-                listener.prepared();
+                if (dispatchLegacyCallbacks) listener.prepared();
                 // takagen99 : Add Video Resolution
                 if (mPlaybackControl.getVideoSize().length >= 2) {
                     mPlayerResolution.setText(mPlaybackControl.getVideoSize()[0] + " x " + mPlaybackControl.getVideoSize()[1]);
@@ -1330,7 +1332,7 @@ public class VodController extends BaseController {
             case VideoView.STATE_BUFFERING:
                 break;
             case VideoView.STATE_PLAYBACK_COMPLETED:
-                listener.playNext(true);
+                if (dispatchLegacyCallbacks) listener.playNext(true);
                 break;
         }
     }

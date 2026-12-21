@@ -26,6 +26,7 @@ public final class DebugEngineVodPlaybackControl
     private final PlaybackControlPort port;
     @Nullable private final MyVideoView videoView;
     private boolean firstFrameRendered;
+    private final boolean dispatchLegacyCallbacks;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final PlaybackStateMapper stateMapper = new PlaybackStateMapper();
 
@@ -57,13 +58,27 @@ public final class DebugEngineVodPlaybackControl
             @NonNull BaseController controller,
             @NonNull PlaybackControlPort port,
             @Nullable MyVideoView videoView) {
+        this(controller, port, videoView, true);
+    }
+
+    public DebugEngineVodPlaybackControl(
+            @NonNull BaseController controller,
+            @NonNull PlaybackControlPort port,
+            @Nullable MyVideoView videoView,
+            boolean dispatchLegacyCallbacks) {
         if (controller == null) throw new NullPointerException("controller");
         if (port == null) throw new NullPointerException("port");
         this.controller = controller;
         this.port = port;
         this.videoView = videoView;
+        this.dispatchLegacyCallbacks = dispatchLegacyCallbacks;
         port.setListener(this);
         controller.bindPlaybackControl(this);
+    }
+
+    @Override
+    public boolean dispatchesLegacyCallbacks() {
+        return dispatchLegacyCallbacks;
     }
 
     /** Begin a new item and publish the legacy PREPARING state before prepare. */

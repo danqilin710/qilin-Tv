@@ -23,4 +23,7 @@ public interface VodPlaybackControl {
     void stopProgress();
     void startFadeOut();
     void stopFadeOut();
+
+    /** Whether this control delegates business callbacks through the legacy Doikki listener. */
+    default boolean dispatchesLegacyCallbacks() { return true; }
 }

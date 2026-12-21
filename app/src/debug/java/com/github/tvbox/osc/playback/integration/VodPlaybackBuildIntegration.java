@@ -129,7 +129,7 @@ public final class VodPlaybackBuildIntegration {
                         }),
                 new DebugVodPlaybackSessionCoordinator.Listener() {
                     @Override public void onSessionCreated(long sessionId, PlaybackControlPort port) {
-                        control = new DebugEngineVodPlaybackControl(controller, port, videoView);
+                        control = new DebugEngineVodPlaybackControl(controller, port, videoView, false);
                         Log.i(TAG, "MEDIA3_SESSION_CREATED id=" + sessionId);
                     }
                     @Override public void onSessionCreationFailed(long sessionId, Throwable failure) {
