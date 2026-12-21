@@ -119,11 +119,20 @@ public class MyVideoView extends VideoView implements DrawHandler.Callback {
 
     /** Verifies the engine view stays below the controller and retains the independent danmaku layer. */
     public boolean isEngineOverlayStructureIntact(@NonNull TextureView textureView) {
-        return textureView.getParent() == mPlayerContainer
-                && mVideoController != null
-                && mVideoController.getParent() == mPlayerContainer
-                && danmuView != null
-                && danmuView.getParent() != null;
+        if (textureView.getParent() != mPlayerContainer
+                || mVideoController == null
+                || mVideoController.getParent() != mPlayerContainer
+                || danmuView == null
+                || getParent() == null
+                || danmuView.getParent() != getParent()) {
+            return false;
+        }
+        int textureIndex = mPlayerContainer.indexOfChild(textureView);
+        int controllerIndex = mPlayerContainer.indexOfChild(mVideoController);
+        ViewGroup outerParent = (ViewGroup) getParent();
+        return textureIndex >= 0
+                && controllerIndex > textureIndex
+                && outerParent.indexOfChild(danmuView) > outerParent.indexOfChild(this);
     }
 
 

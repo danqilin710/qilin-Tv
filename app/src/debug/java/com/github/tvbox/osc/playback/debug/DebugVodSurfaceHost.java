@@ -3,6 +3,7 @@ package com.github.tvbox.osc.playback.debug;
 import android.graphics.SurfaceTexture;
 import android.view.Surface;
 import android.view.TextureView;
+import android.util.Log;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -13,6 +14,7 @@ import com.github.tvbox.osc.playback.contract.PlaybackControlPort;
 /** Debug-only TextureView and Surface owner for one VOD playback session. */
 public final class DebugVodSurfaceHost
         implements TextureView.SurfaceTextureListener, DebugVodPlaybackSessionCoordinator.SurfaceHost {
+    private static final String TAG = "QilinVodSurfaceHost";
     public interface Listener {
         void onSurfaceAttached();
         void onSurfaceAttachFailed(@NonNull RuntimeException failure);
@@ -28,6 +30,11 @@ public final class DebugVodSurfaceHost
     @Nullable private RuntimeException surfaceAttachFailure;
     private boolean disposed;
     private boolean resumeAfterLifecyclePause;
+    private boolean legacyPlayerReleased;
+    private int surfaceAttachCount;
+    private int surfaceReleaseCount;
+    private int hostPauseCount;
+    private int hostResumeCount;
 
     public DebugVodSurfaceHost(
             @NonNull MyVideoView videoView,
@@ -45,11 +52,10 @@ public final class DebugVodSurfaceHost
         this.port = port;
         this.listener = listener;
         textureView = new TextureView(videoView.getContext());
-        textureView.setOpaque(false);
+        textureView.setOpaque(true);
         textureView.setSurfaceTextureListener(this);
 
-        // Do not call MyVideoView.release(): that also releases DanmakuView.
-        videoView.releaseLegacyPlayerPreservingDanmaku();
+        // Keep Doikki alive until the new Engine has accepted a valid Surface.
         videoView.attachEngineTextureView(textureView);
     }
 
@@ -60,6 +66,30 @@ public final class DebugVodSurfaceHost
     @Nullable
     public RuntimeException surfaceAttachFailure() {
         return surfaceAttachFailure;
+    }
+
+    public boolean isSurfaceAttached() {
+        return surface != null && surface.isValid();
+    }
+
+    public boolean wasLegacyPlayerReleased() {
+        return legacyPlayerReleased;
+    }
+
+    public int surfaceAttachCount() {
+        return surfaceAttachCount;
+    }
+
+    public int surfaceReleaseCount() {
+        return surfaceReleaseCount;
+    }
+
+    public int hostPauseCount() {
+        return hostPauseCount;
+    }
+
+    public int hostResumeCount() {
+        return hostResumeCount;
     }
 
     public void setListener(@Nullable Listener listener) {
@@ -84,7 +114,17 @@ public final class DebugVodSurfaceHost
             port.attachSurface(next);
             surface = next;
             attachedTexture = surfaceTexture;
+            surfaceAttachCount++;
             surfaceAttachFailure = null;
+            Log.i(TAG, "surface_attached count=" + surfaceAttachCount
+                    + " texture=" + System.identityHashCode(surfaceTexture));
+
+            // Handoff only after Media3 accepted the new output Surface.
+            if (!legacyPlayerReleased) {
+                videoView.releaseLegacyPlayerPreservingDanmaku();
+                legacyPlayerReleased = true;
+                Log.i(TAG, "legacy_doikki_released after_surface_attach=true");
+            }
         } catch (RuntimeException failure) {
             next.release();
             attachedTexture = null;
@@ -93,7 +133,13 @@ public final class DebugVodSurfaceHost
         }
 
         Listener current = listener;
-        if (current != null) current.onSurfaceAttached();
+        if (current != null) {
+            try {
+                current.onSurfaceAttached();
+            } catch (RuntimeException callbackFailure) {
+                reportSurfaceFailure(callbackFailure);
+            }
+        }
         resumeIfReady();
     }
 
@@ -114,11 +160,15 @@ public final class DebugVodSurfaceHost
 
     @Override
     public void onHostPause() {
+        hostPauseCount++;
+        Log.i(TAG, "activity_pause count=" + hostPauseCount);
         pauseIfPlaying();
     }
 
     @Override
     public void onHostResume() {
+        hostResumeCount++;
+        Log.i(TAG, "activity_resume count=" + hostResumeCount);
         resumeIfReady();
     }
 
@@ -127,6 +177,9 @@ public final class DebugVodSurfaceHost
         if (disposed) return;
         disposed = true;
         resumeAfterLifecyclePause = false;
+        Log.i(TAG, "host_dispose attached=" + isSurfaceAttached()
+                + " attachCount=" + surfaceAttachCount
+                + " releaseCount=" + surfaceReleaseCount);
         textureView.setSurfaceTextureListener(null);
         try {
             clearAndReleaseSurface();
@@ -180,12 +233,20 @@ public final class DebugVodSurfaceHost
             reportSurfaceFailure(failure);
         } finally {
             current.release();
+            surfaceReleaseCount++;
+            Log.i(TAG, "surface_released count=" + surfaceReleaseCount);
         }
     }
 
     private void reportSurfaceFailure(@NonNull RuntimeException failure) {
         surfaceAttachFailure = failure;
         Listener current = listener;
-        if (current != null) current.onSurfaceAttachFailed(failure);
+        if (current != null) {
+            try {
+                current.onSurfaceAttachFailed(failure);
+            } catch (RuntimeException callbackFailure) {
+                Log.e(TAG, "Surface failure listener threw", callbackFailure);
+            }
+        }
     }
 }
