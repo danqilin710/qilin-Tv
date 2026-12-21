@@ -1,6 +1,9 @@
 package com.github.tvbox.osc.playback.debug;
 
+import android.app.Activity;
+import android.app.Application;
 import android.content.Context;
+import android.os.Bundle;
 import android.view.Surface;
 
 import androidx.annotation.NonNull;
@@ -43,6 +46,9 @@ public final class DebugVodPlaybackSessionCoordinator {
     private final DebugVodControllerEventAdapter eventAdapter;
     @Nullable private SurfaceHost activeSurfaceHost;
     @Nullable private Listener listener;
+    @Nullable private Activity boundActivity;
+    @Nullable private Application lifecycleApplication;
+    @Nullable private Application.ActivityLifecycleCallbacks lifecycleCallbacks;
     @Nullable private PlaybackControlPort activePort;
     private long activeSessionId;
     private boolean replacementPending;
@@ -65,6 +71,16 @@ public final class DebugVodPlaybackSessionCoordinator {
     }
 
     public DebugVodPlaybackSessionCoordinator(
+            @NonNull Activity activity,
+            @NonNull DebugVodControllerEventAdapter eventAdapter,
+            @Nullable SurfaceHostFactory surfaceHostFactory,
+            @Nullable Listener listener) {
+        this(() -> new DebugVodPlaybackControlPort(activity),
+                surfaceHostFactory, eventAdapter, listener);
+        bindToActivity(activity);
+    }
+
+    public DebugVodPlaybackSessionCoordinator(
             @NonNull PortFactory factory,
             @Nullable SurfaceHostFactory surfaceHostFactory,
             @NonNull DebugVodControllerEventAdapter eventAdapter,
@@ -73,6 +89,41 @@ public final class DebugVodPlaybackSessionCoordinator {
         this.surfaceHostFactory = surfaceHostFactory;
         this.eventAdapter = eventAdapter;
         this.listener = listener;
+    }
+
+    public void bindToActivity(@NonNull Activity activity) {
+        if (activity == null) throw new NullPointerException("activity");
+        if (boundActivity == activity) return;
+        if (boundActivity != null) {
+            throw new IllegalStateException("Coordinator is already bound to another Activity");
+        }
+        boundActivity = activity;
+        lifecycleApplication = activity.getApplication();
+        lifecycleCallbacks = new Application.ActivityLifecycleCallbacks() {
+            @Override public void onActivityCreated(Activity candidate, Bundle state) { }
+            @Override public void onActivityStarted(Activity candidate) { }
+            @Override public void onActivityResumed(Activity candidate) {
+                if (candidate == boundActivity) onHostResume();
+            }
+            @Override public void onActivityPaused(Activity candidate) {
+                if (candidate == boundActivity) onHostPause();
+            }
+            @Override public void onActivityStopped(Activity candidate) { }
+            @Override public void onActivitySaveInstanceState(Activity candidate, Bundle state) { }
+            @Override public void onActivityDestroyed(Activity candidate) {
+                if (candidate == boundActivity) release();
+            }
+        };
+        lifecycleApplication.registerActivityLifecycleCallbacks(lifecycleCallbacks);
+    }
+
+    private void unbindFromActivity() {
+        Application app = lifecycleApplication;
+        Application.ActivityLifecycleCallbacks callbacks = lifecycleCallbacks;
+        lifecycleApplication = null;
+        lifecycleCallbacks = null;
+        boundActivity = null;
+        if (app != null && callbacks != null) app.unregisterActivityLifecycleCallbacks(callbacks);
     }
 
     public void onHostPause() {
@@ -99,6 +150,7 @@ public final class DebugVodPlaybackSessionCoordinator {
 
     /** Permanently releases the current port and suppresses pending replacement. */
     public void release() {
+        unbindFromActivity();
         terminalRelease = true;
         replacementPending = false;
         if (activePort != null) requestActiveRelease();

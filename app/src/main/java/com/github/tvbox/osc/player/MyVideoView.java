@@ -137,6 +137,14 @@ public class MyVideoView extends VideoView implements DrawHandler.Callback {
         return danmuView;
     }
 
+    public void pauseDanmakuForEngine() {
+        if (haveDanmu()) danmuView.pause();
+    }
+
+    public void resumeDanmakuForEngine() {
+        if (haveDanmu()) danmuView.resume();
+    }
+
     @Override
     public void prepared() {
         App.post(() -> {
