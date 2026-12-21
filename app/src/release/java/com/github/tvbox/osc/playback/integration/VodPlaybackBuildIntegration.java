@@ -32,6 +32,8 @@ public final class VodPlaybackBuildIntegration {
         return false;
     }
 
+    public long currentPositionMs() { return -1L; }
+
     public boolean onHostPause() { return false; }
     public boolean onHostResume() { return false; }
 

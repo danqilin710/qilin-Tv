@@ -1039,6 +1039,12 @@ public class PlayFragment extends BaseLazyFragment {
         return Math.max(saved, skip);
     }
 
+    private void saveDebugVodProgress() {
+        if (vodPlaybackBuildIntegration == null || progressKey == null) return;
+        long position = vodPlaybackBuildIntegration.currentPositionMs();
+        if (position > 0L) CacheManager.save(MD5.string2MD5(progressKey), position);
+    }
+
     private void releaseDebugVodIntegration() {
         if (vodPlaybackBuildIntegration == null) return;
         vodPlaybackBuildIntegration.release();
@@ -1351,6 +1357,7 @@ public class PlayFragment extends BaseLazyFragment {
     
         @Override
     public void onPause() {
+        saveDebugVodProgress();
         super.onPause();
         if (mVideoView != null) {
             getVodController().mProgressTop.setAlpha(0);
@@ -1373,6 +1380,7 @@ public class PlayFragment extends BaseLazyFragment {
 
     @Override
     public void onHiddenChanged(boolean hidden) {
+        if (hidden) saveDebugVodProgress();
         boolean engineHandled = vodPlaybackBuildIntegration != null
                 && (hidden ? vodPlaybackBuildIntegration.onHostPause()
                            : vodPlaybackBuildIntegration.onHostResume());
@@ -1384,6 +1392,7 @@ public class PlayFragment extends BaseLazyFragment {
     }
 
 public void onDestroyView() {
+        saveDebugVodProgress();
         super.onDestroyView();
         if(executorService!=null){
             executorService.shutdownNow();
