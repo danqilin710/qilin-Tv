@@ -170,7 +170,7 @@ public final class VodPlaybackBuildIntegration {
         MyVideoView legacy = legacyVideoView;
         if (legacy != null) legacy.restoreLegacyRenderViewAfterEngine();
         legacyVideoView = null;
-        Log.w(TAG, "FALLBACK_TO_DOIKKI reason= + reason
+        Log.w(TAG, "FALLBACK_TO_DOIKKI reason=" + reason
                 + " positionMs=" + Math.max(0L, positionMs));
         if (current != null) current.onFallback(Math.max(0L, positionMs), reason);
     }

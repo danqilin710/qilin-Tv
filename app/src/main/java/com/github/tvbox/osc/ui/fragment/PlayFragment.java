@@ -1355,7 +1355,7 @@ public class PlayFragment extends BaseLazyFragment {
     // takagen99 : Picture-in-Picture support
     public boolean extPlay;
     
-        @Override
+    @Override
     public void onPause() {
         saveDebugVodProgress();
         super.onPause();
@@ -1391,7 +1391,8 @@ public class PlayFragment extends BaseLazyFragment {
         super.onHiddenChanged(hidden);
     }
 
-public void onDestroyView() {
+@Override
+    public void onDestroyView() {
         saveDebugVodProgress();
         super.onDestroyView();
         if(executorService!=null){
