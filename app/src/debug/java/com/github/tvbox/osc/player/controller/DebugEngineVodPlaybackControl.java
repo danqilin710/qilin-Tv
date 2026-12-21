@@ -4,6 +4,7 @@ import android.os.Handler;
 import android.os.Looper;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import com.github.tvbox.osc.playback.contract.PlaybackControlPort;
 import com.github.tvbox.osc.player.MyVideoView;

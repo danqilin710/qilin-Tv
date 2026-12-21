@@ -1391,7 +1391,7 @@ public class PlayFragment extends BaseLazyFragment {
         super.onHiddenChanged(hidden);
     }
 
-@Override
+    @Override
     public void onDestroyView() {
         saveDebugVodProgress();
         super.onDestroyView();
