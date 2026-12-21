@@ -5,6 +5,7 @@ import android.view.Surface;
 import android.view.TextureView;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import com.github.tvbox.osc.player.MyVideoView;
 import com.github.tvbox.osc.playback.contract.PlaybackControlPort;
@@ -22,15 +23,31 @@ public final class DebugVodSurfaceHost implements TextureView.SurfaceTextureList
     private final TextureView textureView;
 
     private Surface surface;
+    @Nullable private Listener listener;
+    @Nullable private RuntimeException surfaceAttachFailure;
     private boolean disposed;
+
+    public interface Listener {
+        void onSurfaceAttached();
+
+        void onSurfaceAttachFailed(@NonNull RuntimeException failure);
+    }
 
     public DebugVodSurfaceHost(
             @NonNull MyVideoView videoView,
             @NonNull PlaybackControlPort port) {
+        this(videoView, port, null);
+    }
+
+    public DebugVodSurfaceHost(
+            @NonNull MyVideoView videoView,
+            @NonNull PlaybackControlPort port,
+            @Nullable Listener listener) {
         if (videoView == null) throw new NullPointerException("videoView");
         if (port == null) throw new NullPointerException("port");
         this.videoView = videoView;
         this.port = port;
+        this.listener = listener;
         this.textureView = new TextureView(videoView.getContext());
         this.textureView.setOpaque(false);
         this.textureView.setSurfaceTextureListener(this);
@@ -43,6 +60,15 @@ public final class DebugVodSurfaceHost implements TextureView.SurfaceTextureList
 
     public TextureView textureView() {
         return textureView;
+    }
+
+    @Nullable
+    public RuntimeException surfaceAttachFailure() {
+        return surfaceAttachFailure;
+    }
+
+    public void setListener(@Nullable Listener listener) {
+        this.listener = listener;
     }
 
     /**
@@ -66,9 +92,14 @@ public final class DebugVodSurfaceHost implements TextureView.SurfaceTextureList
         try {
             port.attachSurface(next);
             surface = next;
+            surfaceAttachFailure = null;
+            Listener current = listener;
+            if (current != null) current.onSurfaceAttached();
         } catch (RuntimeException failure) {
             next.release();
-            throw failure;
+            surfaceAttachFailure = failure;
+            Listener current = listener;
+            if (current != null) current.onSurfaceAttachFailed(failure);
         }
     }
 
