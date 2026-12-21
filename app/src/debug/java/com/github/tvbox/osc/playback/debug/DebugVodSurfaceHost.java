@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.playback.debug;
 
+import android.graphics.Matrix;
 import android.graphics.SurfaceTexture;
 import android.view.Surface;
 import android.view.TextureView;
@@ -10,6 +11,7 @@ import androidx.annotation.Nullable;
 
 import com.github.tvbox.osc.player.MyVideoView;
 import com.github.tvbox.osc.playback.contract.PlaybackControlPort;
+import com.github.tvbox.osc.playback.contract.PlaybackSnapshot;
 
 /** Debug-only TextureView and Surface owner for one VOD playback session. */
 public final class DebugVodSurfaceHost
@@ -34,6 +36,10 @@ public final class DebugVodSurfaceHost
     private boolean legacyPlayerReleased;
     private int surfaceAttachCount;
     private int surfaceReleaseCount;
+    private int lastTransformVideoWidth;
+    private int lastTransformVideoHeight;
+    private int lastTransformViewWidth;
+    private int lastTransformViewHeight;
     private int hostPauseCount;
     private int hostResumeCount;
 
@@ -52,9 +58,7 @@ public final class DebugVodSurfaceHost
         this.videoView = videoView;
         this.port = port;
         this.listener = listener;
-        textureView = new TextureView(videoView.getContext());
-        textureView.setOpaque(true);
-        textureView.setSurfaceTextureListener(this);
+        textureView = createTextureView();
 
         // Keep Doikki alive until the new Engine has accepted a valid Surface.
         videoView.attachEngineTextureView(textureView);
@@ -155,6 +159,7 @@ public final class DebugVodSurfaceHost
     public void onSurfaceTextureSizeChanged(
             @NonNull SurfaceTexture surfaceTexture, int width, int height) {
         // TextureView manages buffer dimensions; the Surface identity is unchanged.
+        applyVideoAspectFit();
     }
 
     @Override
@@ -202,7 +207,8 @@ public final class DebugVodSurfaceHost
 
     @Override
     public void onSurfaceTextureUpdated(@NonNull SurfaceTexture surfaceTexture) {
-        // No per-frame work belongs on the UI thread.
+        // Apply only when video or view dimensions change; no per-frame matrix churn.
+        applyVideoAspectFit();
     }
 
     public void recreateTextureViewForTest() {
@@ -212,9 +218,8 @@ public final class DebugVodSurfaceHost
         TextureView oldView = textureView;
         videoView.detachEngineTextureView(oldView);
         oldView.setSurfaceTextureListener(null);
-        TextureView replacement = new TextureView(videoView.getContext());
-        replacement.setOpaque(true);
-        replacement.setSurfaceTextureListener(this);
+        resetVideoAspectFitCache();
+        TextureView replacement = createTextureView();
         textureView = replacement;
         videoView.attachEngineTextureView(replacement);
         Log.i(TAG, "texture_view_recreated");
@@ -228,6 +233,74 @@ public final class DebugVodSurfaceHost
                 + " surfaceAttached=" + isSurfaceAttached()
                 + " legacyReleased=" + legacyPlayerReleased
                 + " overlayIntact=" + isOverlayStructureIntact();
+    }
+
+    private TextureView createTextureView() {
+        TextureView view = new TextureView(videoView.getContext());
+        view.setOpaque(true);
+        view.setSurfaceTextureListener(this);
+        view.addOnLayoutChangeListener((changed, left, top, right, bottom,
+                                        oldLeft, oldTop, oldRight, oldBottom) -> applyVideoAspectFit());
+        return view;
+    }
+
+    /**
+     * Keep the decoded video aspect ratio inside the host viewport.
+     * The TextureView itself remains full-size so the controller overlay and
+     * touch target are unchanged; only the video texture is letterboxed.
+     */
+    private void applyVideoAspectFit() {
+        TextureView view = textureView;
+        if (view == null) return;
+        int viewWidth = view.getWidth();
+        int viewHeight = view.getHeight();
+        if (viewWidth <= 0 || viewHeight <= 0) return;
+
+        PlaybackSnapshot snapshot;
+        try {
+            snapshot = port.snapshot();
+        } catch (RuntimeException unavailable) {
+            return;
+        }
+        int videoWidth = snapshot.videoWidth();
+        int videoHeight = snapshot.videoHeight();
+        if (videoWidth <= 0 || videoHeight <= 0) return;
+
+        if (videoWidth == lastTransformVideoWidth
+                && videoHeight == lastTransformVideoHeight
+                && viewWidth == lastTransformViewWidth
+                && viewHeight == lastTransformViewHeight) {
+            return;
+        }
+
+        float videoAspect = (float) videoWidth / (float) videoHeight;
+        float viewAspect = (float) viewWidth / (float) viewHeight;
+        float scaleX = 1.0f;
+        float scaleY = 1.0f;
+        if (videoAspect < viewAspect) {
+            scaleX = videoAspect / viewAspect;
+        } else if (videoAspect > viewAspect) {
+            scaleY = viewAspect / videoAspect;
+        }
+
+        Matrix transform = new Matrix();
+        transform.setScale(scaleX, scaleY, viewWidth / 2.0f, viewHeight / 2.0f);
+        view.setTransform(transform);
+
+        lastTransformVideoWidth = videoWidth;
+        lastTransformVideoHeight = videoHeight;
+        lastTransformViewWidth = viewWidth;
+        lastTransformViewHeight = viewHeight;
+        Log.i(TAG, "video_aspect_fit video=" + videoWidth + "x" + videoHeight
+                + " viewport=" + viewWidth + "x" + viewHeight
+                + " scaleX=" + scaleX + " scaleY=" + scaleY);
+    }
+
+    private void resetVideoAspectFitCache() {
+        lastTransformVideoWidth = 0;
+        lastTransformVideoHeight = 0;
+        lastTransformViewWidth = 0;
+        lastTransformViewHeight = 0;
     }
 
     private void pauseIfPlaying() {
