@@ -86,7 +86,7 @@ public final class Mp4PlaybackClassifier {
 
         boolean pathMp4 = normalizedPath.endsWith(".mp4");
         QueryType queryType = readQueryType(uri.getRawQuery());
-        if (queryType == QueryType.INVALID) {
+        if (queryType == QueryType.INVALID || queryType == QueryType.NON_MP4) {
             return rejected(Reason.REJECTED_CONFLICTING_EVIDENCE);
         }
 
@@ -191,8 +191,13 @@ public final class Mp4PlaybackClassifier {
                 || "video/x-flv".equals(value)) {
             return MimeType.NON_MP4;
         }
-        // Generic binary MIME types do not contradict a clear .mp4 path.
-        return MimeType.NONE;
+        // Only generic binary MIME types are neutral. A declared but different
+        // media/application type conflicts with MP4 admission.
+        if ("application/octet-stream".equals(value)
+                || "binary/octet-stream".equals(value)) {
+            return MimeType.NONE;
+        }
+        return MimeType.NON_MP4;
     }
 
     private static boolean hasKnownNonMp4Extension(String path) {
