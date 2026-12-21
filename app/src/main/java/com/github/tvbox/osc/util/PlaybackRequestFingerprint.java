@@ -41,9 +41,10 @@ public final class PlaybackRequestFingerprint {
                         entry.getValue() == null ? "" : entry.getValue()));
             }
         }
-        Collections.sort(entries, Comparator
-                .comparing(Map.Entry<String, String>::getKey)
-                .thenComparing(Map.Entry::getValue));
+        Collections.sort(entries, (left, right) -> {
+            int nameOrder = left.getKey().compareTo(right.getKey());
+            return nameOrder != 0 ? nameOrder : left.getValue().compareTo(right.getValue());
+        });
         StringBuilder canonical = new StringBuilder();
         append(canonical, Integer.toString(entries.size()));
         for (Map.Entry<String, String> entry : entries) {

@@ -40,6 +40,13 @@ public class PlaybackRequestFingerprintTest {
     }
 
     @Test
+    public void urlFingerprintChangesWhenResolvedUrlChanges() {
+        assertNotEquals(
+                PlaybackRequestFingerprint.url("https://example.test/first.mp4"),
+                PlaybackRequestFingerprint.url("https://example.test/second.mp4"));
+    }
+
+    @Test
     public void identityFingerprintChangesWhenVariantChanges() {
         assertNotEquals(
                 PlaybackRequestFingerprint.identity("content", "source", "season:1"),
