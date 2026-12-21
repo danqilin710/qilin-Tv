@@ -17,7 +17,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class BufferRepository implements AutoCloseable {
     public interface Clock { long nowMillis(); }
-
     public interface ProducerHandle {
         boolean isRunning();
         void cancel();
@@ -62,6 +61,7 @@ public final class BufferRepository implements AutoCloseable {
     public static final class Policy {
         public final long ttlMillis;
         public final int maxEntries;
+        /** Target used by explicit trim(); per-stream hard limits live in BufferStream.Limits. */
         public final long maxRetainedBytes;
         public Policy(long ttlMillis, int maxEntries, long maxRetainedBytes) {
             if (ttlMillis <= 0 || maxEntries <= 0 || maxRetainedBytes <= 0) {
@@ -108,15 +108,12 @@ public final class BufferRepository implements AutoCloseable {
         this.clock = clock;
     }
 
-    public synchronized BufferStream create(Key key, BufferStream.Limits limits)
-            throws IOException {
+    public synchronized BufferStream create(Key key, BufferStream.Limits limits) throws IOException {
         ensureOpen();
         expireLocked();
         requireNewKey(key);
         makeEntryRoomLocked();
-        if (entries.size() >= policy.maxEntries) {
-            throw new IOException("buffer repository entry limit reached");
-        }
+        if (entries.size() >= policy.maxEntries) throw new IOException("buffer repository entry limit reached");
         BufferStream stream = new BufferStream.Segmented(limits);
         entries.put(key, new Entry(stream, clock.nowMillis()));
         return stream;
@@ -128,9 +125,7 @@ public final class BufferRepository implements AutoCloseable {
         expireLocked();
         requireNewKey(key);
         makeEntryRoomLocked();
-        if (entries.size() >= policy.maxEntries) {
-            throw new IOException("buffer repository entry limit reached");
-        }
+        if (entries.size() >= policy.maxEntries) throw new IOException("buffer repository entry limit reached");
         entries.put(key, new Entry(stream, clock.nowMillis()));
     }
 
@@ -138,9 +133,7 @@ public final class BufferRepository implements AutoCloseable {
         ensureOpen();
         Entry entry = entries.get(key);
         if (entry == null) throw new IOException("buffer entry not found");
-        if (entry.producer != null && entry.producer.isRunning()) {
-            throw new IOException("producer already attached");
-        }
+        if (entry.producer != null && entry.producer.isRunning()) throw new IOException("producer already attached");
         entry.producer = producer;
     }
 
@@ -171,7 +164,7 @@ public final class BufferRepository implements AutoCloseable {
         return total;
     }
 
-    /** Evicts expired or over-budget idle entries; never evicts an active reader/producer. */
+    /** Evicts expired or over-target idle entries; never evicts an active reader/producer. */
     public synchronized void trim() {
         expireLocked();
         List<Map.Entry<Key, Entry>> idle = idleOldestFirst();
@@ -186,14 +179,22 @@ public final class BufferRepository implements AutoCloseable {
 
     public synchronized void evictExpired() { expireLocked(); }
 
-    @Override public synchronized void close() {
-        if (closed) return;
-        closed = true;
-        for (Entry entry : entries.values()) {
+    /**
+     * Detaches state under the monitor, then calls external cancellation hooks
+     * outside it to avoid lock inversion with producer worker shutdown.
+     */
+    @Override public void close() {
+        List<Entry> snapshot;
+        synchronized (this) {
+            if (closed) return;
+            closed = true;
+            snapshot = new ArrayList<Entry>(entries.values());
+            entries.clear();
+        }
+        for (Entry entry : snapshot) {
             if (entry.producer != null && entry.producer.isRunning()) entry.producer.cancel();
             entry.stream.cancel();
         }
-        entries.clear();
     }
 
     private void ensureOpen() throws IOException {
