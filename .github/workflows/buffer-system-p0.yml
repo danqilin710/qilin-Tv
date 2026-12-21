@@ -24,7 +24,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Make Gradle wrapper executable
-        run: chmod +x ./gradlew
+      - name: Normalize Gradle wrapper line endings
+        run: |
+          sed -i 's/\r$//' ./gradlew
+          chmod +x ./gradlew
       - name: Run isolated Buffer Core and Repository tests
         run: ./gradlew -p buffer-system test --no-daemon
