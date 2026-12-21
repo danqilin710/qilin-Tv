@@ -2,6 +2,7 @@ package com.github.tvbox.osc.player;
 
 import android.content.Context;
 import android.util.AttributeSet;
+import android.view.View;
 import android.view.TextureView;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -20,6 +21,8 @@ import xyz.doikki.videoplayer.player.VideoView;
 
 public class MyVideoView extends VideoView implements DrawHandler.Callback {
     private DanmakuView danmuView;
+    private int legacyRenderVisibility = View.VISIBLE;
+    private boolean legacyRenderHidden;
 
     public MyVideoView(@NonNull Context context) {
         super(context, null);
@@ -73,6 +76,7 @@ public class MyVideoView extends VideoView implements DrawHandler.Callback {
 
     @Override
     public void release() {
+        restoreLegacyRenderViewAfterEngine();
         super.release();
         if (haveDanmu()) danmuView.release();
     }
@@ -86,7 +90,31 @@ public class MyVideoView extends VideoView implements DrawHandler.Callback {
      * this method because BaseVideoView.release() resets its internal position.
      */
     public void releaseLegacyPlayerPreservingDanmaku() {
+        restoreLegacyRenderViewAfterEngine();
         super.release();
+    }
+
+    /**
+     * Keep the Doikki player instance alive for fallback while preventing its
+     * old render view from covering the Debug Media3 output.
+     */
+    public void hideLegacyRenderViewForEngine() {
+        if (mRenderView == null || mRenderView.getView() == null) return;
+        if (!legacyRenderHidden) {
+            legacyRenderVisibility = mRenderView.getView().getVisibility();
+            legacyRenderHidden = true;
+        }
+        mRenderView.getView().setVisibility(View.INVISIBLE);
+    }
+
+    /** Restore the retained Doikki render target when Media3 is abandoned. */
+    public void restoreLegacyRenderViewAfterEngine() {
+        if (!legacyRenderHidden) return;
+        if (mRenderView != null && mRenderView.getView() != null) {
+            mRenderView.getView().setVisibility(legacyRenderVisibility);
+        }
+        legacyRenderHidden = false;
+        legacyRenderVisibility = View.VISIBLE;
     }
 
     /**

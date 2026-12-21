@@ -33,6 +33,7 @@ public final class VodPlaybackBuildIntegration {
     @Nullable private DebugVodPlaybackRouteFactory routeFactory;
     @Nullable private DebugEngineVodPlaybackControl control;
     @Nullable private Callback callback;
+    @Nullable private MyVideoView legacyVideoView;
     private long requestedStartPositionMs;
     private boolean fallbackDelivered;
 
@@ -54,12 +55,14 @@ public final class VodPlaybackBuildIntegration {
         }
 
         this.callback = callback;
+        this.legacyVideoView = videoView;
         requestedStartPositionMs = Math.max(0L, startPositionMs);
         fallbackDelivered = false;
 
         if (coordinator == null) {
             videoView.pause();
             videoView.pauseDanmakuForEngine();
+            videoView.hideLegacyRenderViewForEngine();
             createSession(activity, videoView, controller);
             routeFactory = new DebugVodPlaybackRouteFactory(() -> request -> {
                 PlaybackControlPort active = coordinator == null ? null : coordinator.currentPort();
@@ -164,7 +167,10 @@ public final class VodPlaybackBuildIntegration {
                 Log.e(TAG, "Media3 release during fallback failed", failure);
             }
         }
-        Log.w(TAG, "FALLBACK_TO_DOIKKI reason=" + reason
+        MyVideoView legacy = legacyVideoView;
+        if (legacy != null) legacy.restoreLegacyRenderViewAfterEngine();
+        legacyVideoView = null;
+        Log.w(TAG, "FALLBACK_TO_DOIKKI reason= + reason
                 + " positionMs=" + Math.max(0L, positionMs));
         if (current != null) current.onFallback(Math.max(0L, positionMs), reason);
     }
@@ -197,6 +203,9 @@ public final class VodPlaybackBuildIntegration {
         control = null;
         callback = null;
         fallbackDelivered = true;
+        MyVideoView legacy = legacyVideoView;
+        legacyVideoView = null;
         if (oldCoordinator != null) oldCoordinator.release();
+        if (legacy != null) legacy.restoreLegacyRenderViewAfterEngine();
     }
 }
