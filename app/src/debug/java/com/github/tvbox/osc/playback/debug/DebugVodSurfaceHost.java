@@ -22,7 +22,7 @@ public final class DebugVodSurfaceHost
 
     private final MyVideoView videoView;
     private final PlaybackControlPort port;
-    private final TextureView textureView;
+    private TextureView textureView;
 
     @Nullable private Surface surface;
     @Nullable private SurfaceTexture attachedTexture;
@@ -30,6 +30,7 @@ public final class DebugVodSurfaceHost
     @Nullable private RuntimeException surfaceAttachFailure;
     private boolean disposed;
     private boolean resumeAfterLifecyclePause;
+    private boolean hostPaused;
     private boolean legacyPlayerReleased;
     private int surfaceAttachCount;
     private int surfaceReleaseCount;
@@ -158,6 +159,7 @@ public final class DebugVodSurfaceHost
 
     @Override
     public boolean onSurfaceTextureDestroyed(@NonNull SurfaceTexture surfaceTexture) {
+        Log.i(TAG, "surface_destroyed texture=" + System.identityHashCode(surfaceTexture));
         if (attachedTexture == surfaceTexture) {
             pauseIfPlaying();
             clearAndReleaseSurface();
@@ -167,6 +169,7 @@ public final class DebugVodSurfaceHost
 
     @Override
     public void onHostPause() {
+        hostPaused = true;
         hostPauseCount++;
         Log.i(TAG, "activity_pause count=" + hostPauseCount);
         pauseIfPlaying();
@@ -174,6 +177,7 @@ public final class DebugVodSurfaceHost
 
     @Override
     public void onHostResume() {
+        hostPaused = false;
         hostResumeCount++;
         Log.i(TAG, "activity_resume count=" + hostResumeCount);
         resumeIfReady();
@@ -201,6 +205,31 @@ public final class DebugVodSurfaceHost
         // No per-frame work belongs on the UI thread.
     }
 
+    public void recreateTextureViewForTest() {
+        if (disposed) return;
+        pauseIfPlaying();
+        clearAndReleaseSurface();
+        TextureView oldView = textureView;
+        videoView.detachEngineTextureView(oldView);
+        oldView.setSurfaceTextureListener(null);
+        TextureView replacement = new TextureView(videoView.getContext());
+        replacement.setOpaque(true);
+        replacement.setSurfaceTextureListener(this);
+        textureView = replacement;
+        videoView.attachEngineTextureView(replacement);
+        Log.i(TAG, "texture_view_recreated");
+    }
+
+    public String diagnostics() {
+        return "surfaceAttach=" + surfaceAttachCount
+                + " surfaceRelease=" + surfaceReleaseCount
+                + " activityPause=" + hostPauseCount
+                + " activityResume=" + hostResumeCount
+                + " surfaceAttached=" + isSurfaceAttached()
+                + " legacyReleased=" + legacyPlayerReleased
+                + " overlayIntact=" + isOverlayStructureIntact();
+    }
+
     private void pauseIfPlaying() {
         if (disposed || resumeAfterLifecyclePause) return;
         try {
@@ -215,7 +244,7 @@ public final class DebugVodSurfaceHost
     }
 
     private void resumeIfReady() {
-        if (disposed || !resumeAfterLifecyclePause) return;
+        if (disposed || hostPaused || !resumeAfterLifecyclePause) return;
         Surface current = surface;
         if (current == null || !current.isValid()) return;
         resumeAfterLifecyclePause = false;

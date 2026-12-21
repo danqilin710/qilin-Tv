@@ -187,7 +187,7 @@ public final class DebugVodPlaybackSessionCoordinator {
         releaseRequested = false;
         final long callbackSessionId = sessionId;
         final PlaybackControlPort callbackPort = created;
-        created.setListener(new PlaybackControlPort.Listener() {
+        PlaybackControlPort.Listener coordinatorListener = new PlaybackControlPort.Listener() {
             @Override
             public void onSnapshotChanged(@NonNull PlaybackSnapshot snapshot) {
                 if (isCurrent(callbackSessionId, callbackPort)) {
@@ -215,7 +215,12 @@ public final class DebugVodPlaybackSessionCoordinator {
             public void onReleased() {
                 handleReleased(callbackSessionId, callbackPort);
             }
-        });
+        };
+        if (created instanceof DebugVodPlaybackControlPort) {
+            ((DebugVodPlaybackControlPort) created).addListener(coordinatorListener);
+        } else {
+            created.setListener(coordinatorListener);
+        }
         if (surfaceHostFactory != null) {
             try {
                 activeSurfaceHost = surfaceHostFactory.create(created);

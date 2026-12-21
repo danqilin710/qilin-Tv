@@ -3,6 +3,8 @@ package com.github.tvbox.osc.playback.debug;
 import android.content.Context;
 import android.view.Surface;
 
+import java.util.concurrent.CopyOnWriteArrayList;
+
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
@@ -23,6 +25,7 @@ import com.github.tvbox.osc.playback.engine.Media3VodEngineAdapter;
 public final class DebugVodPlaybackControlPort implements PlaybackControlPort {
     private final PlaybackEngine engine;
     @Nullable private Listener listener;
+    private final CopyOnWriteArrayList<Listener> observers = new CopyOnWriteArrayList<>();
 
     public DebugVodPlaybackControlPort(@NonNull Context context) {
         engine = new Media3VodEngineAdapter(context.getApplicationContext(),
@@ -31,24 +34,28 @@ public final class DebugVodPlaybackControlPort implements PlaybackControlPort {
                     public void onSnapshotChanged(PlaybackSnapshot snapshot) {
                         Listener current = listener;
                         if (current != null) current.onSnapshotChanged(snapshot);
+                        for (Listener observer : observers) observer.onSnapshotChanged(snapshot);
                     }
 
                     @Override
                     public void onFirstFrameRendered() {
                         Listener current = listener;
                         if (current != null) current.onFirstFrameRendered();
+                        for (Listener observer : observers) observer.onFirstFrameRendered();
                     }
 
                     @Override
                     public void onError(int errorCode, String errorCodeName, String safeMessage) {
                         Listener current = listener;
                         if (current != null) current.onError(errorCode, errorCodeName, safeMessage);
+                        for (Listener observer : observers) observer.onError(errorCode, errorCodeName, safeMessage);
                     }
 
                     @Override
                     public void onReleased() {
                         Listener current = listener;
                         if (current != null) current.onReleased();
+                        for (Listener observer : observers) observer.onReleased();
                     }
                 });
     }
@@ -56,6 +63,15 @@ public final class DebugVodPlaybackControlPort implements PlaybackControlPort {
     @Override
     public void setListener(@Nullable Listener listener) {
         this.listener = listener;
+    }
+
+    public void addListener(@NonNull Listener observer) {
+        if (observer == null) throw new NullPointerException("observer");
+        if (!observers.contains(observer)) observers.add(observer);
+    }
+
+    public void removeListener(@NonNull Listener observer) {
+        observers.remove(observer);
     }
 
     @Override public void prepare(@NonNull PlaybackRequest request) { engine.prepare(request); }
