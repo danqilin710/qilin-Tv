@@ -22,6 +22,12 @@ import com.github.tvbox.osc.playback.contract.PlaybackRequest;
 import com.github.tvbox.osc.playback.controller.DebugVodControllerEventAdapter;
 import com.github.tvbox.osc.playback.debug.DebugVodPlaybackSessionCoordinator;
 import com.github.tvbox.osc.playback.debug.DebugVodSurfaceHost;
+import com.github.tvbox.osc.util.HawkConfig;
+import com.github.tvbox.osc.util.PlaybackCompatProfile;
+import com.github.tvbox.osc.util.PlayerHelper;
+import com.orhanobut.hawk.Hawk;
+
+import org.json.JSONObject;
 
 import master.flame.danmaku.ui.widget.DanmakuView;
 
@@ -47,6 +53,7 @@ public final class DebugVodSurfaceHostTestActivity extends Activity {
         super.onCreate(state);
         getWindow().getDecorView().setBackgroundColor(Color.BLACK);
         setContentView(buildContent());
+        initializeControllerPlayerConfig();
         createPlaybackSession();
     }
 
@@ -119,6 +126,26 @@ public final class DebugVodSurfaceHostTestActivity extends Activity {
         panel.addView(scroll, new LinearLayout.LayoutParams(-1, dp(96)));
         root.addView(panel, new LinearLayout.LayoutParams(-1, dp(216)));
         return root;
+    }
+
+    /** Match PlayFragment.initPlayerCfg() so the real VodController has its required metadata. */
+    private void initializeControllerPlayerConfig() {
+        JSONObject config = new JSONObject();
+        try {
+            config.put("pl", PlayerHelper.availablePlayerType(
+                    Hawk.get(HawkConfig.PLAY_TYPE, PlaybackCompatProfile.PLAYER_EXO_HW)));
+            config.put("pr", PlaybackCompatProfile.normalizeRenderType(
+                    Hawk.get(HawkConfig.PLAY_RENDER, PlaybackCompatProfile.RENDER_SURFACE)));
+            config.put("ijk", Hawk.get(HawkConfig.IJK_CODEC, ""));
+            config.put("sc", Hawk.get(HawkConfig.PLAY_SCALE, 0));
+            config.put("sp", 1.0f);
+            config.put("st", 0);
+            config.put("et", 0);
+            controller.setPlayerConfig(config);
+            append("CONTROLLER_CONFIG_INITIALIZED");
+        } catch (Exception failure) {
+            append("CONTROLLER_CONFIG_FAILED " + failure.getClass().getSimpleName());
+        }
     }
 
     private void createPlaybackSession() {
