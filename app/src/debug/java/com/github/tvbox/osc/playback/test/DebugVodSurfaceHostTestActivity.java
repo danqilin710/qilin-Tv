@@ -202,12 +202,14 @@ public final class DebugVodSurfaceHostTestActivity extends Activity {
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 
     @Override protected void onPause() {
-        super.onPause();
+        if (surfaceHost != null) surfaceHost.onHostPause();
         append("ACTIVITY_ON_PAUSE");
+        super.onPause();
     }
 
     @Override protected void onResume() {
         super.onResume();
+        if (surfaceHost != null) surfaceHost.onHostResume();
         append("ACTIVITY_ON_RESUME");
     }
 
