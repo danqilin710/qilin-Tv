@@ -273,6 +273,66 @@ public class BufferRepositoryTest {
         repository.close();
     }
 
+    @Test public void completedReaderRequiresCompleteEntryAndEntireRequestedRange() throws Exception {
+        BufferRepository repository = newRepository(new AtomicLong(1000L), 1024L);
+        BufferRepository.Key openKey = key("open", "v1");
+        BufferStream openStream = repository.create(openKey, new BufferStream.Limits(4, 128));
+        BufferStream.Writer openWriter = openStream.openWriter();
+        openWriter.write(new byte[]{1, 2, 3, 4}, 0, 4);
+        assertNull(repository.openCompletedReader(openKey, 0, 4));
+
+        BufferRepository.Key completeKey = key("complete", "v1");
+        BufferStream complete = repository.create(completeKey, new BufferStream.Limits(4, 128),
+                "video/mp2t");
+        BufferStream.Writer writer = complete.openWriter();
+        byte[] expected = new byte[]{10, 11, 12, 13, 14, 15, 16, 17};
+        writer.write(expected, 0, expected.length);
+        writer.complete();
+
+        assertNull(repository.openCompletedReader(completeKey, 0, 9));
+        assertNull(repository.openCompletedReader(completeKey, -1, 1));
+        assertNull(repository.openCompletedReader(completeKey, 0, -1));
+        assertNull(repository.openCompletedReader(completeKey, Long.MAX_VALUE, 1));
+
+        BufferRepository.CompletedReader reader =
+                repository.openCompletedReader(completeKey, 2, 4);
+        assertNotNull(reader);
+        assertEquals(4L, reader.contentLength());
+        assertEquals("video/mp2t", reader.contentType());
+        assertEquals(2L, reader.position());
+        byte[] actual = new byte[8];
+        assertEquals(4, reader.read(actual, 0, actual.length));
+        assertArrayEquals(new byte[]{12, 13, 14, 15},
+                java.util.Arrays.copyOf(actual, 4));
+        assertEquals(-1, reader.read(actual, 0, actual.length));
+        reader.close();
+        reader.close();
+        repository.close();
+    }
+
+    @Test public void completedReaderRejectsAStartWhoseChunkWasReclaimed() throws Exception {
+        BufferRepository repository = newRepository(new AtomicLong(1000L), 1024L);
+        BufferRepository.Key key = key("reclaimed", "v1");
+        BufferStream stream = repository.create(key, new BufferStream.Limits(4, 128));
+        BufferStream.Writer writer = stream.openWriter();
+        writer.write(new byte[]{1, 2, 3, 4, 5, 6, 7, 8}, 0, 8);
+        writer.complete();
+
+        BufferRepository.ReaderLease advancing = repository.openReader(key, 0);
+        byte[] block = new byte[4];
+        assertEquals(4, advancing.read(block, 0, block.length));
+        advancing.close();
+
+        assertNull(repository.openCompletedReader(key, 0, 4));
+        BufferRepository.CompletedReader retained =
+                repository.openCompletedReader(key, 4, 4);
+        assertNotNull(retained);
+        assertEquals(4, retained.read(block, 0, block.length));
+        assertArrayEquals(new byte[]{5, 6, 7, 8}, block);
+        retained.close();
+        repository.close();
+    }
+
     private static BufferRepository newRepository(final AtomicLong now, long budget) {
         return new BufferRepository(new BufferRepository.Policy(10_000L, 16, budget),
                 new BufferRepository.Clock() {
