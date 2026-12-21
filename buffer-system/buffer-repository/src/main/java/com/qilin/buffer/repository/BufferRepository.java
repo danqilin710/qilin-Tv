@@ -55,7 +55,7 @@ public final class BufferRepository implements AutoCloseable {
             }
             this.versionKind = versionKind;
             this.reuseScope = reuseScope;
-            this.sessionId = sessionId;
+            String normalizedSessionId = sessionId;
             this.validationPolicyVersion = requireText(validationPolicyVersion,
                     "validationPolicyVersion");
             if (reuseScope == ReuseScope.CROSS_SESSION
@@ -64,7 +64,7 @@ public final class BufferRepository implements AutoCloseable {
                 throw new IllegalArgumentException("version kind is not eligible for cross-session reuse");
             }
             if (reuseScope == ReuseScope.SESSION_ONLY) {
-                this.sessionId = requireText(sessionId, "sessionId");
+                normalizedSessionId = requireText(sessionId, "sessionId");
                 if (versionKind != VersionKind.WEAK_ETAG
                         && versionKind != VersionKind.LAST_MODIFIED) {
                     throw new IllegalArgumentException("session-only identity requires a weak validator");
@@ -72,6 +72,7 @@ public final class BufferRepository implements AutoCloseable {
             } else if (sessionId != null) {
                 throw new IllegalArgumentException("cross-session identity must not contain sessionId");
             }
+            this.sessionId = normalizedSessionId;
         }
 
         /** Caller asserts that the revision is immutable for the lifetime of the key. */
