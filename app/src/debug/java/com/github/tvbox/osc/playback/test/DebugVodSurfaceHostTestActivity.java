@@ -12,6 +12,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.bean.ParseBean;
 import com.github.tvbox.osc.player.MyVideoView;
 import com.github.tvbox.osc.player.controller.DebugEngineVodPlaybackControl;
@@ -40,6 +41,9 @@ public final class DebugVodSurfaceHostTestActivity extends Activity {
     private DebugVodSurfaceHost surfaceHost;
 
     @Override protected void onCreate(Bundle state) {
+        // The controller layout uses ?attr/color_theme; the application base theme does not define it.
+        // Match the app's themed playback pages so the original VodController can inflate in this debug host.
+        setTheme(R.style.SummerTheme);
         super.onCreate(state);
         getWindow().getDecorView().setBackgroundColor(Color.BLACK);
         setContentView(buildContent());
