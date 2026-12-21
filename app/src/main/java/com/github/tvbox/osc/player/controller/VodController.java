@@ -1301,7 +1301,7 @@ public class VodController extends BaseController {
             case VideoView.STATE_PLAYING:
                 isPaused = false;
                 mPauseImg.setImageDrawable(getResources().getDrawable(R.drawable.v_pause));
-                startProgress();
+                mPlaybackControl.startProgress();
                 MonetizationManager.get().trackPlaySuccess("vod");
                 listener.playStarted();
                 break;

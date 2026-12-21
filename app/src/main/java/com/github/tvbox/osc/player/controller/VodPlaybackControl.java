@@ -5,7 +5,7 @@ package com.github.tvbox.osc.player.controller;
  * to Doikki; a future Debug implementation can delegate to the isolated engine.
  * Progress and fade methods are included to preserve existing controller timing.
  */
-interface VodPlaybackControl {
+public interface VodPlaybackControl {
     void start();
     void pause();
     void togglePlay();

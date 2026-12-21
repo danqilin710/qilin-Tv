@@ -536,4 +536,30 @@ public abstract class BaseController extends BaseVideoController implements Gest
     public boolean onKeyEvent(KeyEvent event) {
         return false;
     }
+
+    /**
+     * Replace the active VOD control implementation without replacing the
+     * controller view. Debug engine routing uses this after the legacy player
+     * has relinquished playback ownership.
+     */
+    public final void bindPlaybackControl(@NonNull VodPlaybackControl control) {
+        if (control == null) throw new NullPointerException("control");
+        mPlaybackControl = control;
+        onPlaybackControlAvailable();
+    }
+
+    /**
+     * Deliver engine state and progress through the existing controller UI
+     * callbacks. Repeated state snapshots update progress without replaying
+     * state-transition side effects.
+     */
+    public final void dispatchPlaybackSnapshot(int playState, long durationMs, long positionMs) {
+        if (mCurPlayState != playState) {
+            setPlayState(playState);
+        }
+        int duration = (int) Math.max(0L, Math.min((long) Integer.MAX_VALUE, durationMs));
+        int position = (int) Math.max(0L, Math.min((long) Integer.MAX_VALUE, positionMs));
+        setProgress(duration, position);
+    }
+
 }
