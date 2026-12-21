@@ -2,6 +2,9 @@ package com.github.tvbox.osc.player;
 
 import android.content.Context;
 import android.util.AttributeSet;
+import android.view.TextureView;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -73,6 +76,47 @@ public class MyVideoView extends VideoView implements DrawHandler.Callback {
         super.release();
         if (haveDanmu()) danmuView.release();
     }
+
+
+    /**
+     * Release only the legacy Doikki player/render target while retaining this
+     * view, its controller child, and the DanmakuView owned by this subclass.
+     *
+     * The caller must capture the legacy playback position before invoking
+     * this method because BaseVideoView.release() resets its internal position.
+     */
+    public void releaseLegacyPlayerPreservingDanmaku() {
+        super.release();
+    }
+
+    /**
+     * Insert a host-owned TextureView below the existing controller inside
+     * Doikki's player container. This keeps controller controls above video
+     * while the separate DanmakuView remains an overlay above both.
+     */
+    public void attachEngineTextureView(@NonNull TextureView textureView) {
+        if (textureView == null) throw new NullPointerException("textureView");
+        if (textureView.getParent() != null) {
+            throw new IllegalStateException("Engine TextureView already has a parent");
+        }
+        int controllerIndex = mVideoController == null
+                ? mPlayerContainer.getChildCount()
+                : mPlayerContainer.indexOfChild(mVideoController);
+        if (controllerIndex < 0) controllerIndex = mPlayerContainer.getChildCount();
+        mPlayerContainer.addView(
+                textureView,
+                controllerIndex,
+                new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    public void detachEngineTextureView(@NonNull TextureView textureView) {
+        if (textureView != null && textureView.getParent() == mPlayerContainer) {
+            mPlayerContainer.removeView(textureView);
+        }
+    }
+
 
     private boolean haveDanmu() {
         return danmuView != null && danmuView.isPrepared();
