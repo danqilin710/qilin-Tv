@@ -1,6 +1,7 @@
 package com.qilin.buffer.repository;
 
 import com.qilin.buffer.core.BufferStream;
+import com.qilin.buffer.core.MemoryBudget;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -11,16 +12,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/**
- * In-memory buffer registry. It performs no network I/O and does not create
- * producers. The task that starts a producer owns the supplied handle.
- */
+/** Registry and owner of the shared memory budget for all streams it creates. */
 public final class BufferRepository implements AutoCloseable {
     public interface Clock { long nowMillis(); }
-    public interface ProducerHandle {
-        boolean isRunning();
-        void cancel();
-    }
+    public interface ProducerHandle { boolean isRunning(); void cancel(); }
 
     public static final class RepresentationIdentity {
         private final String opaqueVersionKey;
@@ -61,7 +56,6 @@ public final class BufferRepository implements AutoCloseable {
     public static final class Policy {
         public final long ttlMillis;
         public final int maxEntries;
-        /** Target used by explicit trim(); per-stream hard limits live in BufferStream.Limits. */
         public final long maxRetainedBytes;
         public Policy(long ttlMillis, int maxEntries, long maxRetainedBytes) {
             if (ttlMillis <= 0 || maxEntries <= 0 || maxRetainedBytes <= 0) {
@@ -92,13 +86,18 @@ public final class BufferRepository implements AutoCloseable {
         ProducerHandle producer;
         Entry(BufferStream stream, long now) {
             this.stream = stream;
-            this.createdAt = now;
-            this.lastAccess = now;
+            createdAt = now;
+            lastAccess = now;
+        }
+        boolean producerRunning() { return producer != null && producer.isRunning(); }
+        boolean idleForEviction() {
+            return activeReaders == 0 && !producerRunning() && stream.state() != BufferStream.State.OPEN;
         }
     }
 
     private final Policy policy;
     private final Clock clock;
+    private final MemoryBudget memoryBudget;
     private final Map<Key, Entry> entries = new HashMap<Key, Entry>();
     private boolean closed;
 
@@ -106,40 +105,39 @@ public final class BufferRepository implements AutoCloseable {
         if (policy == null || clock == null) throw new IllegalArgumentException("policy/clock == null");
         this.policy = policy;
         this.clock = clock;
+        this.memoryBudget = new MemoryBudget(policy.maxRetainedBytes,
+                new MemoryBudget.PressureHandler() {
+                    @Override public void onPressure(long requestedBytes) {
+                        evictForBudget(requestedBytes);
+                    }
+                });
     }
 
     public synchronized BufferStream create(Key key, BufferStream.Limits limits) throws IOException {
         ensureOpen();
-        expireLocked();
+        evictExpired();
         requireNewKey(key);
-        makeEntryRoomLocked();
+        makeEntryRoom();
         if (entries.size() >= policy.maxEntries) throw new IOException("buffer repository entry limit reached");
-        BufferStream stream = new BufferStream.Segmented(limits);
+        BufferStream stream = new BufferStream.Segmented(limits, memoryBudget);
         entries.put(key, new Entry(stream, clock.nowMillis()));
         return stream;
-    }
-
-    public synchronized void register(Key key, BufferStream stream) throws IOException {
-        ensureOpen();
-        if (stream == null) throw new IllegalArgumentException("stream == null");
-        expireLocked();
-        requireNewKey(key);
-        makeEntryRoomLocked();
-        if (entries.size() >= policy.maxEntries) throw new IOException("buffer repository entry limit reached");
-        entries.put(key, new Entry(stream, clock.nowMillis()));
     }
 
     public synchronized void attachProducer(Key key, ProducerHandle producer) throws IOException {
         ensureOpen();
         Entry entry = entries.get(key);
         if (entry == null) throw new IOException("buffer entry not found");
-        if (entry.producer != null && entry.producer.isRunning()) throw new IOException("producer already attached");
+        if (entry.producer != null && entry.producer.isRunning()) {
+            throw new IOException("producer already attached");
+        }
+        if (producer == null) throw new IllegalArgumentException("producer == null");
         entry.producer = producer;
     }
 
     public synchronized ReaderLease openReader(Key key, long startPosition) throws IOException {
         ensureOpen();
-        expireLocked();
+        evictExpired();
         Entry entry = entries.get(key);
         if (entry == null) return null;
         BufferStream.Reader reader = entry.stream.openReader(startPosition);
@@ -149,40 +147,71 @@ public final class BufferRepository implements AutoCloseable {
     }
 
     public synchronized boolean contains(Key key) {
-        expireLocked();
+        evictExpired();
         return entries.containsKey(key);
     }
 
     public synchronized int size() {
-        expireLocked();
+        evictExpired();
         return entries.size();
     }
 
-    public synchronized long retainedBytes() {
-        long total = 0L;
-        for (Entry entry : entries.values()) total += entry.stream.retainedBytes();
-        return total;
-    }
+    public synchronized long retainedBytes() { return memoryBudget.usedBytes(); }
+    public long maxRetainedBytes() { return memoryBudget.maxBytes(); }
 
-    /** Evicts expired or over-target idle entries; never evicts an active reader/producer. */
-    public synchronized void trim() {
-        expireLocked();
-        List<Map.Entry<Key, Entry>> idle = idleOldestFirst();
-        long total = retainedBytesLocked();
-        for (Map.Entry<Key, Entry> item : idle) {
-            if (total <= policy.maxRetainedBytes) break;
-            Entry entry = item.getValue();
-            total -= entry.stream.retainedBytes();
-            entries.remove(item.getKey());
+    /** Explicitly remove expired entries and reclaim their backing chunks. */
+    public void evictExpired() {
+        List<Entry> removed = new ArrayList<Entry>();
+        synchronized (this) {
+            long now = clock.nowMillis();
+            List<Key> keys = new ArrayList<Key>();
+            for (Map.Entry<Key, Entry> item : entries.entrySet()) {
+                Entry entry = item.getValue();
+                boolean expired = now - entry.createdAt >= policy.ttlMillis;
+                if (expired && entry.idleForEviction()) keys.add(item.getKey());
+            }
+            for (Key key : keys) {
+                Entry entry = entries.remove(key);
+                if (entry != null) removed.add(entry);
+            }
         }
+        disposeEntries(removed);
     }
 
-    public synchronized void evictExpired() { expireLocked(); }
+    /** Memory pressure evicts least-recently-used terminal entries, never active streams. */
+    private void evictForBudget(long requestedBytes) {
+        List<Entry> removed = new ArrayList<Entry>();
+        synchronized (this) {
+            long reclaimable = 0L;
+            List<Map.Entry<Key, Entry>> candidates = idleOldestFirst();
+            for (Map.Entry<Key, Entry> item : candidates) {
+                if (reclaimable >= requestedBytes) break;
+                Entry entry = item.getValue();
+                reclaimable += entry.stream.retainedBytes();
+                entries.remove(item.getKey());
+                removed.add(entry);
+            }
+        }
+        disposeEntries(removed);
+    }
 
-    /**
-     * Detaches state under the monitor, then calls external cancellation hooks
-     * outside it to avoid lock inversion with producer worker shutdown.
-     */
+    public void trim() {
+        List<Entry> removed = new ArrayList<Entry>();
+        synchronized (this) {
+            List<Map.Entry<Key, Entry>> candidates = idleOldestFirst();
+            long reclaimable = 0L;
+            long used = memoryBudget.usedBytes();
+            for (Map.Entry<Key, Entry> item : candidates) {
+                if (used - reclaimable <= policy.maxRetainedBytes) break;
+                Entry entry = item.getValue();
+                reclaimable += entry.stream.retainedBytes();
+                entries.remove(item.getKey());
+                removed.add(entry);
+            }
+        }
+        disposeEntries(removed);
+    }
+
     @Override public void close() {
         List<Entry> snapshot;
         synchronized (this) {
@@ -192,9 +221,19 @@ public final class BufferRepository implements AutoCloseable {
             entries.clear();
         }
         for (Entry entry : snapshot) {
-            if (entry.producer != null && entry.producer.isRunning()) entry.producer.cancel();
-            entry.stream.cancel();
+            try {
+                if (entry.producer != null && entry.producer.isRunning()) entry.producer.cancel();
+            } catch (RuntimeException ignored) {
+                // Stream disposal must still release memory if an external cancel hook fails.
+            } finally {
+                entry.stream.dispose();
+            }
         }
+        memoryBudget.close();
+    }
+
+    private void disposeEntries(List<Entry> entries) {
+        for (Entry entry : entries) entry.stream.dispose();
     }
 
     private void ensureOpen() throws IOException {
@@ -213,36 +252,23 @@ public final class BufferRepository implements AutoCloseable {
                 current.activeReaders--;
                 current.lastAccess = clock.nowMillis();
             }
-            expireLocked();
         }
+        evictExpired();
     }
 
-    private void expireLocked() {
-        long now = clock.nowMillis();
-        List<Key> remove = new ArrayList<Key>();
-        for (Map.Entry<Key, Entry> item : entries.entrySet()) {
-            Entry entry = item.getValue();
-            boolean expired = now - entry.createdAt >= policy.ttlMillis;
-            boolean producerRunning = entry.producer != null && entry.producer.isRunning();
-            if (expired && entry.activeReaders == 0 && !producerRunning) remove.add(item.getKey());
-        }
-        for (Key key : remove) entries.remove(key);
-    }
-
-    private void makeEntryRoomLocked() {
-        List<Map.Entry<Key, Entry>> idle = idleOldestFirst();
-        for (Map.Entry<Key, Entry> item : idle) {
+    private void makeEntryRoom() {
+        List<Map.Entry<Key, Entry>> candidates = idleOldestFirst();
+        for (Map.Entry<Key, Entry> item : candidates) {
             if (entries.size() < policy.maxEntries) break;
             entries.remove(item.getKey());
+            item.getValue().stream.dispose();
         }
     }
 
     private List<Map.Entry<Key, Entry>> idleOldestFirst() {
         List<Map.Entry<Key, Entry>> result = new ArrayList<Map.Entry<Key, Entry>>();
         for (Map.Entry<Key, Entry> item : entries.entrySet()) {
-            Entry entry = item.getValue();
-            boolean producerRunning = entry.producer != null && entry.producer.isRunning();
-            if (entry.activeReaders == 0 && !producerRunning) result.add(item);
+            if (item.getValue().idleForEviction()) result.add(item);
         }
         Collections.sort(result, new Comparator<Map.Entry<Key, Entry>>() {
             @Override public int compare(Map.Entry<Key, Entry> left, Map.Entry<Key, Entry> right) {
@@ -250,12 +276,6 @@ public final class BufferRepository implements AutoCloseable {
             }
         });
         return result;
-    }
-
-    private long retainedBytesLocked() {
-        long total = 0L;
-        for (Entry entry : entries.values()) total += entry.stream.retainedBytes();
-        return total;
     }
 
     private final class Lease implements ReaderLease {

@@ -2,19 +2,16 @@ package com.qilin.buffer.core;
 
 import java.io.IOException;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * Pure-Java bounded shared stream. A single producer owns the writer; every
- * reader has an independent cursor. No network, Android or Media3 types enter
- * this module.
+ * Pure-Java bounded shared stream. One producer owns the writer; readers have
+ * independent cursors. Every allocated chunk reserves global budget first.
  */
 public interface BufferStream {
-    enum State { OPEN, COMPLETED, FAILED, CANCELLED }
+    enum State { OPEN, COMPLETED, FAILED, CANCELLED, DISPOSED }
 
     interface Writer {
         void write(byte[] data, int offset, int length) throws IOException;
@@ -33,7 +30,6 @@ public interface BufferStream {
     final class Limits {
         public final int chunkBytes;
         public final long maxRetainedBytes;
-
         public Limits(int chunkBytes, long maxRetainedBytes) {
             if (chunkBytes <= 0 || maxRetainedBytes < chunkBytes) {
                 throw new IllegalArgumentException("invalid buffer limits");
@@ -41,10 +37,7 @@ public interface BufferStream {
             this.chunkBytes = chunkBytes;
             this.maxRetainedBytes = (maxRetainedBytes / chunkBytes) * chunkBytes;
         }
-
-        public static Limits defaults() {
-            return new Limits(64 * 1024, 4L * 1024 * 1024);
-        }
+        public static Limits defaults() { return new Limits(64 * 1024, 4L * 1024 * 1024); }
     }
 
     Writer openWriter();
@@ -53,10 +46,12 @@ public interface BufferStream {
     long producedBytes();
     long retainedBytes();
     void cancel();
+    /** Terminal resource release; invalidates readers and returns every budget reservation. */
+    void dispose();
 
-    /** Bounded chunk implementation with backpressure and reader-aware reclamation. */
     final class Segmented implements BufferStream {
         private final Limits limits;
+        private final MemoryBudget globalBudget;
         private final ReentrantLock lock = new ReentrantLock();
         private final Condition changed = lock.newCondition();
         private final Map<Long, byte[]> chunks = new HashMap<Long, byte[]>();
@@ -64,21 +59,23 @@ public interface BufferStream {
         private long nextReaderId = 1L;
         private long produced;
         private long retainedStart;
+        private long retainedChunkCount;
         private State state = State.OPEN;
         private Throwable failure;
         private boolean writerClaimed;
 
-        public Segmented(Limits limits) {
+        public Segmented(Limits limits) { this(limits, null); }
+
+        public Segmented(Limits limits, MemoryBudget globalBudget) {
             if (limits == null) throw new IllegalArgumentException("limits == null");
             this.limits = limits;
+            this.globalBudget = globalBudget;
         }
 
         @Override public Writer openWriter() {
             lock.lock();
             try {
-                if (writerClaimed || state != State.OPEN) {
-                    throw new IllegalStateException("writer unavailable");
-                }
+                if (writerClaimed || state != State.OPEN) throw new IllegalStateException("writer unavailable");
                 writerClaimed = true;
                 return new StreamWriter();
             } finally { lock.unlock(); }
@@ -87,7 +84,9 @@ public interface BufferStream {
         @Override public Reader openReader(long startPosition) throws IOException {
             lock.lock();
             try {
-                if (state == State.CANCELLED) throw new BufferException("stream cancelled");
+                if (state == State.CANCELLED || state == State.DISPOSED) {
+                    throw new BufferException("stream is not readable: " + state);
+                }
                 if (startPosition < retainedStart || startPosition > produced) {
                     throw new BufferException("position outside retained range");
                 }
@@ -110,7 +109,7 @@ public interface BufferStream {
 
         @Override public long retainedBytes() {
             lock.lock();
-            try { return (long) chunks.size() * limits.chunkBytes; }
+            try { return retainedChunkCount * limits.chunkBytes; }
             finally { lock.unlock(); }
         }
 
@@ -120,35 +119,52 @@ public interface BufferStream {
                 if (state == State.OPEN) state = State.CANCELLED;
                 changed.signalAll();
             } finally { lock.unlock(); }
+            if (globalBudget != null) globalBudget.signalWaiters();
+        }
+
+        @Override public void dispose() {
+            long release;
+            lock.lock();
+            try {
+                if (state == State.DISPOSED) return;
+                state = State.DISPOSED;
+                readerPositions.clear();
+                release = retainedChunkCount * limits.chunkBytes;
+                chunks.clear();
+                retainedChunkCount = 0;
+                retainedStart = produced;
+                changed.signalAll();
+            } finally { lock.unlock(); }
+            if (globalBudget != null) {
+                if (release > 0) globalBudget.release(release);
+                globalBudget.signalWaiters();
+            }
         }
 
         private void writeBytes(byte[] data, int offset, int length) throws IOException {
             if (data == null) throw new NullPointerException("data");
-            if (offset < 0 || length < 0 || offset > data.length - length) {
-                throw new IndexOutOfBoundsException();
-            }
+            if (offset < 0 || length < 0 || offset > data.length - length) throw new IndexOutOfBoundsException();
             lock.lock();
             try {
                 int sourceOffset = offset;
                 int remaining = length;
                 while (remaining > 0) {
-                    ensureOpen();
+                    ensureWritable();
                     long chunkIndex = produced / limits.chunkBytes;
                     int chunkOffset = (int) (produced % limits.chunkBytes);
                     byte[] chunk = chunks.get(chunkIndex);
                     if (chunk == null) {
-                        reclaimConsumed();
-                        while (((long) chunks.size() + 1L) * limits.chunkBytes
-                                > limits.maxRetainedBytes) {
-                            ensureOpen();
-                            reclaimConsumed();
-                            if (((long) chunks.size() + 1L) * limits.chunkBytes
-                                    <= limits.maxRetainedBytes) break;
-                            awaitChange();
+                        ensureLocalCapacity();
+                        reserveGlobalChunk();
+                        ensureWritable();
+                        try {
+                            chunk = new byte[limits.chunkBytes];
+                            chunks.put(chunkIndex, chunk);
+                            retainedChunkCount++;
+                        } catch (RuntimeException | Error allocationFailure) {
+                            if (globalBudget != null) globalBudget.release(limits.chunkBytes);
+                            throw allocationFailure;
                         }
-                        ensureOpen();
-                        chunk = new byte[limits.chunkBytes];
-                        chunks.put(chunkIndex, chunk);
                     }
                     int count = Math.min(remaining, chunk.length - chunkOffset);
                     System.arraycopy(data, sourceOffset, chunk, chunkOffset, count);
@@ -160,29 +176,66 @@ public interface BufferStream {
             } finally { lock.unlock(); }
         }
 
-        private int readBytes(StreamReader reader, byte[] target, int offset, int length)
-                throws IOException {
-            if (target == null) throw new NullPointerException("target");
-            if (offset < 0 || length < 0 || offset > target.length - length) {
-                throw new IndexOutOfBoundsException();
+        private void reserveGlobalChunk() throws IOException {
+            if (globalBudget == null) {
+                while ((retainedChunkCount + 1L) * limits.chunkBytes > limits.maxRetainedBytes) {
+                    ensureWritable();
+                    awaitChange();
+                    reclaimConsumed();
+                }
+                return;
             }
+            lock.unlock();
+            IOException reserveFailure = null;
+            try {
+                globalBudget.acquire(limits.chunkBytes, new java.util.function.BooleanSupplier() {
+                    @Override public boolean getAsBoolean() { return isCancelledOrDisposed(); }
+                });
+            } catch (IOException error) {
+                reserveFailure = error;
+            } finally {
+                lock.lock();
+            }
+            if (reserveFailure != null) {
+                ensureWritable();
+                throw reserveFailure;
+            }
+            if (state != State.OPEN) {
+                globalBudget.release(limits.chunkBytes);
+                ensureWritable();
+            }
+        }
+
+        private boolean isCancelledOrDisposed() {
+            lock.lock();
+            try { return state == State.CANCELLED || state == State.DISPOSED || state == State.FAILED; }
+            finally { lock.unlock(); }
+        }
+
+        private void ensureLocalCapacity() throws IOException {
+            while ((retainedChunkCount + 1L) * limits.chunkBytes > limits.maxRetainedBytes) {
+                ensureWritable();
+                reclaimConsumed();
+                if ((retainedChunkCount + 1L) * limits.chunkBytes <= limits.maxRetainedBytes) break;
+                awaitChange();
+            }
+        }
+
+        private int readBytes(StreamReader reader, byte[] target, int offset, int length) throws IOException {
+            if (target == null) throw new NullPointerException("target");
+            if (offset < 0 || length < 0 || offset > target.length - length) throw new IndexOutOfBoundsException();
             if (length == 0) return 0;
             lock.lock();
             try {
                 while (reader.position >= produced && state == State.OPEN) {
-                    if (reader.closed || !readerPositions.containsKey(reader.id)) {
-                        throw new BufferException("reader closed");
-                    }
+                    ensureReaderOpen(reader);
                     awaitChange();
                 }
-                if (reader.closed || !readerPositions.containsKey(reader.id)) {
-                    throw new BufferException("reader closed");
-                }
-                if (reader.position < retainedStart) {
-                    throw new BufferException("reader position has been reclaimed");
-                }
+                ensureReaderOpen(reader);
+                if (reader.position < retainedStart) throw new BufferException("reader position has been reclaimed");
                 if (reader.position >= produced) {
                     if (state == State.CANCELLED) throw new BufferException("stream cancelled");
+                    if (state == State.DISPOSED) throw new BufferException("stream disposed");
                     if (state == State.FAILED) throw new BufferException("producer failed", failure);
                     return -1;
                 }
@@ -210,16 +263,20 @@ public interface BufferStream {
             } finally { lock.unlock(); }
         }
 
-        private void ensureOpen() throws IOException {
-            if (state == State.CANCELLED) throw new BufferException("stream cancelled");
+        private void ensureReaderOpen(StreamReader reader) throws IOException {
+            if (reader.closed || !readerPositions.containsKey(reader.id)) throw new BufferException("reader closed");
+            if (state == State.DISPOSED) throw new BufferException("stream disposed");
+        }
+
+        private void ensureWritable() throws IOException {
+            if (state == State.CANCELLED || state == State.DISPOSED) throw new BufferException("stream cancelled/disposed");
             if (state == State.FAILED) throw new BufferException("producer failed", failure);
             if (state == State.COMPLETED) throw new BufferException("stream completed");
         }
 
         private void awaitChange() throws IOException {
-            try {
-                changed.await();
-            } catch (InterruptedException interrupted) {
+            try { changed.await(); }
+            catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
                 throw new BufferException("interrupted while waiting", interrupted);
             }
@@ -234,6 +291,7 @@ public interface BufferStream {
                 }
                 changed.signalAll();
             } finally { lock.unlock(); }
+            if (globalBudget != null) globalBudget.signalWaiters();
         }
 
         private void closeReader(StreamReader reader) {
@@ -251,14 +309,19 @@ public interface BufferStream {
             long minimum = Long.MAX_VALUE;
             for (Long position : readerPositions.values()) minimum = Math.min(minimum, position);
             long firstRetainedChunk = minimum / limits.chunkBytes;
+            long releaseCount = 0;
             java.util.Iterator<Map.Entry<Long, byte[]>> iterator = chunks.entrySet().iterator();
             while (iterator.hasNext()) {
                 Map.Entry<Long, byte[]> item = iterator.next();
                 if (item.getKey() < firstRetainedChunk) {
-                    retainedStart = Math.max(retainedStart,
-                            (item.getKey() + 1L) * limits.chunkBytes);
+                    retainedStart = Math.max(retainedStart, (item.getKey() + 1L) * limits.chunkBytes);
                     iterator.remove();
+                    releaseCount++;
                 }
+            }
+            if (releaseCount > 0) {
+                retainedChunkCount -= releaseCount;
+                if (globalBudget != null) globalBudget.release(releaseCount * limits.chunkBytes);
             }
         }
 
@@ -277,12 +340,7 @@ public interface BufferStream {
             private final long id;
             private long position;
             private boolean closed;
-
-            StreamReader(long id, long position) {
-                this.id = id;
-                this.position = position;
-            }
-
+            StreamReader(long id, long position) { this.id = id; this.position = position; }
             @Override public int read(byte[] target, int offset, int length) throws IOException {
                 return readBytes(this, target, offset, length);
             }
@@ -293,9 +351,8 @@ public interface BufferStream {
             @Override public void cancel() { close(); }
             @Override public void close() {
                 lock.lock();
-                try {
-                    if (!closed) closeReader(this);
-                } finally { lock.unlock(); }
+                try { if (!closed) closeReader(this); }
+                finally { lock.unlock(); }
             }
         }
     }

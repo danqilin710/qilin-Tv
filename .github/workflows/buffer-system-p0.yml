@@ -28,5 +28,11 @@ jobs:
         run: |
           sed -i 's/\r$//' ./gradlew
           chmod +x ./gradlew
-      - name: Run isolated Buffer Core and Repository tests
-        run: ./gradlew -p buffer-system test --no-daemon
+      - name: Clean isolated build
+        run: ./gradlew -p buffer-system clean test --no-daemon
+      - name: Repeat concurrency and memory-pressure tests
+        run: |
+          for attempt in 1 2 3; do
+            echo "Stress pass $attempt"
+            ./gradlew -p buffer-system test --rerun-tasks --no-daemon
+          done

@@ -2,13 +2,16 @@ package com.qilin.buffer.repository;
 
 import com.qilin.buffer.core.BufferStream;
 import org.junit.Test;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.Assert.*;
 
 public class BufferRepositoryTest {
     @Test public void representationIdentitySeparatesSameResource() throws Exception {
-        BufferRepository repository = newRepository(new AtomicLong(1000L));
+        BufferRepository repository = newRepository(new AtomicLong(1000L), 1024L);
         BufferRepository.Key oldVersion = key("https://cdn.example/video.mp4", "etag:v1");
         BufferRepository.Key newVersion = key("https://cdn.example/video.mp4", "etag:v2");
         BufferStream stream = repository.create(oldVersion, new BufferStream.Limits(16, 128));
@@ -20,47 +23,135 @@ public class BufferRepositoryTest {
         repository.close();
     }
 
-    @Test public void ttlCannotEvictAnActiveReaderLease() throws Exception {
+    @Test public void ttlCannotEvictActiveReaderButReleasesAfterLeaseCloses() throws Exception {
         AtomicLong now = new AtomicLong(1000L);
-        BufferRepository repository = newRepository(now);
+        BufferRepository repository = newRepository(now, 1024L);
         BufferRepository.Key key = key("resource", "etag:1");
         BufferStream stream = repository.create(key, new BufferStream.Limits(16, 128));
         BufferStream.Writer writer = stream.openWriter();
-        writer.write(new byte[]{4, 5, 6}, 0, 3);
+        writer.write(new byte[16], 0, 16);
         writer.complete();
         BufferRepository.ReaderLease lease = repository.openReader(key, 0);
         now.addAndGet(10_001L);
         repository.evictExpired();
         assertTrue(repository.contains(key));
-        lease.close();
+        lease.close(); lease.close();
         repository.evictExpired();
         assertFalse(repository.contains(key));
+        assertEquals(0L, repository.retainedBytes());
+        assertEquals(BufferStream.State.DISPOSED, stream.state());
         repository.close();
     }
 
-    @Test public void repositoryCloseCancelsProducerAndStream() throws Exception {
-        BufferRepository repository = newRepository(new AtomicLong(1000L));
+    @Test public void repositoryCloseCancelsProducerAndReleasesAllMemory() throws Exception {
+        BufferRepository repository = newRepository(new AtomicLong(1000L), 1024L);
         BufferRepository.Key key = key("resource", "etag:1");
         BufferStream stream = repository.create(key, new BufferStream.Limits(16, 128));
+        BufferStream.Writer writer = stream.openWriter();
+        writer.write(new byte[32], 0, 32);
         final AtomicBoolean cancelled = new AtomicBoolean(false);
         repository.attachProducer(key, new BufferRepository.ProducerHandle() {
             @Override public boolean isRunning() { return !cancelled.get(); }
             @Override public void cancel() { cancelled.set(true); }
         });
-        repository.close();
+        repository.close(); repository.close();
         assertTrue(cancelled.get());
-        assertEquals(BufferStream.State.CANCELLED, stream.state());
+        assertEquals(BufferStream.State.DISPOSED, stream.state());
+        assertEquals(0L, repository.retainedBytes());
     }
 
-    private static BufferRepository newRepository(final AtomicLong now) {
-        return new BufferRepository(new BufferRepository.Policy(10_000L, 8, 1024L),
+    @Test public void repositoryBudgetIsHardSharedCapAndEvictsIdleTerminalStream() throws Exception {
+        BufferRepository repository = newRepository(new AtomicLong(1000L), 64L);
+        BufferRepository.Key firstKey = key("first", "v1");
+        BufferRepository.Key secondKey = key("second", "v1");
+        BufferStream first = repository.create(firstKey, new BufferStream.Limits(16, 64));
+        BufferStream.Writer firstWriter = first.openWriter();
+        firstWriter.write(new byte[64], 0, 64);
+        firstWriter.complete();
+        assertEquals(64L, repository.retainedBytes());
+
+        BufferStream second = repository.create(secondKey, new BufferStream.Limits(16, 64));
+        BufferStream.Writer secondWriter = second.openWriter();
+        secondWriter.write(new byte[64], 0, 64);
+        secondWriter.complete();
+
+        assertFalse(repository.contains(firstKey));
+        assertEquals(BufferStream.State.DISPOSED, first.state());
+        assertEquals(64L, repository.retainedBytes());
+        assertTrue(repository.retainedBytes() <= repository.maxRetainedBytes());
+        repository.close();
+        assertEquals(0L, repository.retainedBytes());
+    }
+
+    @Test public void activeReaderPreventsPressureEvictionAndConsumptionReleasesBudget() throws Exception {
+        final BufferRepository repository = newRepository(new AtomicLong(1000L), 16L);
+        BufferRepository.Key firstKey = key("active", "v1");
+        BufferRepository.Key secondKey = key("next", "v1");
+        BufferStream first = repository.create(firstKey, new BufferStream.Limits(16, 16));
+        BufferStream.Writer firstWriter = first.openWriter();
+        firstWriter.write(new byte[16], 0, 16);
+        firstWriter.complete();
+        BufferRepository.ReaderLease lease = repository.openReader(firstKey, 0);
+
+        final BufferStream second = repository.create(secondKey, new BufferStream.Limits(16, 16));
+        final AtomicReference<Throwable> failure = new AtomicReference<Throwable>();
+        final CountDownLatch finished = new CountDownLatch(1);
+        Thread producer = new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    BufferStream.Writer writer = second.openWriter();
+                    writer.write(new byte[16], 0, 16);
+                    writer.complete();
+                } catch (Throwable error) { failure.set(error); }
+                finally { finished.countDown(); }
+            }
+        });
+        producer.start();
+        Thread.sleep(50L);
+        assertTrue(producer.isAlive());
+        assertTrue(repository.contains(firstKey));
+
+        byte[] block = new byte[16];
+        assertEquals(16, lease.read(block, 0, 16));
+        assertTrue(finished.await(2, TimeUnit.SECONDS));
+        if (failure.get() != null) throw new AssertionError(failure.get());
+        assertTrue(repository.retainedBytes() <= 16L);
+        lease.close();
+        repository.close();
+    }
+
+    @Test public void producerCompletionAndTtlEvictionLeaveNoProducerOrChunkReferences() throws Exception {
+        AtomicLong now = new AtomicLong(100L);
+        BufferRepository repository = newRepository(now, 128L);
+        BufferRepository.Key key = key("resource", "etag:1");
+        BufferStream stream = repository.create(key, new BufferStream.Limits(16, 128));
+        final AtomicBoolean running = new AtomicBoolean(true);
+        repository.attachProducer(key, new BufferRepository.ProducerHandle() {
+            @Override public boolean isRunning() { return running.get(); }
+            @Override public void cancel() { running.set(false); }
+        });
+        BufferStream.Writer writer = stream.openWriter();
+        writer.write(new byte[48], 0, 48);
+        writer.complete();
+        running.set(false);
+        assertEquals(48L, repository.retainedBytes());
+        now.addAndGet(10_001L);
+        repository.evictExpired();
+        assertFalse(repository.contains(key));
+        assertEquals(BufferStream.State.DISPOSED, stream.state());
+        assertEquals(0L, stream.retainedBytes());
+        assertEquals(0L, repository.retainedBytes());
+        repository.close();
+    }
+
+    private static BufferRepository newRepository(final AtomicLong now, long budget) {
+        return new BufferRepository(new BufferRepository.Policy(10_000L, 16, budget),
                 new BufferRepository.Clock() {
                     @Override public long nowMillis() { return now.get(); }
                 });
     }
 
     private static BufferRepository.Key key(String resource, String version) {
-        return new BufferRepository.Key(resource,
-                new BufferRepository.RepresentationIdentity(version));
+        return new BufferRepository.Key(resource, new BufferRepository.RepresentationIdentity(version));
     }
 }
