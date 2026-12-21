@@ -989,7 +989,8 @@ public class PlayFragment extends BaseLazyFragment {
                 if (playRequestAt > 0) PlaybackPerfLog.log("player_start_after_request", playRequestAt, "");
                 mHandler.removeMessages(MSG_START_WATCHDOG);
                 mHandler.sendEmptyMessageDelayed(MSG_START_WATCHDOG, START_WATCHDOG_MS);
-                boolean routed = vodPlaybackBuildIntegration.tryStart(
+                VodPlaybackBuildIntegration activeIntegration = vodPlaybackBuildIntegration;
+                boolean routed = activeIntegration.tryStart(
                         requireActivity(), mVideoView, mController,
                         engineUrl, headers, contentId, requestSourceId, variantId,
                         startPosition,
@@ -1012,7 +1013,8 @@ public class PlayFragment extends BaseLazyFragment {
                             }
                         });
                 if (routed) {
-                    if (vodPlaybackBuildIntegration.currentPositionMs() >= 0L) {
+                    if (vodPlaybackBuildIntegration == activeIntegration
+                            && activeIntegration.currentPositionMs() >= 0L) {
                         debugEngineProgressKey = progressKey;
                     }
                     return;
