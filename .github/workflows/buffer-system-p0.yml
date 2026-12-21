@@ -1,0 +1,30 @@
+name: Buffer System P0
+
+on:
+  push:
+    branches:
+      - experiment/independent-buffer-system-p0
+    paths:
+      - 'buffer-system/**'
+      - '.github/workflows/buffer-system-p0.yml'
+  pull_request:
+    paths:
+      - 'buffer-system/**'
+      - '.github/workflows/buffer-system-p0.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  buffer-system:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
+      - name: Run isolated Buffer Core and Repository tests
+        run: ./gradlew -p buffer-system test --no-daemon
