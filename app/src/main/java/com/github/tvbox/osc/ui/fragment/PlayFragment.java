@@ -191,6 +191,7 @@ public class PlayFragment extends BaseLazyFragment {
     private ProgressBar mPlayLoading;
     private VodController mController;
     @Nullable private VodPlaybackBuildIntegration vodPlaybackBuildIntegration;
+    @Nullable private String debugEngineProgressKey;
     private SourceViewModel sourceViewModel;
     private Handler mHandler;
 
@@ -898,6 +899,7 @@ public class PlayFragment extends BaseLazyFragment {
         requireActivity().runOnUiThread(() -> {
             stopParse();
             if (mVideoView == null) return;
+            saveDebugVodProgress();
             if (finalUrl == null) {
                 releaseDebugVodIntegration();
                 mVideoView.release();
@@ -1009,7 +1011,12 @@ public class PlayFragment extends BaseLazyFragment {
                                 startPlayUrlInternal(engineUrl, headers, false, positionMs);
                             }
                         });
-                if (routed) return;
+                if (routed) {
+                    if (vodPlaybackBuildIntegration.currentPositionMs() >= 0L) {
+                        debugEngineProgressKey = progressKey;
+                    }
+                    return;
+                }
             }
 
             // Rejected formats, Release builds and fallback all retain Doikki.
@@ -1041,15 +1048,18 @@ public class PlayFragment extends BaseLazyFragment {
     }
 
     private void saveDebugVodProgress() {
-        if (vodPlaybackBuildIntegration == null || progressKey == null) return;
+        if (vodPlaybackBuildIntegration == null || debugEngineProgressKey == null) return;
         long position = vodPlaybackBuildIntegration.currentPositionMs();
-        if (position > 0L) CacheManager.save(MD5.string2MD5(progressKey), position);
+        if (position > 0L) {
+            CacheManager.save(MD5.string2MD5(debugEngineProgressKey), position);
+        }
     }
 
     private void releaseDebugVodIntegration() {
         if (vodPlaybackBuildIntegration == null) return;
         vodPlaybackBuildIntegration.release();
         vodPlaybackBuildIntegration = null;
+        debugEngineProgressKey = null;
     }
 
     private void initSubtitleView() {
