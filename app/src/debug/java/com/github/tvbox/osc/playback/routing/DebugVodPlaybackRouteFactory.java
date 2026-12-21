@@ -6,7 +6,6 @@ import androidx.annotation.Nullable;
 import com.github.tvbox.osc.playback.contract.PlaybackRequest;
 
 import java.net.URI;
-import java.util.Collections;
 import java.util.Map;
 
 /**
@@ -86,9 +85,8 @@ public final class DebugVodPlaybackRouteFactory {
             request = builder.build();
         } catch (RuntimeException invalidRequest) {
             // A classifier admission must never turn malformed metadata into engine creation.
-            return new RouteResult(false,
-                    Mp4PlaybackClassifier.Reason.REJECTED_INVALID_URI,
-                    null, false, invalidRequest);
+            return new RouteResult(true,
+                    classification.reason(), null, false, invalidRequest);
         }
 
         try {
