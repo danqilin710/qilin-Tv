@@ -68,12 +68,21 @@ public class BufferRepositoryTest {
     }
 
     @Test public void crossSessionReuseRejectsWeakAndLastModifiedValidators() {
-        try {
-            BufferRepository.RepresentationIdentity.sessionOnly(
-                    BufferRepository.RepresentationIdentity.VersionKind.WEAK_ETAG,
-                    "opaque", "session", "policy");
-            fail("session-only factory must not create a cross-session identity");
-        } catch (IllegalArgumentException expected) { }
+        BufferRepository.RepresentationIdentity weak =
+                BufferRepository.RepresentationIdentity.sessionOnly(
+                        BufferRepository.RepresentationIdentity.VersionKind.WEAK_ETAG,
+                        "opaque-weak", "session", "policy");
+        BufferRepository.RepresentationIdentity modified =
+                BufferRepository.RepresentationIdentity.sessionOnly(
+                        BufferRepository.RepresentationIdentity.VersionKind.LAST_MODIFIED,
+                        "opaque-modified", "session", "policy");
+        assertFalse(weak.canReuseAcrossSessions());
+        assertFalse(modified.canReuseAcrossSessions());
+        assertEquals(BufferRepository.RepresentationIdentity.ReuseScope.SESSION_ONLY,
+                weak.reuseScope());
+        assertEquals(BufferRepository.RepresentationIdentity.ReuseScope.SESSION_ONLY,
+                modified.reuseScope());
+
         try {
             BufferRepository.RepresentationIdentity.sessionOnly(
                     BufferRepository.RepresentationIdentity.VersionKind.LAST_MODIFIED,
