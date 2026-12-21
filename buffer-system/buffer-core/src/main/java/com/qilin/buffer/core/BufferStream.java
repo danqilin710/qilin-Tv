@@ -128,6 +128,7 @@ public interface BufferStream {
             try {
                 if (state == State.DISPOSED) return;
                 state = State.DISPOSED;
+                failure = null;
                 readerPositions.clear();
                 release = retainedChunkCount * limits.chunkBytes;
                 chunks.clear();

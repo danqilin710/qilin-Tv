@@ -11,7 +11,7 @@ This is an isolated pure-Java Gradle build. It is not included in QilinTV's appl
 
 Every allocated chunk reserves exactly `chunkBytes` from the repository's `MemoryBudget` before allocation. Reclamation and `dispose()` return the same reservation. The budget's `usedBytes` is the authoritative retained-chunk accounting; it cannot exceed `maxRetainedBytes`.
 
-When the budget is full, the repository evicts least-recently-used entries only when they have no active reader, no running producer, and are terminal (not OPEN). If no entry can be evicted, the producer blocks until a reader releases chunks, a stream is disposed, or cancellation wakes the reservation. A reader lease protects its entry from TTL and memory-pressure eviction.
+When the budget is full, the repository evicts least-recently-used entries only when they have no active reader, no running producer, and are terminal (not OPEN). Explicit `trim()` targets 75% of the cap; `trimTo(bytes)` allows a caller to select a lower target. If no entry can be evicted, the producer blocks until a reader releases chunks, a stream is disposed, or cancellation wakes the reservation. A reader lease protects its entry from TTL and memory-pressure eviction.
 
 Per-stream `Limits.maxRetainedBytes` remains an additional cap. It is not a substitute for the repository-wide budget.
 

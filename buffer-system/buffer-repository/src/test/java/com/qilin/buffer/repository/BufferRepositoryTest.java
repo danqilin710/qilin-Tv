@@ -186,6 +186,22 @@ public class BufferRepositoryTest {
         assertEquals(BufferStream.State.DISPOSED, stream.state());
     }
 
+
+    @Test public void explicitTrimReleasesIdleEntriesToTargetBudget() throws Exception {
+        BufferRepository repository = newRepository(new AtomicLong(100L), 64L);
+        BufferRepository.Key key = key("trim", "v1");
+        BufferStream stream = repository.create(key, new BufferStream.Limits(16, 64));
+        BufferStream.Writer writer = stream.openWriter();
+        writer.write(new byte[64], 0, 64);
+        writer.complete();
+        assertEquals(64L, repository.retainedBytes());
+        repository.trimTo(16L);
+        assertEquals(0L, repository.retainedBytes());
+        assertFalse(repository.contains(key));
+        assertEquals(BufferStream.State.DISPOSED, stream.state());
+        repository.close();
+    }
+
     private static BufferRepository newRepository(final AtomicLong now, long budget) {
         return new BufferRepository(new BufferRepository.Policy(10_000L, 16, budget),
                 new BufferRepository.Clock() {

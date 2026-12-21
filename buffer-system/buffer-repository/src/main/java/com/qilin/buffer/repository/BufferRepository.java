@@ -206,14 +206,22 @@ public final class BufferRepository implements AutoCloseable {
         disposeEntries(removed);
     }
 
+    /** Trim idle terminal entries to 75% of the configured hard cap, leaving headroom. */
     public void trim() {
+        trimTo(policy.maxRetainedBytes * 3L / 4L);
+    }
+
+    public void trimTo(long targetBytes) {
+        if (targetBytes < 0 || targetBytes > policy.maxRetainedBytes) {
+            throw new IllegalArgumentException("targetBytes outside repository budget");
+        }
         List<Entry> removed = new ArrayList<Entry>();
         synchronized (this) {
             List<Map.Entry<Key, Entry>> candidates = idleOldestFirst();
             long reclaimable = 0L;
             long used = memoryBudget.usedBytes();
             for (Map.Entry<Key, Entry> item : candidates) {
-                if (used - reclaimable <= policy.maxRetainedBytes) break;
+                if (used - reclaimable <= targetBytes) break;
                 Entry entry = item.getValue();
                 reclaimable += entry.stream.retainedBytes();
                 entries.remove(item.getKey());
