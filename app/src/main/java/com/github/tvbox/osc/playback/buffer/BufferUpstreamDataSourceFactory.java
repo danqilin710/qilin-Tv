@@ -134,7 +134,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
         long position = dataSpec.position;
         long length = dataSpec.length;
         String purposeNamespace = purpose == Purpose.FOREGROUND_BYPASS ? "bypass" : "shared";
-        BufferRepository.RepresentationIdentity identity = representationIdentity(request);
+        BufferRepository.RepresentationIdentity identity = representationIdentity(request, callScope);
         String logicalKey = sha256(identity.versionKind().name() + "|" + identity.value()
                 + "|" + identity.sessionId() + "|" + purposeNamespace
                 + "|" + position + "|" + length);
