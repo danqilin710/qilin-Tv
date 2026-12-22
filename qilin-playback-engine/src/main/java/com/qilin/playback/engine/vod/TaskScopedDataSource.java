@@ -1,6 +1,5 @@
 package com.qilin.playback.engine.vod;
 
-import androidx.annotation.Nullable;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.TransferListener;
@@ -20,11 +19,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 final class TaskScopedDataSource implements DataSource {
     private final DataSource delegate;
-    @Nullable private final TaskCallScope callScope;
+    private final TaskCallScope callScope;
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final Runnable cancellationListener = this::closeQuietly;
 
-    TaskScopedDataSource(DataSource delegate, @Nullable TaskCallScope callScope) {
+    TaskScopedDataSource(DataSource delegate, TaskCallScope callScope) {
         this.delegate = Objects.requireNonNull(delegate, "delegate");
         this.callScope = callScope;
         if (callScope != null) {
@@ -44,7 +43,6 @@ final class TaskScopedDataSource implements DataSource {
         return delegate.read(buffer, offset, length);
     }
 
-    @Nullable
     @Override
     public android.net.Uri getUri() {
         return delegate.getUri();
