@@ -1,0 +1,10 @@
+allprojects { repositories { mavenCentral() } }
+subprojects {
+    apply plugin: 'java-library'
+    group = 'com.qilin.buffer'
+    version = '0.1.0-SNAPSHOT'
+    sourceCompatibility = JavaVersion.VERSION_1_8
+    targetCompatibility = JavaVersion.VERSION_1_8
+    dependencies { testImplementation 'junit:junit:4.13.2' }
+    tasks.withType(Test).configureEach { useJUnit() }
+}

@@ -1,0 +1,517 @@
+package com.github.tvbox.osc.playback.buffer;
+
+import android.net.Uri;
+
+import androidx.annotation.Nullable;
+import androidx.media3.common.C;
+import androidx.media3.datasource.DataSource;
+import androidx.media3.datasource.DataSpec;
+import androidx.media3.datasource.TransferListener;
+
+import com.qilin.buffer.core.BufferStream;
+import com.qilin.buffer.repository.BufferRepository;
+import com.qilin.playback.engine.vod.VodRequest;
+import com.qilin.playback.engine.vod.VodUpstreamFactory;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InterruptedIOException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import okhttp3.Call;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+
+/**
+ * Adapts the independent BufferRepository to the Engine's request-aware
+ * upstream contract. FOREGROUND and PREFETCH share one producer namespace;
+ * FOREGROUND_BYPASS is deliberately isolated.
+ *
+ * Each Engine DataSource owns one BufferRepository.ReaderLease. Closing one
+ * reader never closes a producer while another reader still uses it.
+ */
+public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory, AutoCloseable {
+    private static final String POLICY_VERSION = "qilin-buffer-policy-v1";
+    private static final Pattern CONTENT_RANGE =
+            Pattern.compile("bytes (\\d+)-(\\d+)/(\\d+|\\*)");
+
+    private final BufferRepository repository;
+    private final OkHttpClient client;
+    private final BufferStream.Limits limits;
+    private final String sessionId = UUID.randomUUID().toString();
+    private final ExecutorService producerExecutor =
+            Executors.newFixedThreadPool(2, r -> {
+                Thread thread = new Thread(r, "qilin-buffer-producer");
+                thread.setDaemon(true);
+                return thread;
+            });
+    private final Object producerLock = new Object();
+    private final Map<String, SharedProducer> producers =
+            new ConcurrentHashMap<String, SharedProducer>();
+    private volatile boolean closed;
+
+    public BufferUpstreamDataSourceFactory(
+            BufferRepository repository, OkHttpClient client) {
+        this(repository, client, BufferStream.Limits.defaults());
+    }
+
+    public BufferUpstreamDataSourceFactory(
+            BufferRepository repository, OkHttpClient client, BufferStream.Limits limits) {
+        if (repository == null || client == null || limits == null) {
+            throw new IllegalArgumentException("repository/client/limits must not be null");
+        }
+        this.repository = repository;
+        this.client = client;
+        this.limits = limits;
+    }
+
+    @Override
+    public DataSource createDataSource(VodRequest request, Purpose purpose) {
+        if (closed) throw new IllegalStateException("buffer upstream factory is closed");
+        if (request == null || purpose == null) {
+            throw new IllegalArgumentException("request/purpose must not be null");
+        }
+        return new BufferDataSource(request, purpose);
+    }
+
+    @Override
+    public void close() {
+        if (closed) return;
+        closed = true;
+        List<SharedProducer> snapshot;
+        synchronized (producerLock) {
+            snapshot = new ArrayList<SharedProducer>(producers.values());
+            producers.clear();
+        }
+        for (SharedProducer producer : snapshot) producer.cancel();
+        producerExecutor.shutdownNow();
+        repository.close();
+    }
+
+    private ReaderBinding acquireReader(VodRequest request, Purpose purpose, DataSpec dataSpec)
+            throws IOException {
+        if (closed) throw new IOException("buffer upstream factory is closed");
+        long position = dataSpec.position;
+        long length = dataSpec.length;
+        String purposeNamespace = purpose == Purpose.FOREGROUND_BYPASS ? "bypass" : "shared";
+        String logicalKey = sha256(request.cacheKey() + "|" + purposeNamespace
+                + "|" + position + "|" + length);
+        synchronized (producerLock) {
+            SharedProducer existing = producers.get(logicalKey);
+            if (existing != null) {
+                BufferRepository.ReaderLease lease = existing.openReader();
+                if (lease != null) return new ReaderBinding(existing, lease);
+                producers.remove(logicalKey, existing);
+            }
+
+            String generation = UUID.randomUUID().toString();
+            String resourceId = sha256(logicalKey + "|" + generation);
+            BufferRepository.Key repositoryKey =
+                    new BufferRepository.Key(resourceId, representationIdentity(request));
+            BufferStream stream = repository.create(repositoryKey, limits);
+            SharedProducer created = new SharedProducer(
+                    logicalKey, repositoryKey, stream, stream.openWriter(),
+                    request, position, length);
+            repository.attachProducer(repositoryKey, created);
+            BufferRepository.ReaderLease lease = created.openReader();
+            if (lease == null) {
+                created.cancel();
+                throw new IOException("unable to open the initial shared-buffer reader");
+            }
+            producers.put(logicalKey, created);
+            try {
+                producerExecutor.execute(created::run);
+            } catch (RuntimeException rejected) {
+                created.failBeforeStart(new IOException("buffer producer executor rejected work", rejected));
+            }
+            return new ReaderBinding(created, lease);
+        }
+    }
+
+    private BufferRepository.RepresentationIdentity representationIdentity(VodRequest request) {
+        if (request.representationRevision() != null) {
+            return BufferRepository.RepresentationIdentity.immutableRevision(
+                    request.cacheKey(), POLICY_VERSION);
+        }
+        if (request.allowsPersistentCacheReuse()) {
+            return BufferRepository.RepresentationIdentity.validatedStrongEtag(
+                    request.cacheKey(), POLICY_VERSION);
+        }
+        if (request.etag() != null) {
+            return BufferRepository.RepresentationIdentity.sessionOnly(
+                    BufferRepository.RepresentationIdentity.VersionKind.WEAK_ETAG,
+                    request.cacheKey(), sessionId, POLICY_VERSION);
+        }
+        if (request.lastModified() != null) {
+            return BufferRepository.RepresentationIdentity.sessionOnly(
+                    BufferRepository.RepresentationIdentity.VersionKind.LAST_MODIFIED,
+                    request.cacheKey(), sessionId, POLICY_VERSION);
+        }
+        return BufferRepository.RepresentationIdentity.sessionOnly(
+                BufferRepository.RepresentationIdentity.VersionKind.UNVALIDATED,
+                request.cacheKey(), sessionId, POLICY_VERSION);
+    }
+
+    private void onProducerTerminal(String logicalKey, SharedProducer producer, boolean reusable) {
+        if (reusable) return;
+        synchronized (producerLock) {
+            if (producers.get(logicalKey) == producer) producers.remove(logicalKey);
+        }
+    }
+
+    private final class SharedProducer implements BufferRepository.ProducerHandle {
+        private final Object lock = new Object();
+        private final String logicalKey;
+        private final BufferRepository.Key key;
+        private final BufferStream stream;
+        private final BufferStream.Writer writer;
+        private final VodRequest vodRequest;
+        private final long rangePosition;
+        private final long requestedLength;
+        private final CountDownLatch metadataReady = new CountDownLatch(1);
+        private final AtomicBoolean terminalNotified = new AtomicBoolean();
+
+        @Nullable private volatile Call call;
+        @Nullable private volatile Metadata metadata;
+        @Nullable private volatile IOException failure;
+        private volatile boolean running = true;
+        private volatile boolean cancelled;
+        private int readerCount;
+
+        SharedProducer(String logicalKey, BufferRepository.Key key, BufferStream stream,
+                       BufferStream.Writer writer, VodRequest request,
+                       long rangePosition, long requestedLength) {
+            this.logicalKey = logicalKey;
+            this.key = key;
+            this.stream = stream;
+            this.writer = writer;
+            this.vodRequest = request;
+            this.rangePosition = rangePosition;
+            this.requestedLength = requestedLength;
+        }
+
+        @Nullable BufferRepository.ReaderLease openReader() throws IOException {
+            synchronized (lock) {
+                if (cancelled || stream.state() == BufferStream.State.CANCELLED
+                        || stream.state() == BufferStream.State.FAILED
+                        || stream.state() == BufferStream.State.DISPOSED) return null;
+                BufferRepository.ReaderLease lease = repository.openReader(key, 0L);
+                if (lease == null) return null;
+                readerCount++;
+                return lease;
+            }
+        }
+
+        void releaseReader(BufferRepository.ReaderLease lease) {
+            lease.close();
+            boolean cancelNow = false;
+            synchronized (lock) {
+                if (readerCount > 0) readerCount--;
+                cancelNow = readerCount == 0 && running;
+            }
+            if (cancelNow) cancel();
+        }
+
+        Metadata awaitMetadata() throws IOException {
+            try {
+                metadataReady.await();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new InterruptedIOException("interrupted waiting for buffer upstream headers");
+            }
+            IOException problem = failure;
+            if (problem != null) throw problem;
+            Metadata ready = metadata;
+            if (ready == null) throw new IOException("buffer producer completed without response metadata");
+            return ready;
+        }
+
+        @Override public boolean isRunning() { return running; }
+
+        @Override
+        public void cancel() {
+            Call active;
+            synchronized (lock) {
+                if (!running || cancelled) return;
+                cancelled = true;
+                active = call;
+            }
+            writer.cancel();
+            if (active != null) active.cancel();
+        }
+
+        void failBeforeStart(IOException problem) {
+            failure = problem;
+            metadataReady.countDown();
+            writer.fail(problem);
+            finish(false);
+        }
+
+        void run() {
+            Response response = null;
+            boolean completed = false;
+            try {
+                if (cancelled) throw new IOException("buffer producer cancelled before start");
+                Request upstreamRequest = buildRequest();
+                Call nextCall = client.newCall(upstreamRequest);
+                call = nextCall;
+                if (cancelled) nextCall.cancel();
+                response = nextCall.execute();
+                if (cancelled) throw new IOException("buffer producer cancelled");
+                ResponseBody body = response.body();
+                if (body == null) throw new IOException("upstream response has no body");
+                int status = response.code();
+                if (status != 200 && status != 206) {
+                    throw new IOException("unexpected upstream HTTP status " + status);
+                }
+
+                long bodyLength = body.contentLength();
+                long availableLength = resolveAvailableLength(response, bodyLength);
+                long outputLength = requestedLength == C.LENGTH_UNSET
+                        ? availableLength
+                        : (availableLength == C.LENGTH_UNSET
+                            ? requestedLength : Math.min(requestedLength, availableLength));
+                metadata = new Metadata(
+                        response.request().url().toString(),
+                        response.headers().toMultimap(),
+                        body.contentType() == null ? null : body.contentType().toString(),
+                        outputLength);
+                metadataReady.countDown();
+
+                InputStream input = body.byteStream();
+                if (status == 200 && rangePosition > 0L) skipFully(input, rangePosition);
+                byte[] buffer = new byte[32 * 1024];
+                long written = 0L;
+                while (!cancelled && (outputLength == C.LENGTH_UNSET || written < outputLength)) {
+                    int wanted = buffer.length;
+                    if (outputLength != C.LENGTH_UNSET) {
+                        wanted = (int) Math.min((long) wanted, outputLength - written);
+                    }
+                    int count = input.read(buffer, 0, wanted);
+                    if (count < 0) break;
+                    if (count == 0) continue;
+                    writer.write(buffer, 0, count);
+                    written += count;
+                }
+                if (cancelled) throw new IOException("buffer producer cancelled");
+                writer.complete();
+                completed = true;
+            } catch (IOException | RuntimeException problem) {
+                IOException io = problem instanceof IOException
+                        ? (IOException) problem
+                        : new IOException("buffer producer failed", problem);
+                failure = io;
+                metadataReady.countDown();
+                if (cancelled) writer.cancel();
+                else writer.fail(io);
+            } finally {
+                if (response != null) response.close();
+                call = null;
+                finish(completed);
+            }
+        }
+
+        private Request buildRequest() {
+            Request.Builder builder = new Request.Builder().url(vodRequest.sourceUri().toString()).get();
+            for (Map.Entry<String, String> header : vodRequest.headers().entrySet()) {
+                builder.header(header.getKey(), header.getValue());
+            }
+            builder.header("Accept-Encoding", "identity");
+            if (rangePosition > 0L || requestedLength != C.LENGTH_UNSET) {
+                String end = requestedLength == C.LENGTH_UNSET
+                        ? "" : Long.toString(rangePosition + requestedLength - 1L);
+                builder.header("Range", "bytes=" + rangePosition + "-" + end);
+            }
+            return builder.build();
+        }
+
+        private long resolveAvailableLength(Response response, long bodyLength) throws IOException {
+            if (response.code() == 206) {
+                String value = response.header("Content-Range");
+                if (value == null) throw new IOException("206 response omitted Content-Range");
+                Matcher matcher = CONTENT_RANGE.matcher(value.trim());
+                if (!matcher.matches()) throw new IOException("invalid Content-Range response");
+                long start = parseLong(matcher.group(1));
+                long end = parseLong(matcher.group(2));
+                if (start != rangePosition || end < start) {
+                    throw new IOException("upstream returned a mismatched byte range");
+                }
+                long rangeLength = end - start + 1L;
+                return bodyLength >= 0L ? Math.min(bodyLength, rangeLength) : rangeLength;
+            }
+            if (bodyLength < 0L) return C.LENGTH_UNSET;
+            return Math.max(0L, bodyLength - rangePosition);
+        }
+
+        private void finish(boolean completed) {
+            running = false;
+            repository.detachProducer(key, this);
+            if (terminalNotified.compareAndSet(false, true)) {
+                onProducerTerminal(logicalKey, this, completed && !cancelled);
+            }
+        }
+    }
+
+    private final class BufferDataSource implements DataSource {
+        private final VodRequest request;
+        private final Purpose purpose;
+        private final List<TransferListener> listeners = new ArrayList<TransferListener>();
+        @Nullable private ReaderBinding binding;
+        @Nullable private Metadata metadata;
+        @Nullable private DataSpec openedSpec;
+        private long remaining = C.LENGTH_UNSET;
+        private boolean opened;
+        private boolean closedSource;
+
+        BufferDataSource(VodRequest request, Purpose purpose) {
+            this.request = request;
+            this.purpose = purpose;
+        }
+
+        @Override
+        public long open(DataSpec dataSpec) throws IOException {
+            if (opened || closedSource) throw new IOException("DataSource cannot be reopened");
+            opened = true;
+            openedSpec = dataSpec;
+            for (TransferListener listener : listeners) {
+                listener.onTransferInitializing(this, dataSpec, false);
+            }
+            binding = acquireReader(request, purpose, dataSpec);
+            try {
+                metadata = binding.producer.awaitMetadata();
+                remaining = metadata.contentLength;
+                for (TransferListener listener : listeners) {
+                    listener.onTransferStart(this, dataSpec, false);
+                }
+                return remaining;
+            } catch (IOException failure) {
+                binding.producer.releaseReader(binding.lease);
+                binding = null;
+                throw failure;
+            }
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            if (!opened || closedSource || binding == null) {
+                throw new IOException("DataSource is not open");
+            }
+            if (length == 0) return 0;
+            if (remaining == 0L) return -1;
+            int wanted = remaining == C.LENGTH_UNSET
+                    ? length : (int) Math.min((long) length, remaining);
+            int count = binding.lease.read(buffer, offset, wanted);
+            if (count > 0) {
+                if (remaining != C.LENGTH_UNSET) remaining -= count;
+                for (TransferListener listener : listeners) {
+                    listener.onBytesTransferred(this, openedSpec, false, count);
+                }
+            }
+            return count;
+        }
+
+        @Override
+        public Uri getUri() {
+            Metadata value = metadata;
+            return Uri.parse(value == null ? request.sourceUri().toString() : value.finalUri);
+        }
+
+        @Override
+        public Map<String, List<String>> getResponseHeaders() {
+            Metadata value = metadata;
+            return value == null ? Collections.<String, List<String>>emptyMap() : value.headers;
+        }
+
+        @Override
+        public void addTransferListener(TransferListener listener) {
+            if (listener != null && !listeners.contains(listener)) listeners.add(listener);
+        }
+
+        @Override
+        public void close() {
+            if (closedSource) return;
+            closedSource = true;
+            ReaderBinding active = binding;
+            binding = null;
+            if (active != null) {
+                active.producer.releaseReader(active.lease);
+                for (TransferListener listener : listeners) {
+                    listener.onTransferEnd(this, openedSpec, false);
+                }
+            }
+        }
+    }
+
+    private static final class ReaderBinding {
+        final SharedProducer producer;
+        final BufferRepository.ReaderLease lease;
+        ReaderBinding(SharedProducer producer, BufferRepository.ReaderLease lease) {
+            this.producer = producer;
+            this.lease = lease;
+        }
+    }
+
+    private static final class Metadata {
+        final String finalUri;
+        final Map<String, List<String>> headers;
+        @Nullable final String contentType;
+        final long contentLength;
+        Metadata(String finalUri, Map<String, List<String>> headers,
+                 @Nullable String contentType, long contentLength) {
+            this.finalUri = finalUri;
+            this.headers = headers;
+            this.contentType = contentType;
+            this.contentLength = contentLength;
+        }
+    }
+
+    private static long parseLong(String value) throws IOException {
+        try { return Long.parseLong(value); }
+        catch (NumberFormatException failure) { throw new IOException("invalid Content-Range number", failure); }
+    }
+
+    private static void skipFully(InputStream input, long bytes) throws IOException {
+        long remaining = bytes;
+        byte[] discard = new byte[16 * 1024];
+        while (remaining > 0L) {
+            long skipped = input.skip(remaining);
+            if (skipped > 0L) {
+                remaining -= skipped;
+                continue;
+            }
+            int count = input.read(discard, 0, (int) Math.min((long) discard.length, remaining));
+            if (count < 0) throw new IOException("upstream body ended before requested byte position");
+            remaining -= count;
+        }
+    }
+
+    private static String sha256(String value) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder result = new StringBuilder(digest.length * 2);
+            for (byte item : digest) {
+                result.append(Character.forDigit((item >>> 4) & 0x0f, 16));
+                result.append(Character.forDigit(item & 0x0f, 16));
+            }
+            return result.toString();
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new AssertionError("SHA-256 is required", impossible);
+        }
+    }
+}

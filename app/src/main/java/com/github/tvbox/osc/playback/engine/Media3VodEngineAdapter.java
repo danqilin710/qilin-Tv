@@ -1,0 +1,344 @@
+package com.github.tvbox.osc.playback.engine;
+
+import android.content.Context;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+import android.view.Surface;
+
+import androidx.annotation.Nullable;
+import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.common.VideoSize;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.database.StandaloneDatabaseProvider;
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor;
+import androidx.media3.datasource.cache.SimpleCache;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.extractor.DefaultExtractorsFactory;
+
+import com.github.tvbox.osc.playback.contract.PlaybackEngine;
+import com.github.tvbox.osc.playback.contract.PlaybackListener;
+import com.github.tvbox.osc.playback.contract.PlaybackRequest;
+import com.github.tvbox.osc.playback.contract.PlaybackSnapshot;
+import com.github.tvbox.osc.util.PlaybackRequestFingerprint;
+import com.github.tvbox.osc.playback.buffer.BufferUpstreamDataSourceFactory;
+import com.qilin.buffer.core.BufferStream;
+import com.qilin.buffer.repository.BufferRepository;
+import com.github.tvbox.osc.BuildConfig;
+import com.qilin.playback.engine.media3.VodMediaSourceFactory;
+import com.qilin.playback.engine.vod.VodPlaybackReadCoordinator;
+import com.qilin.playback.engine.vod.VodRequest;
+
+import java.io.File;
+import java.net.URI;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import okhttp3.OkHttpClient;
+
+/**
+ * Media3-specific implementation of the host contract.
+ * It is deliberately not wired into PlayFragment: legacy Doikki playback
+ * remains the production path and fallback until a later routing phase.
+ */
+@UnstableApi
+public final class Media3VodEngineAdapter implements PlaybackEngine {
+    private static final String TAG = "QilinVodEngineAdapter";
+    private static final long CACHE_LIMIT_BYTES = 512L * 1024L * 1024L;
+    private static final long LEASE_CLEANUP_TIMEOUT_MS = 5_000L;
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final SimpleCache cache;
+    private final VodPlaybackReadCoordinator readCoordinator;
+    private final BufferUpstreamDataSourceFactory bufferUpstreamFactory;
+    private final ExoPlayer player;
+    private final AtomicBoolean releaseStarted = new AtomicBoolean(false);
+
+    @Nullable private PlaybackListener listener;
+    @Nullable private PlaybackRequest activeRequest;
+    @Nullable private String lastSafeError;
+    private int lastErrorCode;
+    @Nullable private String lastErrorCodeName;
+
+    public Media3VodEngineAdapter(Context context, @Nullable PlaybackListener listener) {
+        requireMainThread();
+        Context appContext = context.getApplicationContext();
+        this.listener = listener;
+
+        File cacheDirectory = new File(appContext.getCacheDir(), "qilin-vod-engine-cache");
+        if (!cacheDirectory.exists() && !cacheDirectory.mkdirs()) {
+            throw new IllegalStateException("Unable to create isolated VOD cache directory");
+        }
+        cache = new SimpleCache(
+                cacheDirectory,
+                new LeastRecentlyUsedCacheEvictor(CACHE_LIMIT_BYTES),
+                new StandaloneDatabaseProvider(appContext));
+
+        OkHttpClient httpClient = new OkHttpClient.Builder().build();
+        BufferRepository bufferRepository = new BufferRepository(
+                BufferRepository.Policy.defaults(), System::currentTimeMillis);
+        bufferUpstreamFactory = new BufferUpstreamDataSourceFactory(
+                bufferRepository, httpClient);
+        readCoordinator = new VodPlaybackReadCoordinator(
+                cache, httpClient, LEASE_CLEANUP_TIMEOUT_MS, bufferUpstreamFactory);
+
+        VodMediaSourceFactory sourceFactory = new VodMediaSourceFactory(
+                readCoordinator,
+                new DefaultExtractorsFactory(),
+                mediaItem -> createEngineRequest(mediaItem));
+
+        player = new ExoPlayer.Builder(appContext)
+                .setMediaSourceFactory(sourceFactory)
+                .build();
+        player.addListener(new Player.Listener() {
+            @Override
+            public void onPlaybackStateChanged(int state) {
+                if (state == Player.STATE_READY) clearLastError();
+                dispatchSnapshot();
+            }
+
+            @Override
+            public void onRenderedFirstFrame() {
+                PlaybackListener current = listener;
+                if (current != null && !releaseStarted.get()) current.onFirstFrameRendered();
+            }
+
+            @Override
+            public void onVideoSizeChanged(VideoSize videoSize) {
+                dispatchSnapshot();
+            }
+
+            @Override
+            public void onIsPlayingChanged(boolean isPlaying) {
+                dispatchSnapshot();
+            }
+
+            @Override
+            public void onPositionDiscontinuity(
+                    Player.PositionInfo oldPosition,
+                    Player.PositionInfo newPosition,
+                    int reason) {
+                dispatchSnapshot();
+            }
+
+            @Override
+            public void onPlayerError(PlaybackException error) {
+                lastErrorCode = error.errorCode;
+                lastErrorCodeName = error.getErrorCodeName();
+                lastSafeError = redact(error.getMessage());
+                PlaybackListener current = listener;
+                if (current != null) {
+                    current.onError(lastErrorCode, lastErrorCodeName, lastSafeError);
+                }
+                dispatchSnapshot();
+            }
+        });
+    }
+
+    @Override
+    public void setListener(@Nullable PlaybackListener listener) {
+        requireUsable();
+        this.listener = listener;
+        dispatchSnapshot();
+    }
+
+    @Override
+    public void prepare(PlaybackRequest request) {
+        requireUsable();
+        if (request == null) throw new NullPointerException("request");
+        if (BuildConfig.DEBUG) {
+            Log.i(TAG, "REQUEST_FINGERPRINT stage=ENGINE_PREPARE"
+                    + " url_fp=" + PlaybackRequestFingerprint.url(request.uri().toString())
+                    + " headers_fp=" + PlaybackRequestFingerprint.headers(request.headers())
+                    + " identity_fp=" + PlaybackRequestFingerprint.identity(
+                            request.contentId(), request.sourceId(), request.variantId()));
+        }
+        activeRequest = request;
+        clearLastError();
+        MediaItem item = new MediaItem.Builder()
+                .setMediaId(request.contentId() + ":" + request.sourceId() + ":" + request.variantId())
+                .setUri(Uri.parse(request.uri().toString()))
+                .build();
+        player.setMediaItem(item);
+        player.prepare();
+        dispatchSnapshot();
+    }
+
+    @Override public void play() { requireUsable(); player.play(); dispatchSnapshot(); }
+    @Override public void pause() { requireUsable(); player.pause(); dispatchSnapshot(); }
+
+    @Override
+    public void setPlaybackSpeed(float speed) {
+        requireUsable();
+        if (Float.isNaN(speed) || Float.isInfinite(speed) || speed <= 0.0f) {
+            throw new IllegalArgumentException("speed must be finite and > 0");
+        }
+        player.setPlaybackSpeed(speed);
+        dispatchSnapshot();
+    }
+
+    @Override
+    public float playbackSpeed() {
+        requireUsable();
+        return player.getPlaybackParameters().speed;
+    }
+
+    @Override
+    public void seekTo(long positionMs) {
+        requireUsable();
+        if (positionMs < 0L) throw new IllegalArgumentException("positionMs must be >= 0");
+        player.seekTo(positionMs);
+        dispatchSnapshot();
+    }
+
+    @Override public void stop() { requireUsable(); player.stop(); dispatchSnapshot(); }
+
+    @Override
+    public void attachSurface(Surface surface) {
+        requireUsable();
+        if (surface == null || !surface.isValid()) {
+            throw new IllegalArgumentException("A valid host-owned Surface is required");
+        }
+        player.setVideoSurface(surface);
+    }
+
+    @Override public void clearSurface() { requireUsable(); player.clearVideoSurface(); }
+
+    @Override
+    public PlaybackSnapshot snapshot() {
+        requireUsable();
+        return snapshotInternal();
+    }
+
+    @Override
+    public void release() {
+        requireMainThread();
+        if (!releaseStarted.compareAndSet(false, true)) return;
+
+        activeRequest = null;
+        Throwable playerReleaseFailure = null;
+        try {
+            player.clearVideoSurface();
+        } catch (Throwable failure) {
+            playerReleaseFailure = failure;
+        }
+        try {
+            player.release();
+        } catch (Throwable failure) {
+            if (playerReleaseFailure == null) playerReleaseFailure = failure;
+            else playerReleaseFailure.addSuppressed(failure);
+        }
+        final Throwable initialReleaseFailure = playerReleaseFailure;
+
+        readCoordinator.shutdown().whenComplete((ignored, failure) -> {
+            Throwable cleanupFailure = initialReleaseFailure;
+            if (failure != null) {
+                if (cleanupFailure == null) cleanupFailure = failure;
+                else cleanupFailure.addSuppressed(failure);
+            }
+            try {
+                bufferUpstreamFactory.close();
+            } catch (Throwable bufferFailure) {
+                if (cleanupFailure == null) cleanupFailure = bufferFailure;
+                else cleanupFailure.addSuppressed(bufferFailure);
+            }
+            try {
+                cache.release();
+            } catch (Throwable cacheFailure) {
+                if (cleanupFailure == null) cleanupFailure = cacheFailure;
+                else cleanupFailure.addSuppressed(cacheFailure);
+            }
+            final Throwable completedFailure = cleanupFailure;
+            mainHandler.post(() -> {
+                if (completedFailure != null) {
+                    Log.e(TAG, "Engine cleanup completed with an error",
+                            completedFailure instanceof Exception
+                                    ? (Exception) completedFailure
+                                    : new RuntimeException(completedFailure));
+                }
+                PlaybackListener current = listener;
+                listener = null;
+                if (current != null) current.onReleased();
+            });
+        });
+    }
+
+    private VodRequest createEngineRequest(MediaItem mediaItem) {
+        PlaybackRequest request = activeRequest;
+        if (request == null || mediaItem.localConfiguration == null) {
+            throw new IllegalStateException("No active progressive VOD request is bound to this item");
+        }
+        URI itemUri = URI.create(mediaItem.localConfiguration.uri.toString());
+        if (!request.uri().equals(itemUri)) {
+            throw new IllegalStateException("Media item does not match the active host request");
+        }
+
+        VodRequest.Builder builder = VodRequest.builder(
+                "qilin-tv-progressive-vod",
+                request.contentId(),
+                request.sourceId(),
+                request.variantId(),
+                request.uri()).headers(request.headers());
+        if (request.representationRevision() != null) {
+            builder.representationRevision(request.representationRevision());
+        }
+        return builder.build();
+    }
+
+    private PlaybackSnapshot snapshotInternal() {
+        int state = player.getPlaybackState();
+        PlaybackSnapshot.State mapped;
+        if (lastSafeError != null) {
+            mapped = PlaybackSnapshot.State.ERROR;
+        } else {
+            switch (state) {
+                case Player.STATE_IDLE: mapped = PlaybackSnapshot.State.IDLE; break;
+                case Player.STATE_BUFFERING: mapped = PlaybackSnapshot.State.BUFFERING; break;
+                case Player.STATE_READY: mapped = PlaybackSnapshot.State.READY; break;
+                case Player.STATE_ENDED: mapped = PlaybackSnapshot.State.ENDED; break;
+                default: mapped = PlaybackSnapshot.State.IDLE; break;
+            }
+        }
+        long duration = player.getDuration();
+        if (duration == C.TIME_UNSET || duration < 0L) duration = -1L;
+        return new PlaybackSnapshot(
+                mapped,
+                Math.max(0L, player.getCurrentPosition()),
+                Math.max(0L, player.getBufferedPosition()),
+                duration,
+                player.isPlaying(),
+                player.getPlaybackParameters().speed,
+                Math.max(0, player.getVideoSize().width),
+                Math.max(0, player.getVideoSize().height));
+    }
+
+    private void dispatchSnapshot() {
+        PlaybackListener current = listener;
+        if (current != null && !releaseStarted.get()) current.onSnapshotChanged(snapshotInternal());
+    }
+
+    private void clearLastError() {
+        lastSafeError = null;
+        lastErrorCode = 0;
+        lastErrorCodeName = null;
+    }
+
+    private void requireUsable() {
+        requireMainThread();
+        if (releaseStarted.get()) throw new IllegalStateException("Playback engine has been released");
+    }
+
+    private static void requireMainThread() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            throw new IllegalStateException("PlaybackEngine controls must run on the main thread");
+        }
+    }
+
+    private static String redact(@Nullable String message) {
+        if (message == null || message.trim().isEmpty()) return "Playback failed";
+        return message.replaceAll("https?://\\\\S+", "[source-url-redacted]");
+    }
+}

@@ -46,6 +46,10 @@ public abstract class BaseController extends BaseVideoController implements Gest
 
     protected Handler mHandler;
 
+    /** VOD playback operations are routed through the host-facing control port. */
+    protected VodPlaybackControl mPlaybackControl;
+    private boolean mControllerAttached;
+
     protected HandlerCallback mHandlerCallback;
 
     protected interface HandlerCallback {
@@ -96,7 +100,6 @@ public abstract class BaseController extends BaseVideoController implements Gest
                 return false;
             }
         });
-        mHandler.post(mRunnable);
     }
 
     public BaseController(@NonNull Context context, @Nullable AttributeSet attrs) {
@@ -127,13 +130,40 @@ public abstract class BaseController extends BaseVideoController implements Gest
     private final Runnable mRunnable = new Runnable() {
         @Override
         public void run() {
-            String format = String.format("%.2f", (float) mControlWrapper.getTcpSpeed() / 1024.0 / 1024.0);
-            mSpeedTextTop.setText(format);
-            mSpeedTextTopr.setText(format);
-            mSpeedTextHide.setText(format);
+            if (!mControllerAttached || mPlaybackControl == null) return;
+            long speedBytesPerSecond = mPlaybackControl.getTcpSpeed();
+            String format = String.format("%.2f", (float) speedBytesPerSecond / 1024.0 / 1024.0);
+            if (mSpeedTextTop != null) mSpeedTextTop.setText(format);
+            if (mSpeedTextTopr != null) mSpeedTextTopr.setText(format);
+            if (mSpeedTextHide != null) mSpeedTextHide.setText(format);
             mHandler.postDelayed(this, 1000);
         }
     };
+
+    /** Called by VodController after the playback port has been bound. */
+    protected final void onPlaybackControlAvailable() {
+        if (mControllerAttached) {
+            mHandler.removeCallbacks(mRunnable);
+            mHandler.post(mRunnable);
+        }
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        mControllerAttached = true;
+        if (mPlaybackControl != null) {
+            mHandler.removeCallbacks(mRunnable);
+            mHandler.post(mRunnable);
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        mControllerAttached = false;
+        mHandler.removeCallbacks(mRunnable);
+        super.onDetachedFromWindow();
+    }
 
     @Override
     protected void initView() {
@@ -257,7 +287,7 @@ public abstract class BaseController extends BaseVideoController implements Gest
     }
 
     protected boolean isInPlaybackState() {
-        return mControlWrapper != null
+        return mPlaybackControl != null
                 && mCurPlayState != VideoView.STATE_ERROR
                 && mCurPlayState != VideoView.STATE_IDLE
                 && mCurPlayState != VideoView.STATE_PREPARING
@@ -300,7 +330,7 @@ public abstract class BaseController extends BaseVideoController implements Gest
     @Override
     public boolean onSingleTapConfirmed(MotionEvent e) {
         if (isInPlaybackState()) {
-            mControlWrapper.toggleShowState();
+            if (isShowing()) hide(); else show();
         }
         return true;
     }
@@ -367,8 +397,8 @@ public abstract class BaseController extends BaseVideoController implements Gest
     protected void slideToChangePosition(float deltaX) {
         deltaX = -deltaX;
         int width = getMeasuredWidth();
-        int duration = (int) mControlWrapper.getDuration();
-        int currentPosition = (int) mControlWrapper.getCurrentPosition();
+        int duration = (int) mPlaybackControl.getDuration();
+        int currentPosition = (int) mPlaybackControl.getCurrentPosition();
         int position = (int) (deltaX / width * 120000 + currentPosition);
         if (position > duration) position = duration;
         if (position < 0) position = 0;
@@ -455,7 +485,7 @@ public abstract class BaseController extends BaseVideoController implements Gest
                 case MotionEvent.ACTION_UP:
                     stopSlide();
                     if (mSeekPosition > 0) {
-                        mControlWrapper.seekTo(mSeekPosition);
+                        mPlaybackControl.seekTo(mSeekPosition);
                         mSeekPosition = 0;
                     }
                     break;
@@ -506,4 +536,30 @@ public abstract class BaseController extends BaseVideoController implements Gest
     public boolean onKeyEvent(KeyEvent event) {
         return false;
     }
+
+    /**
+     * Replace the active VOD control implementation without replacing the
+     * controller view. Debug engine routing uses this after the legacy player
+     * has relinquished playback ownership.
+     */
+    public final void bindPlaybackControl(@NonNull VodPlaybackControl control) {
+        if (control == null) throw new NullPointerException("control");
+        mPlaybackControl = control;
+        onPlaybackControlAvailable();
+    }
+
+    /**
+     * Deliver engine state and progress through the existing controller UI
+     * callbacks. Repeated state snapshots update progress without replaying
+     * state-transition side effects.
+     */
+    public final void dispatchPlaybackSnapshot(int playState, long durationMs, long positionMs) {
+        if (mCurPlayState != playState) {
+            setPlayState(playState);
+        }
+        int duration = (int) Math.max(0L, Math.min((long) Integer.MAX_VALUE, durationMs));
+        int position = (int) Math.max(0L, Math.min((long) Integer.MAX_VALUE, positionMs));
+        setProgress(duration, position);
+    }
+
 }

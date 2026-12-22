@@ -177,7 +177,7 @@ dependencies {
             because("kotlin-stdlib-jdk8 is now a part of kotlin-stdlib")
         }
     }
-    api fileTree(dir: "libs", include: ['*.jar', '*.aar'])
+    api fileTree(dir: "libs", include: ['*.jar', '*.aar'], exclude: ['qilin-playback-engine-api21-compat.aar'])
     implementation "org.jetbrains.kotlin:kotlin-stdlib:$kotlin_version"
     // for WebDAV
     implementation('com.github.thegrizzlylabs:sardine-android:0.8') {
@@ -213,6 +213,8 @@ dependencies {
     implementation 'com.orhanobut:hawk:2.0.1'
     implementation 'net.sourceforge.streamsupport:android-retrofuture:1.7.4'
     implementation 'androidx.annotation:annotation:1.8.2'
+    implementation project(':qilin-playback-engine')
+    implementation 'com.qilin.buffer:buffer-repository:0.1.0-SNAPSHOT'
     implementation "androidx.media3:media3-exoplayer:1.3.1"
     implementation "androidx.media3:media3-ui:1.3.1"
     implementation "androidx.media3:media3-exoplayer-dash:1.3.1"
