@@ -1,4 +1,5 @@
 name: VOD Buffer Engine Integration
+# Keep this workflow scoped to the isolated VOD integration branch.
 
 on:
   push:
