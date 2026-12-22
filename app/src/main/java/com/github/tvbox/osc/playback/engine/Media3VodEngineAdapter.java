@@ -41,8 +41,8 @@ import okhttp3.OkHttpClient;
 
 /**
  * Media3-specific implementation of the host contract.
- * It is deliberately not wired into PlayFragment: legacy Doikki playback
- * remains the production path and fallback until a later routing phase.
+ * Debug builds reach this adapter from PlayFragment through the MP4 admission
+ * gate. Release builds retain the original Doikki playback path.
  */
 @UnstableApi
 public final class Media3VodEngineAdapter implements PlaybackEngine {
