@@ -44,7 +44,7 @@ jobs:
       - name: Install Android SDK 34
         run: sdkmanager --install "platforms;android-34" "build-tools;34.0.0"
       - name: Make Gradle wrapper executable
-        run: chmod +x ./gradlew
+        run: sed -i 's/\r$//' ./gradlew && chmod +x ./gradlew
       - name: Compile Engine and QilinTV ARM64 debug variant
         run: >
           ./gradlew
