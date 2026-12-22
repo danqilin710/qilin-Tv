@@ -1,5 +1,6 @@
 name: VOD Buffer Engine Integration
 # Keep this workflow scoped to the isolated VOD integration branch.
+# The run covers Engine task cancellation and Buffer HTTP range validation.
 
 on:
   push:
