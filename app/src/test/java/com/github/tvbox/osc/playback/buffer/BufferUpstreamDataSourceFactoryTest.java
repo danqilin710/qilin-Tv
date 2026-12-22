@@ -6,6 +6,11 @@ import java.io.IOException;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
+
+import com.qilin.buffer.repository.BufferRepository;
+import com.qilin.playback.engine.vod.TaskCallScope;
+
+import okhttp3.OkHttpClient;
 import static org.junit.Assert.fail;
 
 public class BufferUpstreamDataSourceFactoryTest {
@@ -38,6 +43,24 @@ public class BufferUpstreamDataSourceFactoryTest {
             fail("Expected IOException");
         } catch (IOException expected) {
             // Expected: malformed or overflowing Content-Range interval.
+        }
+    }
+
+    @Test
+    public void sessionOnlyIdentityIsScopedToTaskCallScope() {
+        BufferUpstreamDataSourceFactory factory = new BufferUpstreamDataSourceFactory(
+                new BufferRepository(BufferRepository.Policy.defaults(),
+                        () -> System.currentTimeMillis()),
+                new OkHttpClient());
+        TaskCallScope first = new TaskCallScope(new OkHttpClient());
+        TaskCallScope second = new TaskCallScope(new OkHttpClient());
+        try {
+            assertEquals(factory.sessionIdentity(first), factory.sessionIdentity(first));
+            assertNotEquals(factory.sessionIdentity(first), factory.sessionIdentity(second));
+        } finally {
+            first.finish();
+            second.finish();
+            factory.close();
         }
     }
 

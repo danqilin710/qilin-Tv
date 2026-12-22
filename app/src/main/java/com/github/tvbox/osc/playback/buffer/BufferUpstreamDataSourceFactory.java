@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Locale;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.WeakHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -60,7 +61,9 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
     private final BufferRepository repository;
     private final OkHttpClient client;
     private final BufferStream.Limits limits;
-    private final String sessionId = UUID.randomUUID().toString();
+    private final String fallbackSessionId = UUID.randomUUID().toString();
+    private final Map<TaskCallScope, String> taskSessionIds =
+            new WeakHashMap<TaskCallScope, String>();
     private final ExecutorService producerExecutor =
             new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
                     new ArrayBlockingQueue<Runnable>(16), r -> {
@@ -94,7 +97,18 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
         if (request == null || purpose == null) {
             throw new IllegalArgumentException("request/purpose must not be null");
         }
-        return new BufferDataSource(request, purpose);
+        return new BufferDataSource(request, purpose, null);
+    }
+
+    @Override
+    public DataSource createDataSource(
+            VodRequest request, Purpose purpose, TaskCallScope callScope) {
+        if (closed) throw new IllegalStateException("buffer upstream factory is closed");
+        if (request == null || purpose == null) {
+            throw new IllegalArgumentException("request/purpose must not be null");
+        }
+        return new TaskScopedDataSource(
+                new BufferDataSource(request, purpose, callScope), callScope);
     }
 
     @Override
@@ -107,12 +121,14 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             producers.clear();
         }
         for (SharedProducer producer : snapshot) producer.cancel();
+        synchronized (taskSessionIds) { taskSessionIds.clear(); }
         producerExecutor.shutdownNow();
         repository.close();
     }
 
-    private ReaderBinding acquireReader(VodRequest request, Purpose purpose, DataSpec dataSpec)
-            throws IOException {
+    private ReaderBinding acquireReader(
+            VodRequest request, Purpose purpose, DataSpec dataSpec,
+            @Nullable TaskCallScope callScope) throws IOException {
         if (closed) throw new IOException("buffer upstream factory is closed");
         long position = dataSpec.position;
         long length = dataSpec.length;
@@ -157,7 +173,9 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
         }
     }
 
-    private BufferRepository.RepresentationIdentity representationIdentity(VodRequest request) {
+    private BufferRepository.RepresentationIdentity representationIdentity(
+            VodRequest request, @Nullable TaskCallScope callScope) {
+        String sessionId = sessionIdentity(callScope);
         // Header values may contain credentials. Only a digest enters Buffer identity;
         // raw values remain confined to the OkHttp request and are never logged or keyed.
         String scopedKey = scopedSourceIdentity(
@@ -186,6 +204,18 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
         return BufferRepository.RepresentationIdentity.sessionOnly(
                 BufferRepository.RepresentationIdentity.VersionKind.UNVALIDATED,
                 scopedKey, sessionId, POLICY_VERSION);
+    }
+
+    String sessionIdentity(@Nullable TaskCallScope callScope) {
+        if (callScope == null) return fallbackSessionId;
+        synchronized (taskSessionIds) {
+            String identity = taskSessionIds.get(callScope);
+            if (identity == null) {
+                identity = UUID.randomUUID().toString();
+                taskSessionIds.put(callScope, identity);
+            }
+            return identity;
+        }
     }
 
     static String scopedSourceIdentity(String cacheKey, String sourceUri, String headersFingerprint) {
@@ -432,6 +462,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
     private final class BufferDataSource implements DataSource {
         private final VodRequest request;
         private final Purpose purpose;
+        @Nullable private final TaskCallScope callScope;
         private final List<TransferListener> listeners = new ArrayList<TransferListener>();
         @Nullable private volatile ReaderBinding binding;
         @Nullable private volatile Metadata metadata;
@@ -441,9 +472,10 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
         private volatile boolean transferStarted;
         private volatile boolean closedSource;
 
-        BufferDataSource(VodRequest request, Purpose purpose) {
+        BufferDataSource(VodRequest request, Purpose purpose, @Nullable TaskCallScope callScope) {
             this.request = request;
             this.purpose = purpose;
+            this.callScope = callScope;
         }
 
         @Override
@@ -454,7 +486,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             for (TransferListener listener : listeners) {
                 listener.onTransferInitializing(this, dataSpec, false);
             }
-            ReaderBinding acquired = acquireReader(request, purpose, dataSpec);
+            ReaderBinding acquired = acquireReader(request, purpose, dataSpec, callScope);
             binding = acquired;
             try {
                 metadata = acquired.producer.awaitMetadata();
