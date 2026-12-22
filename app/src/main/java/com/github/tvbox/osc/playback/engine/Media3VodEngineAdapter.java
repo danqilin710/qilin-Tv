@@ -10,6 +10,7 @@ import android.view.Surface;
 import androidx.annotation.Nullable;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
+import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.VideoSize;
@@ -29,7 +30,6 @@ import com.github.tvbox.osc.playback.buffer.BufferUpstreamDataSourceFactory;
 import com.qilin.buffer.core.BufferStream;
 import com.qilin.buffer.repository.BufferRepository;
 import com.github.tvbox.osc.BuildConfig;
-import com.qilin.playback.engine.media3.VodMediaSourceFactory;
 import com.qilin.playback.engine.vod.VodPlaybackReadCoordinator;
 import com.qilin.playback.engine.vod.VodRequest;
 import com.qilin.playback.engine.vod.TaskCallScope;
@@ -43,7 +43,7 @@ import okhttp3.OkHttpClient;
 /**
  * Media3-specific implementation of the host contract.
  * Debug builds reach this adapter from PlayFragment through the conservative VOD format
- * admission gate. Release builds retain the original Doikki playback path. Release builds retain the original Doikki playback path.
+ * admission gate. Release builds retain the original Doikki playback path.
  */
 @UnstableApi
 public final class Media3VodEngineAdapter implements PlaybackEngine {
@@ -88,8 +88,9 @@ public final class Media3VodEngineAdapter implements PlaybackEngine {
         readCoordinator = new VodPlaybackReadCoordinator(
                 cache, httpClient, LEASE_CLEANUP_TIMEOUT_MS, bufferUpstreamFactory);
 
-        VodMediaSourceFactory sourceFactory = new VodMediaSourceFactory(
+        QilinVodMediaSourceFactory sourceFactory = new QilinVodMediaSourceFactory(
                 readCoordinator,
+                bufferUpstreamFactory,
                 new DefaultExtractorsFactory(),
                 mediaItem -> createEngineRequest(mediaItem),
                 () -> adaptiveCallScope);
@@ -177,10 +178,15 @@ public final class Media3VodEngineAdapter implements PlaybackEngine {
         adaptiveCallScope = new TaskCallScope(httpClient);
         activeRequest = request;
         clearLastError();
-        MediaItem item = new MediaItem.Builder()
+        MediaItem.Builder itemBuilder = new MediaItem.Builder()
                 .setMediaId(request.contentId() + ":" + request.sourceId() + ":" + request.variantId())
-                .setUri(Uri.parse(request.uri().toString()))
-                .build();
+                .setUri(Uri.parse(request.uri().toString()));
+        if (request.format() == PlaybackRequest.Format.HLS) {
+            itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8);
+        } else if (request.format() == PlaybackRequest.Format.DASH) {
+            itemBuilder.setMimeType(MimeTypes.APPLICATION_MPD);
+        }
+        MediaItem item = itemBuilder.build();
         player.setMediaItem(item);
         player.prepare();
         dispatchSnapshot();
@@ -291,7 +297,7 @@ public final class Media3VodEngineAdapter implements PlaybackEngine {
     private VodRequest createEngineRequest(MediaItem mediaItem) {
         PlaybackRequest request = activeRequest;
         if (request == null || mediaItem.localConfiguration == null) {
-            throw new IllegalStateException("No active progressive VOD request is bound to this item");
+            throw new IllegalStateException("No active VOD request is bound to this item");
         }
         URI itemUri = URI.create(mediaItem.localConfiguration.uri.toString());
         if (!request.uri().equals(itemUri)) {
@@ -299,7 +305,7 @@ public final class Media3VodEngineAdapter implements PlaybackEngine {
         }
 
         VodRequest.Builder builder = VodRequest.builder(
-                "qilin-tv-progressive-vod",
+                "qilin-tv-vod",
                 request.contentId(),
                 request.sourceId(),
                 request.variantId(),
