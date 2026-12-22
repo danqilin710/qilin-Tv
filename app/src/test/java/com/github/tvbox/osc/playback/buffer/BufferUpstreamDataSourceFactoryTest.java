@@ -12,6 +12,7 @@ import java.io.IOException;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.fail;
 
 
 public class BufferUpstreamDataSourceFactoryTest {
@@ -133,34 +134,6 @@ public class BufferUpstreamDataSourceFactoryTest {
 
 
 
-
-    private static BufferUpstreamDataSourceFactory newFactory() {
-        return new BufferUpstreamDataSourceFactory(
-                new BufferRepository(BufferRepository.Policy.defaults(),
-                        () -> System.currentTimeMillis()),
-                new okhttp3.OkHttpClient());
-    }
-
-    private static VodRequest request(URI uri, long position, long length) {
-        return VodRequest.builder("test", "content", "source", "variant", uri)
-                .range(position, length)
-                .header("X-Qilin-Test", "adapter")
-                .build();
-    }
-
-    private static DataSpec dataSpec(URI uri, long position, long length) {
-        return new DataSpec(Uri.parse(uri.toString()), position, length);
-    }
-
-    private static byte[] readAll(DataSource source) throws IOException {
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        byte[] buffer = new byte[17];
-        int count;
-        while ((count = source.read(buffer, 0, buffer.length)) != C.RESULT_END_OF_INPUT) {
-            output.write(buffer, 0, count);
-        }
-        return output.toByteArray();
-    }
 
     private static void assertInvalidRange(String value, long position, long length)
             throws Exception {
