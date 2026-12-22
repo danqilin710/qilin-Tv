@@ -26,14 +26,14 @@ public final class DebugVodPlaybackRouteFactory {
 
     public static final class RouteResult {
         private final boolean accepted;
-        @NonNull private final Mp4PlaybackClassifier.Reason reason;
+        @NonNull private final VodPlaybackClassifier.Reason reason;
         @Nullable private final PlaybackRequest request;
         private final boolean dispatched;
         @Nullable private final RuntimeException failure;
 
         private RouteResult(
                 boolean accepted,
-                @NonNull Mp4PlaybackClassifier.Reason reason,
+                @NonNull VodPlaybackClassifier.Reason reason,
                 @Nullable PlaybackRequest request,
                 boolean dispatched,
                 @Nullable RuntimeException failure) {
@@ -45,7 +45,7 @@ public final class DebugVodPlaybackRouteFactory {
         }
 
         public boolean isAccepted() { return accepted; }
-        @NonNull public Mp4PlaybackClassifier.Reason reason() { return reason; }
+        @NonNull public VodPlaybackClassifier.Reason reason() { return reason; }
         @Nullable public PlaybackRequest request() { return request; }
         public boolean isDispatched() { return dispatched; }
         @Nullable public RuntimeException failure() { return failure; }
@@ -60,7 +60,7 @@ public final class DebugVodPlaybackRouteFactory {
     }
 
     /**
-     * Routes only positively classified MP4 media to the Debug engine.
+     * Routes only positively classified MP4, HLS VOD or DASH VOD media to the Debug engine.
      * All other media remains the caller's responsibility (the legacy Doikki path).
      */
     @NonNull
@@ -71,16 +71,28 @@ public final class DebugVodPlaybackRouteFactory {
             @NonNull String sourceId,
             @NonNull String variantId,
             @Nullable Map<String, String> headers) {
-        Mp4PlaybackClassifier.Result classification =
-                Mp4PlaybackClassifier.classify(uriText, contentType);
+        VodPlaybackClassifier.Result classification =
+                VodPlaybackClassifier.classify(uriText, contentType);
         if (!classification.isAccepted()) {
             return new RouteResult(false, classification.reason(), null, false, null);
         }
 
         final PlaybackRequest request;
         try {
-            PlaybackRequest.Builder builder = PlaybackRequest.progressiveVod(
-                    URI.create(uriText.trim()), contentId, sourceId, variantId);
+            URI uri = URI.create(uriText.trim());
+            PlaybackRequest.Builder builder;
+            switch (classification.format()) {
+                case HLS:
+                    builder = PlaybackRequest.hlsVod(uri, contentId, sourceId, variantId);
+                    break;
+                case DASH:
+                    builder = PlaybackRequest.dashVod(uri, contentId, sourceId, variantId);
+                    break;
+                case MP4:
+                default:
+                    builder = PlaybackRequest.progressiveVod(uri, contentId, sourceId, variantId);
+                    break;
+            }
             if (headers != null) builder.headers(headers);
             request = builder.build();
         } catch (RuntimeException invalidRequest) {

@@ -41,8 +41,8 @@ import okhttp3.OkHttpClient;
 
 /**
  * Media3-specific implementation of the host contract.
- * Debug builds reach this adapter from PlayFragment through the MP4 admission
- * gate. Release builds retain the original Doikki playback path.
+ * Debug builds reach this adapter from PlayFragment through the conservative VOD format
+ * admission gate. Release builds retain the original Doikki playback path. Release builds retain the original Doikki playback path.
  */
 @UnstableApi
 public final class Media3VodEngineAdapter implements PlaybackEngine {
@@ -97,6 +97,19 @@ public final class Media3VodEngineAdapter implements PlaybackEngine {
             @Override
             public void onPlaybackStateChanged(int state) {
                 if (state == Player.STATE_READY) clearLastError();
+                dispatchSnapshot();
+            }
+
+            @Override
+            public void onTimelineChanged(
+                    androidx.media3.common.Timeline timeline, int reason) {
+                PlaybackRequest active = activeRequest;
+                if (active != null
+                        && active.format() != PlaybackRequest.Format.PROGRESSIVE_MP4
+                        && player.isCurrentMediaItemLive()
+                        && lastSafeError == null) {
+                    rejectLiveAdaptiveMedia();
+                }
                 dispatchSnapshot();
             }
 
@@ -319,6 +332,17 @@ public final class Media3VodEngineAdapter implements PlaybackEngine {
     private void dispatchSnapshot() {
         PlaybackListener current = listener;
         if (current != null && !releaseStarted.get()) current.onSnapshotChanged(snapshotInternal());
+    }
+
+    private void rejectLiveAdaptiveMedia() {
+        lastErrorCode = -1;
+        lastErrorCodeName = "LIVE_MANIFEST_NOT_SUPPORTED";
+        lastSafeError = "Live manifests are not admitted by the VOD playback route";
+        PlaybackListener current = listener;
+        if (current != null) {
+            current.onError(lastErrorCode, lastErrorCodeName, lastSafeError);
+        }
+        player.stop();
     }
 
     private void clearLastError() {

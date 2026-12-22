@@ -14,7 +14,10 @@ import java.util.Objects;
  * stable identifiers, not raw URLs or credentials.
  */
 public final class PlaybackRequest {
+    public enum Format { PROGRESSIVE_MP4, HLS, DASH }
+
     private final URI uri;
+    private final Format format;
     private final String contentId;
     private final String sourceId;
     private final String variantId;
@@ -23,10 +26,11 @@ public final class PlaybackRequest {
 
     private PlaybackRequest(Builder builder) {
         uri = Objects.requireNonNull(builder.uri, "uri");
+        format = Objects.requireNonNull(builder.format, "format");
         String scheme = uri.getScheme();
         if (uri.getHost() == null
                 || !("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) {
-            throw new IllegalArgumentException("Progressive VOD requires an absolute HTTP(S) URI");
+            throw new IllegalArgumentException("VOD requires an absolute HTTP(S) URI");
         }
         contentId = requireText(builder.contentId, "contentId");
         sourceId = requireText(builder.sourceId, "sourceId");
@@ -40,7 +44,18 @@ public final class PlaybackRequest {
         return new Builder(uri, contentId, sourceId, variantId);
     }
 
+    public static Builder hlsVod(
+            URI uri, String contentId, String sourceId, String variantId) {
+        return new Builder(uri, contentId, sourceId, variantId).format(Format.HLS);
+    }
+
+    public static Builder dashVod(
+            URI uri, String contentId, String sourceId, String variantId) {
+        return new Builder(uri, contentId, sourceId, variantId).format(Format.DASH);
+    }
+
     public URI uri() { return uri; }
+    public Format format() { return format; }
     public String contentId() { return contentId; }
     public String sourceId() { return sourceId; }
     public String variantId() { return variantId; }
@@ -52,7 +67,8 @@ public final class PlaybackRequest {
         return "PlaybackRequest{contentId='" + contentId
                 + "', sourceId='" + sourceId
                 + "', variantId='" + variantId
-                + "', headers=<redacted>, uri=<redacted>}";
+                + "', format=" + format
+                + ", headers=<redacted>, uri=<redacted>}";
     }
 
     public static final class Builder {
@@ -60,6 +76,7 @@ public final class PlaybackRequest {
         private final String contentId;
         private final String sourceId;
         private final String variantId;
+        private Format format = Format.PROGRESSIVE_MP4;
         private String representationRevision;
         private final Map<String, String> headers = new LinkedHashMap<>();
 
@@ -68,6 +85,11 @@ public final class PlaybackRequest {
             this.contentId = contentId;
             this.sourceId = sourceId;
             this.variantId = variantId;
+        }
+
+        public Builder format(Format value) {
+            format = Objects.requireNonNull(value, "format");
+            return this;
         }
 
         public Builder representationRevision(String value) {

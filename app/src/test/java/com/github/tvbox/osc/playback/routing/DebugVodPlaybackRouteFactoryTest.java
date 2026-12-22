@@ -25,8 +25,6 @@ public class DebugVodPlaybackRouteFactoryTest {
         });
 
         String[] rejected = {
-                "https://cdn.example/master.m3u8",
-                "https://cdn.example/manifest.mpd",
                 "https://cdn.example/segment.ts",
                 "https://cdn.example/movie.mkv",
                 "https://cdn.example/unknown?id=1"
@@ -59,13 +57,34 @@ public class DebugVodPlaybackRouteFactoryTest {
 
         assertTrue(result.isAccepted());
         assertTrue(result.isDispatched());
-        assertEquals(Mp4PlaybackClassifier.Reason.ACCEPTED_PATH_EXTENSION, result.reason());
+        assertEquals(VodPlaybackClassifier.Reason.ACCEPTED_MP4, result.reason());
         assertEquals(1, creates[0]);
         assertNotNull(result.request());
         assertNotNull(prepared[0]);
         assertEquals("https://cdn.example/movie.mp4?token=abc",
                 prepared[0].uri().toString());
         assertEquals("QilinTV-Test", prepared[0].headers().get("User-Agent"));
+    }
+
+    @Test
+    public void acceptedHlsAndDashCreateTypedRequests() {
+        final PlaybackRequest[] prepared = {null};
+        DebugVodPlaybackRouteFactory factory = new DebugVodPlaybackRouteFactory(
+                () -> request -> prepared[0] = request);
+
+        DebugVodPlaybackRouteFactory.RouteResult hls = factory.route(
+                "https://cdn.example/master.m3u8?token=abc", null,
+                "content", "source", "hls", null);
+        assertTrue(hls.isAccepted());
+        assertTrue(hls.isDispatched());
+        assertEquals(PlaybackRequest.Format.HLS, prepared[0].format());
+
+        DebugVodPlaybackRouteFactory.RouteResult dash = factory.route(
+                "https://cdn.example/manifest.mpd", null,
+                "content", "source", "dash", null);
+        assertTrue(dash.isAccepted());
+        assertTrue(dash.isDispatched());
+        assertEquals(PlaybackRequest.Format.DASH, prepared[0].format());
     }
 
     @Test

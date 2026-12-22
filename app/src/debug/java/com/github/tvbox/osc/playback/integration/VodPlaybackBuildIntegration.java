@@ -14,7 +14,7 @@ import com.github.tvbox.osc.playback.controller.DebugVodControllerEventAdapter;
 import com.github.tvbox.osc.playback.debug.DebugVodPlaybackSessionCoordinator;
 import com.github.tvbox.osc.playback.debug.DebugVodSurfaceHost;
 import com.github.tvbox.osc.playback.routing.DebugVodPlaybackRouteFactory;
-import com.github.tvbox.osc.playback.routing.Mp4PlaybackClassifier;
+import com.github.tvbox.osc.playback.routing.VodPlaybackClassifier;
 import com.github.tvbox.osc.util.PlaybackRequestFingerprint;
 
 import com.github.tvbox.osc.player.controller.DebugEngineVodPlaybackControl;
@@ -50,7 +50,7 @@ public final class VodPlaybackBuildIntegration {
             @NonNull String variantId,
             long startPositionMs,
             @NonNull Callback callback) {
-        Mp4PlaybackClassifier.Result admission = Mp4PlaybackClassifier.classify(url, null);
+        VodPlaybackClassifier.Result admission = VodPlaybackClassifier.classify(url, null);
         if (!admission.isAccepted()) {
             release();
             return false;
