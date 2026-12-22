@@ -318,12 +318,14 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
 
         void releaseReader(BufferRepository.ReaderLease lease) {
             lease.close();
-            boolean cancelNow = false;
+            boolean cancelNow;
             synchronized (lock) {
                 if (readerCount > 0) readerCount--;
                 cancelNow = readerCount == 0 && running;
             }
-            if (cancelNow) cancel();
+            // Recheck under the producer lock: another reader may have attached
+            // after the count reached zero but before cancellation is attempted.
+            if (cancelNow) cancelInternal(true);
         }
 
         Metadata awaitMetadata() throws IOException {
@@ -348,9 +350,13 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
 
         @Override
         public void cancel() {
+            cancelInternal(false);
+        }
+
+        private void cancelInternal(boolean onlyIfUnobserved) {
             Call active;
             synchronized (lock) {
-                if (!running || cancelled) return;
+                if (!running || cancelled || (onlyIfUnobserved && readerCount != 0)) return;
                 cancelled = true;
                 active = call;
             }
