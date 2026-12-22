@@ -10,6 +10,7 @@ import androidx.media3.datasource.TransferListener;
 
 import com.qilin.buffer.core.BufferStream;
 import com.qilin.buffer.repository.BufferRepository;
+import com.qilin.playback.engine.vod.TaskCallScope;
 import com.qilin.playback.engine.vod.VodRequest;
 import com.qilin.playback.engine.vod.VodUpstreamFactory;
 
