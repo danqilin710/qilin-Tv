@@ -378,9 +378,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
 
                 long bodyLength = body.contentLength();
                 long availableLength = resolveAvailableLength(response, bodyLength);
-                long outputLength = requestedLength == C.LENGTH_UNSET || availableLength == C.LENGTH_UNSET
-                        ? availableLength
-                        : Math.min(requestedLength, availableLength);
+                long outputLength = resolveOutputLength(requestedLength, availableLength);
                 InputStream input = body.byteStream();
                 if (status == 200 && rangePosition > 0L) skipFully(input, rangePosition);
                 metadata = new Metadata(
@@ -643,6 +641,12 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             this.contentType = contentType;
             this.contentLength = contentLength;
         }
+    }
+
+    static long resolveOutputLength(long requestedLength, long availableLength) {
+        if (requestedLength == C.LENGTH_UNSET) return availableLength;
+        if (availableLength == C.LENGTH_UNSET) return requestedLength;
+        return Math.min(requestedLength, availableLength);
     }
 
     static long validatePartialContentRange(

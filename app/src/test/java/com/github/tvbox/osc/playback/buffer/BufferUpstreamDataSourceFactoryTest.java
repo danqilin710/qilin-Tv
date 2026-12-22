@@ -15,6 +15,23 @@ import static org.junit.Assert.fail;
 
 public class BufferUpstreamDataSourceFactoryTest {
     @Test
+    public void preservesRequestedLengthWhenUpstreamLengthIsUnknown() {
+        assertEquals(100L, BufferUpstreamDataSourceFactory.resolveOutputLength(
+                100L, androidx.media3.common.C.LENGTH_UNSET));
+    }
+
+    @Test
+    public void usesKnownAvailableLengthWhenRequestLengthIsUnknown() {
+        assertEquals(100L, BufferUpstreamDataSourceFactory.resolveOutputLength(
+                androidx.media3.common.C.LENGTH_UNSET, 100L));
+    }
+
+    @Test
+    public void capsOutputToSmallerKnownLength() {
+        assertEquals(50L, BufferUpstreamDataSourceFactory.resolveOutputLength(100L, 50L));
+    }
+
+    @Test
     public void acceptsMatchingPartialContentLength() throws Exception {
         assertEquals(100L, BufferUpstreamDataSourceFactory
                 .validatePartialContentLength(100L, 100L));
