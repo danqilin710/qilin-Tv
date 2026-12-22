@@ -5,7 +5,7 @@
 - Host dependency baseline: `experiment/okhttp4-compat-minimal-2026-12-21` at `26bafb4812bd0935869378c2c55273ea4119f9d7`.
 - Host adapter source: `integration/qilin-vod-host-adapter-2026-12-20` at `c41b5461b0332e2bb983afc7c3d4e14922c2cfd8`.
 - Buffer P0 source: `experiment/independent-buffer-system-p0` at `2a87c1378c64b6f44b64a9fc0aa718f0f20369b2`.
-- Engine source with the upstream injection API: `danqilin710/qilin-playback-engine` at `2130a95d2de7381c9f3e440d681ec9c079c6ed42f085ba37b21960ac79036f07`.
+- Engine source with the upstream injection API: `danqilin710/qilin-playback-engine` at `956bcb0c5f7e1917b99711bd787eba70690dc020286dae74028f6c410d913099`.
 
 The API-21 Engine is compiled as a local Android library from the vendored Java sources. The local, previously untracked `app/libs/qilin-playback-engine-api21-compat.aar` is excluded to prevent duplicate Engine classes.
 

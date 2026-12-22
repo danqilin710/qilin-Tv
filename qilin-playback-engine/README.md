@@ -1,7 +1,7 @@
 # Vendored API-21 Qilin Playback Engine
 
 This source snapshot is vendored from `danqilin710/qilin-playback-engine`
-at commit `2130a95d2de7381c9f3e440d681ec9c079c6ed42f085ba37b21960ac79036f07`,
+at commit `956bcb0c5f7e1917b99711bd787eba70690dc020286dae74028f6c410d913099`,
 which is based on the frozen API-21 / Media3 1.3.1 compatibility source
 `818521ae91be224f1b1d6c6c1dab07cfca1f4db66118150d7e16a31b403552c0`.
 
