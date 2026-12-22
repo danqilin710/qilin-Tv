@@ -1361,11 +1361,11 @@ public class PlayFragment extends BaseLazyFragment {
     @Override
     public void onHiddenChanged(boolean hidden) {
         if (hidden) {
-            if (mVideoView != null) {
+            if (mVideoView != null && !vodPlaybackIntegration.isEngineActive()) {
                 mVideoView.pause();
             }
         } else {
-            if (mVideoView != null) {
+            if (mVideoView != null && !vodPlaybackIntegration.isEngineActive()) {
                 mVideoView.resume();
             }
         }
