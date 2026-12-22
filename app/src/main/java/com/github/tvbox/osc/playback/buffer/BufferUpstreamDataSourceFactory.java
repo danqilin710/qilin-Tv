@@ -259,7 +259,15 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                 if (cancelled || stream.state() == BufferStream.State.CANCELLED
                         || stream.state() == BufferStream.State.FAILED
                         || stream.state() == BufferStream.State.DISPOSED) return null;
-                BufferRepository.ReaderLease lease = repository.openReader(key, 0L);
+                final BufferRepository.ReaderLease lease;
+                try {
+                    lease = repository.openReader(key, 0L);
+                } catch (BufferStream.BufferException unavailableStart) {
+                    // A faster existing reader may already have advanced the retained
+                    // window. Treat that producer as a miss so this caller can start a
+                    // fresh stream instead of failing playback on an unavailable cursor.
+                    return null;
+                }
                 if (lease == null) return null;
                 readerCount++;
                 return lease;
