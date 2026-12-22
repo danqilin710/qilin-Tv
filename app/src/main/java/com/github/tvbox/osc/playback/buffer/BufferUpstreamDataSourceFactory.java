@@ -112,7 +112,9 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
         long position = dataSpec.position;
         long length = dataSpec.length;
         String purposeNamespace = purpose == Purpose.FOREGROUND_BYPASS ? "bypass" : "shared";
-        String logicalKey = sha256(request.cacheKey() + "|" + purposeNamespace
+        BufferRepository.RepresentationIdentity identity = representationIdentity(request);
+        String logicalKey = sha256(identity.versionKind().name() + "|" + identity.value()
+                + "|" + identity.sessionId() + "|" + purposeNamespace
                 + "|" + position + "|" + length);
         synchronized (producerLock) {
             SharedProducer existing = producers.get(logicalKey);
@@ -125,7 +127,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             String generation = UUID.randomUUID().toString();
             String resourceId = sha256(logicalKey + "|" + generation);
             BufferRepository.Key repositoryKey =
-                    new BufferRepository.Key(resourceId, representationIdentity(request));
+                    new BufferRepository.Key(resourceId, identity);
             BufferStream stream = repository.create(repositoryKey, limits);
             SharedProducer created = new SharedProducer(
                     logicalKey, repositoryKey, stream, stream.openWriter(),
@@ -155,15 +157,18 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             return BufferRepository.RepresentationIdentity.validatedStrongEtag(
                     request.cacheKey(), POLICY_VERSION);
         }
-        if (request.etag() != null) {
+        if (request.freshnessPolicy() == VodRequest.FreshnessPolicy.WEAK_VALIDATOR
+                && request.etag() != null) {
             return BufferRepository.RepresentationIdentity.sessionOnly(
                     BufferRepository.RepresentationIdentity.VersionKind.WEAK_ETAG,
-                    request.cacheKey(), sessionId, POLICY_VERSION);
+                    sha256(request.cacheKey() + "|weak-etag|" + request.etag()),
+                    sessionId, POLICY_VERSION);
         }
         if (request.lastModified() != null) {
             return BufferRepository.RepresentationIdentity.sessionOnly(
                     BufferRepository.RepresentationIdentity.VersionKind.LAST_MODIFIED,
-                    request.cacheKey(), sessionId, POLICY_VERSION);
+                    sha256(request.cacheKey() + "|last-modified|" + request.lastModified()),
+                    sessionId, POLICY_VERSION);
         }
         return BufferRepository.RepresentationIdentity.sessionOnly(
                 BufferRepository.RepresentationIdentity.VersionKind.UNVALIDATED,
