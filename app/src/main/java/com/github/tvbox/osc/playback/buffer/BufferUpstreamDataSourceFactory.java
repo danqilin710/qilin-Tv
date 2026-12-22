@@ -438,6 +438,12 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
 
         private long resolveAvailableLength(Response response, long bodyLength) throws IOException {
             if (response.code() == 206) {
+                // A partial response is valid only when this DataSpec actually
+                // requested a byte range. Do not silently expose an unsolicited
+                // truncated representation as a complete, unknown-length stream.
+                if (rangePosition == 0L && requestedLength == C.LENGTH_UNSET) {
+                    throw new IOException("upstream returned unsolicited HTTP 206 without a Range request");
+                }
                 String value = response.header("Content-Range");
                 if (value == null) throw new IOException("206 response omitted Content-Range");
                 Matcher matcher = CONTENT_RANGE.matcher(value.trim());
@@ -666,6 +672,11 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             if (total <= end) {
                 throw new IOException("Content-Range end is outside the complete representation");
             }
+        }
+        if (requestedLength == C.LENGTH_UNSET
+                && total != C.LENGTH_UNSET && end != total - 1L) {
+            throw new IOException(
+                    "open-ended range response did not reach the end of the representation");
         }
         if (requestedLength != C.LENGTH_UNSET) {
             if (requestedLength <= 0L

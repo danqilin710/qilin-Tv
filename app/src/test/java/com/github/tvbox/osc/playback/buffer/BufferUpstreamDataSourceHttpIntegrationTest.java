@@ -61,6 +61,35 @@ public class BufferUpstreamDataSourceHttpIntegrationTest {
     }
 
     @Test
+    public void rejectsUnsolicitedHttp206WhenNoRangeWasRequested() throws Exception {
+        MockWebServer server = new MockWebServer();
+        BufferUpstreamDataSourceFactory factory = newFactory();
+        server.start();
+        server.enqueue(new MockResponse().setResponseCode(206)
+                .addHeader("Content-Range", "bytes 0-4/10")
+                .setBody("01234"));
+        URI uri = server.url("/video").uri();
+        DataSource source = factory.createDataSource(
+                request(uri, 0L, C.LENGTH_UNSET),
+                com.qilin.playback.engine.vod.VodUpstreamFactory.Purpose.FOREGROUND);
+        try {
+            try {
+                source.open(dataSpec(uri, 0L, C.LENGTH_UNSET));
+                fail("Expected unsolicited HTTP 206 to be rejected");
+            } catch (IOException expected) {
+                // A partial body must not masquerade as a complete unknown-length resource.
+            }
+            okhttp3.mockwebserver.RecordedRequest upstream = server.takeRequest(5, TimeUnit.SECONDS);
+            assertNotNull(upstream);
+            assertNull(upstream.getHeader("Range"));
+        } finally {
+            source.close();
+            factory.close();
+            server.shutdown();
+        }
+    }
+
+    @Test
     public void rejectsHttp206WhenBodyLengthDisagreesWithContentRange() throws Exception {
         MockWebServer server = new MockWebServer();
         BufferUpstreamDataSourceFactory factory = newFactory();

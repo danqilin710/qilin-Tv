@@ -112,6 +112,23 @@ public class BufferUpstreamDataSourceFactoryTest {
         assertEquals(100L, BufferUpstreamDataSourceFactory.validatePartialContentRange(
                 "bytes 100-199/*", 100L, 100L));
     }
+    @Test
+    public void acceptsOpenEndedRangeThatReachesKnownResourceEnd() throws Exception {
+        assertEquals(50L, BufferUpstreamDataSourceFactory.validatePartialContentRange(
+                "bytes 100-149/150", 100L, androidx.media3.common.C.LENGTH_UNSET));
+    }
+
+    @Test
+    public void rejectsTruncatedOpenEndedRangeWhenResourceEndIsKnown() throws Exception {
+        assertInvalidRange("bytes 100-149/1000", 100L,
+                androidx.media3.common.C.LENGTH_UNSET);
+    }
+
+    @Test
+    public void acceptsOpenEndedRangeWhenCompleteLengthIsUnknown() throws Exception {
+        assertEquals(50L, BufferUpstreamDataSourceFactory.validatePartialContentRange(
+                "bytes 100-149/*", 100L, androidx.media3.common.C.LENGTH_UNSET));
+    }
 
     @Test
     public void rejectsRangeStartingAtWrongOffset() throws Exception {
