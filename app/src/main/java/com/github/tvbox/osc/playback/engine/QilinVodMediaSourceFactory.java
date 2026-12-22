@@ -16,6 +16,7 @@ import com.github.tvbox.osc.playback.buffer.BufferUpstreamDataSourceFactory;
 import com.qilin.playback.engine.media3.VodMediaSourceFactory;
 import com.qilin.playback.engine.vod.VodPlaybackReadCoordinator;
 import com.qilin.playback.engine.vod.VodRequest;
+import com.qilin.playback.engine.vod.TaskCallScope;
 
 import java.util.Objects;
 import java9.util.function.Function;
@@ -26,6 +27,7 @@ final class QilinVodMediaSourceFactory implements MediaSource.Factory {
     private final VodMediaSourceFactory progressiveFactory;
     private final BufferUpstreamDataSourceFactory bufferUpstreamFactory;
     private final Function<MediaItem, VodRequest> requestResolver;
+    private final CallScopeProvider callScopeProvider;
     @Nullable private DrmSessionManagerProvider drmProvider;
     @Nullable private LoadErrorHandlingPolicy loadErrorHandlingPolicy;
 
@@ -33,7 +35,8 @@ final class QilinVodMediaSourceFactory implements MediaSource.Factory {
             VodPlaybackReadCoordinator readCoordinator,
             BufferUpstreamDataSourceFactory bufferUpstreamFactory,
             ExtractorsFactory extractorsFactory,
-            Function<MediaItem, VodRequest> requestResolver) {
+            Function<MediaItem, VodRequest> requestResolver,
+            CallScopeProvider callScopeProvider) {
         this.progressiveFactory = new VodMediaSourceFactory(
                 Objects.requireNonNull(readCoordinator, "readCoordinator"),
                 Objects.requireNonNull(extractorsFactory, "extractorsFactory"),
@@ -41,6 +44,18 @@ final class QilinVodMediaSourceFactory implements MediaSource.Factory {
         this.bufferUpstreamFactory = Objects.requireNonNull(
                 bufferUpstreamFactory, "bufferUpstreamFactory");
         this.requestResolver = requestResolver;
+        this.callScopeProvider = Objects.requireNonNull(callScopeProvider, "callScopeProvider");
+    }
+
+    interface CallScopeProvider {
+        TaskCallScope current();
+    }
+
+    private AdaptiveBufferDataSourceFactory adaptiveFactory(MediaItem mediaItem) {
+        TaskCallScope scope = callScopeProvider.current();
+        if (scope == null) throw new IllegalStateException("Adaptive VOD call scope is unavailable");
+        return new AdaptiveBufferDataSourceFactory(
+                bufferUpstreamFactory, requestResolver.apply(mediaItem), scope);
     }
 
     @Override
@@ -70,9 +85,7 @@ final class QilinVodMediaSourceFactory implements MediaSource.Factory {
         String mimeType = mediaItem.localConfiguration == null
                 ? null : mediaItem.localConfiguration.mimeType;
         if (MimeTypes.APPLICATION_M3U8.equals(mimeType)) {
-            HlsMediaSource.Factory factory = new HlsMediaSource.Factory(
-                    new AdaptiveBufferDataSourceFactory(
-                            bufferUpstreamFactory, requestResolver.apply(mediaItem)));
+            HlsMediaSource.Factory factory = new HlsMediaSource.Factory(adaptiveFactory(mediaItem));
             if (drmProvider != null) factory.setDrmSessionManagerProvider(drmProvider);
             if (loadErrorHandlingPolicy != null) {
                 factory.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy);
@@ -80,9 +93,7 @@ final class QilinVodMediaSourceFactory implements MediaSource.Factory {
             return factory.createMediaSource(mediaItem);
         }
         if (MimeTypes.APPLICATION_MPD.equals(mimeType)) {
-            DashMediaSource.Factory factory = new DashMediaSource.Factory(
-                    new AdaptiveBufferDataSourceFactory(
-                            bufferUpstreamFactory, requestResolver.apply(mediaItem)));
+            DashMediaSource.Factory factory = new DashMediaSource.Factory(adaptiveFactory(mediaItem));
             if (drmProvider != null) factory.setDrmSessionManagerProvider(drmProvider);
             if (loadErrorHandlingPolicy != null) {
                 factory.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy);

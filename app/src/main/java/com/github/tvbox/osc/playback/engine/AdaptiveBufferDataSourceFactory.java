@@ -9,6 +9,7 @@ import androidx.media3.datasource.TransferListener;
 
 import com.github.tvbox.osc.playback.buffer.BufferUpstreamDataSourceFactory;
 import com.qilin.playback.engine.vod.VodRequest;
+import com.qilin.playback.engine.vod.TaskCallScope;
 import com.qilin.playback.engine.vod.VodUpstreamFactory;
 
 import java.io.IOException;
@@ -23,14 +24,17 @@ import java.util.Map;
 final class AdaptiveBufferDataSourceFactory implements DataSource.Factory {
     private final BufferUpstreamDataSourceFactory upstreamFactory;
     private final VodRequest baseRequest;
+    private final TaskCallScope callScope;
 
     AdaptiveBufferDataSourceFactory(
-            BufferUpstreamDataSourceFactory upstreamFactory, VodRequest baseRequest) {
-        if (upstreamFactory == null || baseRequest == null) {
-            throw new IllegalArgumentException("upstreamFactory/baseRequest must not be null");
+            BufferUpstreamDataSourceFactory upstreamFactory,
+            VodRequest baseRequest, TaskCallScope callScope) {
+        if (upstreamFactory == null || baseRequest == null || callScope == null) {
+            throw new IllegalArgumentException("upstreamFactory/baseRequest/callScope must not be null");
         }
         this.upstreamFactory = upstreamFactory;
         this.baseRequest = baseRequest;
+        this.callScope = callScope;
     }
 
     @Override
@@ -42,14 +46,12 @@ final class AdaptiveBufferDataSourceFactory implements DataSource.Factory {
         private final List<TransferListener> listeners = new ArrayList<>();
         @Nullable private DataSource delegate;
         @Nullable private Uri requestedUri;
-        private boolean closed;
-
         @Override
         public long open(DataSpec dataSpec) throws IOException {
-            if (closed || delegate != null) throw new IOException("Adaptive DataSource cannot be reopened");
+            if (delegate != null) close();
             requestedUri = dataSpec.uri;
             DataSource created = upstreamFactory.createDataSource(
-                    baseRequest, VodUpstreamFactory.Purpose.FOREGROUND);
+                    baseRequest, VodUpstreamFactory.Purpose.FOREGROUND, callScope);
             delegate = created;
             for (TransferListener listener : listeners) created.addTransferListener(listener);
             return created.open(dataSpec);
@@ -58,7 +60,7 @@ final class AdaptiveBufferDataSourceFactory implements DataSource.Factory {
         @Override
         public int read(byte[] buffer, int offset, int length) throws IOException {
             DataSource active = delegate;
-            if (closed || active == null) throw new IOException("Adaptive DataSource is not open");
+            if (active == null) throw new IOException("Adaptive DataSource is not open");
             return active.read(buffer, offset, length);
         }
 
@@ -87,8 +89,6 @@ final class AdaptiveBufferDataSourceFactory implements DataSource.Factory {
 
         @Override
         public void close() throws IOException {
-            if (closed) return;
-            closed = true;
             DataSource active = delegate;
             delegate = null;
             if (active != null) active.close();

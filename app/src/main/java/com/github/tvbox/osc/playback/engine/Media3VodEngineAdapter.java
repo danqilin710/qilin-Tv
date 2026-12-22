@@ -32,6 +32,7 @@ import com.github.tvbox.osc.BuildConfig;
 import com.qilin.playback.engine.media3.VodMediaSourceFactory;
 import com.qilin.playback.engine.vod.VodPlaybackReadCoordinator;
 import com.qilin.playback.engine.vod.VodRequest;
+import com.qilin.playback.engine.vod.TaskCallScope;
 
 import java.io.File;
 import java.net.URI;
@@ -54,6 +55,8 @@ public final class Media3VodEngineAdapter implements PlaybackEngine {
     private final SimpleCache cache;
     private final VodPlaybackReadCoordinator readCoordinator;
     private final BufferUpstreamDataSourceFactory bufferUpstreamFactory;
+    private final OkHttpClient httpClient;
+    @Nullable private TaskCallScope adaptiveCallScope;
     private final ExoPlayer player;
     private final AtomicBoolean releaseStarted = new AtomicBoolean(false);
 
@@ -77,7 +80,7 @@ public final class Media3VodEngineAdapter implements PlaybackEngine {
                 new LeastRecentlyUsedCacheEvictor(CACHE_LIMIT_BYTES),
                 new StandaloneDatabaseProvider(appContext));
 
-        OkHttpClient httpClient = new OkHttpClient.Builder().build();
+        httpClient = new OkHttpClient.Builder().build();
         BufferRepository bufferRepository = new BufferRepository(
                 BufferRepository.Policy.defaults(), System::currentTimeMillis);
         bufferUpstreamFactory = new BufferUpstreamDataSourceFactory(
@@ -88,7 +91,8 @@ public final class Media3VodEngineAdapter implements PlaybackEngine {
         VodMediaSourceFactory sourceFactory = new VodMediaSourceFactory(
                 readCoordinator,
                 new DefaultExtractorsFactory(),
-                mediaItem -> createEngineRequest(mediaItem));
+                mediaItem -> createEngineRequest(mediaItem),
+                () -> adaptiveCallScope);
 
         player = new ExoPlayer.Builder(appContext)
                 .setMediaSourceFactory(sourceFactory)
@@ -169,6 +173,8 @@ public final class Media3VodEngineAdapter implements PlaybackEngine {
                     + " identity_fp=" + PlaybackRequestFingerprint.identity(
                             request.contentId(), request.sourceId(), request.variantId()));
         }
+        if (adaptiveCallScope != null) adaptiveCallScope.finish();
+        adaptiveCallScope = new TaskCallScope(httpClient);
         activeRequest = request;
         clearLastError();
         MediaItem item = new MediaItem.Builder()
@@ -232,6 +238,9 @@ public final class Media3VodEngineAdapter implements PlaybackEngine {
         if (!releaseStarted.compareAndSet(false, true)) return;
 
         activeRequest = null;
+        TaskCallScope oldAdaptiveScope = adaptiveCallScope;
+        adaptiveCallScope = null;
+        if (oldAdaptiveScope != null) oldAdaptiveScope.finish();
         Throwable playerReleaseFailure = null;
         try {
             player.clearVideoSurface();
@@ -338,10 +347,8 @@ public final class Media3VodEngineAdapter implements PlaybackEngine {
         lastErrorCode = -1;
         lastErrorCodeName = "LIVE_MANIFEST_NOT_SUPPORTED";
         lastSafeError = "Live manifests are not admitted by the VOD playback route";
-        PlaybackListener current = listener;
-        if (current != null) {
-            current.onError(lastErrorCode, lastErrorCodeName, lastSafeError);
-        }
+        // The enclosing timeline callback publishes the ERROR snapshot. Avoid
+        // invoking the fallback listener before stop(), which could release player.
         player.stop();
     }
 
