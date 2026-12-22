@@ -66,6 +66,60 @@ public class BufferUpstreamDataSourceHttpIntegrationTest {
     }
 
     @Test
+    public void closingLastReaderUnblocksReadAndCancelsItsProducer() throws Exception {
+        MockWebServer server = new MockWebServer();
+        BufferUpstreamDataSourceFactory factory = newFactory();
+        server.start();
+        server.enqueue(new MockResponse().setResponseCode(200)
+                .setBodyDelay(5, TimeUnit.SECONDS)
+                .setBody("delayed-media-body"));
+        URI uri = server.url("/video").uri();
+        DataSource source = factory.createDataSource(
+                request(uri, 0L, C.LENGTH_UNSET),
+                com.qilin.playback.engine.vod.VodUpstreamFactory.Purpose.FOREGROUND);
+        CountDownLatch readEntered = new CountDownLatch(1);
+        AtomicReference<Throwable> readFailure = new AtomicReference<>();
+        Thread reader = null;
+        try {
+            source.open(dataSpec(uri, 0L, C.LENGTH_UNSET));
+            reader = new Thread(() -> {
+                readEntered.countDown();
+                try {
+                    source.read(new byte[16], 0, 16);
+                } catch (Throwable failure) {
+                    readFailure.set(failure);
+                }
+            }, "buffer-close-read-test");
+            reader.start();
+            assertTrue("reader did not enter read()", readEntered.await(2, TimeUnit.SECONDS));
+
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (reader.getState() != Thread.State.WAITING
+                    && reader.getState() != Thread.State.TIMED_WAITING
+                    && reader.isAlive() && System.nanoTime() < deadline) {
+                Thread.yield();
+            }
+            assertTrue("reader never blocked waiting for producer bytes",
+                    reader.getState() == Thread.State.WAITING
+                            || reader.getState() == Thread.State.TIMED_WAITING);
+
+            source.close();
+            reader.join(2000L);
+            assertFalse("closing the last reader did not unblock read()", reader.isAlive());
+            assertTrue("closed reader should report an IOException",
+                    readFailure.get() instanceof IOException);
+        } finally {
+            source.close();
+            factory.close();
+            server.shutdown();
+            if (reader != null && reader.isAlive()) {
+                reader.interrupt();
+                reader.join(1000L);
+            }
+        }
+    }
+
+    @Test
     public void taskCancellationUnblocksAReaderWaitingForTheFirstBytes() throws Exception {
         MockWebServer server = new MockWebServer();
         BufferUpstreamDataSourceFactory factory = newFactory();
