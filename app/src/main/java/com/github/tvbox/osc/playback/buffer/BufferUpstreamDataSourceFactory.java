@@ -489,6 +489,10 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             ReaderBinding acquired = acquireReader(request, purpose, dataSpec, callScope);
             binding = acquired;
             try {
+                // Cancellation may close the DataSource between acquireReader()
+                // returning and publishing this binding. Recheck after publication
+                // so that race cannot leave an unowned ReaderLease waiting on headers.
+                if (closedSource) throw new IOException("DataSource closed while opening");
                 metadata = acquired.producer.awaitMetadata();
                 if (closedSource) throw new IOException("DataSource closed while opening");
                 remaining = metadata.contentLength;
