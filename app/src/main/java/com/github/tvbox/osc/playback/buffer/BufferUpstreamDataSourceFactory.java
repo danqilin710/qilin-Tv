@@ -114,10 +114,10 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
 
     @Override
     public void close() {
-        if (closed) return;
-        closed = true;
         List<SharedProducer> snapshot;
         synchronized (producerLock) {
+            if (closed) return;
+            closed = true;
             snapshot = new ArrayList<SharedProducer>(producers.values());
             producers.clear();
         }
@@ -141,6 +141,9 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                 + "|" + identity.sessionId() + "|" + purposeNamespace
                 + "|" + position + "|" + length);
         synchronized (producerLock) {
+            // Recheck after taking the same lock used by close(): an open that
+            // raced with shutdown must never create a producer in a closed repository.
+            if (closed) throw new IOException("buffer upstream factory is closed");
             SharedProducer existing = producers.get(logicalKey);
             if (existing != null) {
                 BufferRepository.ReaderLease lease = existing.openReader();
