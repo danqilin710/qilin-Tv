@@ -182,6 +182,12 @@ dependencies {
     testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
     testImplementation 'org.robolectric:robolectric:4.14.1'
     constraints {
+        testImplementation("org.bouncycastle:bcprov-jdk18on:1.77") {
+            version {
+                strictly("1.77")
+            }
+            because("AGP 7.4.2 Jetifier cannot parse Java 21 multi-release classes in bcprov 1.78.1")
+        }
         implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.8.0") {
             because("kotlin-stdlib-jdk7 is now a part of kotlin-stdlib")
         }
