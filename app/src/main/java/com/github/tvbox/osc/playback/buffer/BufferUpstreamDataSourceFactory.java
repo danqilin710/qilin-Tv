@@ -557,8 +557,9 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             throw new IOException("upstream returned a mismatched byte range");
         }
         String totalValue = matcher.group(3);
+        long total = C.LENGTH_UNSET;
         if (!"*".equals(totalValue)) {
-            long total = parseLong(totalValue);
+            total = parseLong(totalValue);
             if (total <= end) {
                 throw new IOException("Content-Range end is outside the complete representation");
             }
@@ -571,6 +572,10 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             long requestedEnd = requestedPosition + requestedLength - 1L;
             if (end > requestedEnd) {
                 throw new IOException("upstream returned bytes beyond the requested range");
+            }
+            if (end < requestedEnd && (total == C.LENGTH_UNSET || end != total - 1L)) {
+                throw new IOException(
+                        "upstream ended before the requested range without reaching resource EOF");
             }
         }
         long rangeLength = end - start + 1L;

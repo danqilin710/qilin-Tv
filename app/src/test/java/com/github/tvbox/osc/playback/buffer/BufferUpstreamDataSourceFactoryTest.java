@@ -59,6 +59,16 @@ public class BufferUpstreamDataSourceFactoryTest {
     }
 
     @Test
+    public void rejectsShortRangeThatDoesNotReachResourceEnd() throws Exception {
+        assertInvalidRange("bytes 100-149/1000", 100L, 100L);
+    }
+
+    @Test
+    public void rejectsShortRangeWhenCompleteLengthIsUnknown() throws Exception {
+        assertInvalidRange("bytes 100-149/*", 100L, 100L);
+    }
+
+    @Test
     public void acceptsUnknownCompleteLength() throws Exception {
         assertEquals(50L, BufferUpstreamDataSourceFactory.validatePartialContentRange(
                 "bytes 100-149/*", 100L, 100L));
