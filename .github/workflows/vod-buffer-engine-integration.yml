@@ -58,5 +58,6 @@ jobs:
           :app:compileArm64GenericNormalDebugJavaWithJavac
           :app:testArm64GenericNormalDebugUnitTest
           :app:assembleArm64GenericNormalDebug
+          :app:compileArm64GenericNormalReleaseJavaWithJavac
           --no-daemon
           --console=plain
