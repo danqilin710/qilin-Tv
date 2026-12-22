@@ -26,7 +26,8 @@ import java.util.Map;
 import java.util.Locale;
 import java.util.TreeMap;
 import java.util.UUID;
-import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -52,6 +53,7 @@ import okhttp3.ResponseBody;
  */
 public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory, AutoCloseable {
     private static final String POLICY_VERSION = "qilin-buffer-policy-v1";
+    private static final int MAX_TRACKED_PRODUCERS = 128;
     private static final Pattern CONTENT_RANGE =
             Pattern.compile("bytes (\\d+)-(\\d+)/(\\d+|\\*)");
 
@@ -68,7 +70,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                     }, new ThreadPoolExecutor.AbortPolicy());
     private final Object producerLock = new Object();
     private final Map<String, SharedProducer> producers =
-            new HashMap<String, SharedProducer>();
+            new LinkedHashMap<String, SharedProducer>();
     private volatile boolean closed;
 
     public BufferUpstreamDataSourceFactory(
@@ -127,6 +129,10 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                 if (producers.get(logicalKey) == existing) producers.remove(logicalKey);
             }
 
+            pruneIdleProducersLocked();
+            if (producers.size() >= MAX_TRACKED_PRODUCERS) {
+                throw new IOException("shared Buffer producer registry is full");
+            }
             String generation = UUID.randomUUID().toString();
             String resourceId = sha256(logicalKey + "|" + generation);
             BufferRepository.Key repositoryKey =
@@ -192,6 +198,14 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                     .append(entry.getValue().length()).append(':').append(entry.getValue());
         }
         return sha256(canonical.toString());
+    }
+
+    private void pruneIdleProducersLocked() {
+        Iterator<Map.Entry<String, SharedProducer>> iterator = producers.entrySet().iterator();
+        while (iterator.hasNext() && producers.size() >= MAX_TRACKED_PRODUCERS) {
+            SharedProducer candidate = iterator.next().getValue();
+            if (!candidate.isRunning() && !candidate.hasReaders()) iterator.remove();
+        }
     }
 
     private void onProducerTerminal(String logicalKey, SharedProducer producer, boolean reusable) {
@@ -269,6 +283,10 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
         }
 
         @Override public boolean isRunning() { return running; }
+
+        boolean hasReaders() {
+            synchronized (lock) { return readerCount > 0; }
+        }
 
         @Override
         public void cancel() {
