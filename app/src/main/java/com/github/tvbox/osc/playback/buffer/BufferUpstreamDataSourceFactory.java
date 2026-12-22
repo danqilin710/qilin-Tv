@@ -330,6 +330,8 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                 long outputLength = requestedLength == C.LENGTH_UNSET || availableLength == C.LENGTH_UNSET
                         ? availableLength
                         : Math.min(requestedLength, availableLength);
+                InputStream input = body.byteStream();
+                if (status == 200 && rangePosition > 0L) skipFully(input, rangePosition);
                 metadata = new Metadata(
                         response.request().url().toString(),
                         response.headers().toMultimap(),
@@ -337,8 +339,6 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                         outputLength);
                 metadataReady.countDown();
 
-                InputStream input = body.byteStream();
-                if (status == 200 && rangePosition > 0L) skipFully(input, rangePosition);
                 byte[] buffer = new byte[32 * 1024];
                 long written = 0L;
                 while (!cancelled && (outputLength == C.LENGTH_UNSET || written < outputLength)) {
@@ -402,7 +402,10 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                 return bodyLength >= 0L ? Math.min(bodyLength, rangeLength) : rangeLength;
             }
             if (bodyLength < 0L) return C.LENGTH_UNSET;
-            return Math.max(0L, bodyLength - rangePosition);
+            if (bodyLength < rangePosition) {
+                throw new IOException("requested byte position is beyond the upstream resource");
+            }
+            return bodyLength - rangePosition;
         }
 
         private void finish(boolean completed) {
