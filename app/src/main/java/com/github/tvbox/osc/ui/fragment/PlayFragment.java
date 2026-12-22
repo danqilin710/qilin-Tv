@@ -1013,6 +1013,12 @@ public class PlayFragment extends BaseLazyFragment {
         });
     }
 
+    private void saveEngineProgress() {
+        if (!vodPlaybackIntegration.isEngineActive() || TextUtils.isEmpty(currentPlayUrl)) return;
+        long positionMs = vodPlaybackIntegration.currentPositionMs();
+        if (positionMs >= 0L) CacheManager.save(MD5.string2MD5(currentPlayUrl), positionMs);
+    }
+
     private String engineContentIdentity() {
         if (!TextUtils.isEmpty(progressKey)) return progressKey;
         if (mVodInfo != null && !TextUtils.isEmpty(mVodInfo.name)) return mVodInfo.name;
@@ -1343,6 +1349,7 @@ public class PlayFragment extends BaseLazyFragment {
     @Override
     public void onPause() {
         super.onPause();
+        saveEngineProgress();
         if (mVideoView != null) {
             getVodController().mProgressTop.setAlpha(0);
             if (!vodPlaybackIntegration.isEngineActive()) mVideoView.pause();
@@ -1361,6 +1368,7 @@ public class PlayFragment extends BaseLazyFragment {
     @Override
     public void onHiddenChanged(boolean hidden) {
         if (hidden) {
+            saveEngineProgress();
             if (vodPlaybackIntegration.isEngineActive()) {
                 vodPlaybackIntegration.onHostPause();
             } else if (mVideoView != null) {
@@ -1393,6 +1401,7 @@ public class PlayFragment extends BaseLazyFragment {
             mHandler.removeMessages(MSG_STABLE_PLAY);
         }
         EventBus.getDefault().unregister(this);
+        saveEngineProgress();
         vodPlaybackIntegration.release();
         if (mVideoView != null) {
             mVideoView.release();
