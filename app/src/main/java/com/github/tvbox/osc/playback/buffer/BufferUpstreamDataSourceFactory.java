@@ -343,6 +343,10 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                 cancelled = true;
                 active = call;
             }
+            if (metadata == null) {
+                failure = new IOException("buffer producer cancelled before response metadata");
+                metadataReady.countDown();
+            }
             writer.cancel();
             if (active != null) active.cancel();
         }
