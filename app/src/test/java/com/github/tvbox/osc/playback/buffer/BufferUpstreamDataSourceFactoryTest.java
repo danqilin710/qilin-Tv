@@ -5,6 +5,7 @@ import org.junit.Test;
 import java.io.IOException;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.fail;
 
 public class BufferUpstreamDataSourceFactoryTest {
@@ -37,6 +38,54 @@ public class BufferUpstreamDataSourceFactoryTest {
             fail("Expected IOException");
         } catch (IOException expected) {
             // Expected: malformed or overflowing Content-Range interval.
+        }
+    }
+
+    @Test
+    public void distinctSourceUrisHaveDistinctBufferIdentity() {
+        String cacheKey = "semantic-cache-key";
+        String headers = "headers-fingerprint";
+        assertNotEquals(
+                BufferUpstreamDataSourceFactory.scopedSourceIdentity(
+                        cacheKey, "https://cdn-a.example/video.mp4?token=one", headers),
+                BufferUpstreamDataSourceFactory.scopedSourceIdentity(
+                        cacheKey, "https://cdn-b.example/video.mp4?token=two", headers));
+    }
+
+    @Test
+    public void acceptsShorterValidRangeAtEndOfResource() throws Exception {
+        assertEquals(50L, BufferUpstreamDataSourceFactory.validatePartialContentRange(
+                "bytes 100-149/150", 100L, 100L));
+    }
+
+    @Test
+    public void acceptsUnknownCompleteLength() throws Exception {
+        assertEquals(50L, BufferUpstreamDataSourceFactory.validatePartialContentRange(
+                "bytes 100-149/*", 100L, 100L));
+    }
+
+    @Test
+    public void rejectsRangeStartingAtWrongOffset() throws Exception {
+        assertInvalidRange("bytes 99-149/150", 100L, 100L);
+    }
+
+    @Test
+    public void rejectsRangeExtendingPastRequestedEnd() throws Exception {
+        assertInvalidRange("bytes 100-200/300", 100L, 100L);
+    }
+
+    @Test
+    public void rejectsRangeBeyondCompleteRepresentation() throws Exception {
+        assertInvalidRange("bytes 100-149/149", 100L, 100L);
+    }
+
+    private static void assertInvalidRange(String value, long position, long length)
+            throws Exception {
+        try {
+            BufferUpstreamDataSourceFactory.validatePartialContentRange(value, position, length);
+            fail("Expected invalid Content-Range rejection");
+        } catch (IOException expected) {
+            // Expected: the server response must stay inside the requested representation range.
         }
     }
 

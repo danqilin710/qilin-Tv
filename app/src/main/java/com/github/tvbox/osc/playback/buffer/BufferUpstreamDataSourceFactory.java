@@ -160,7 +160,8 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
     private BufferRepository.RepresentationIdentity representationIdentity(VodRequest request) {
         // Header values may contain credentials. Only a digest enters Buffer identity;
         // raw values remain confined to the OkHttp request and are never logged or keyed.
-        String scopedKey = sha256(request.cacheKey() + "|headers|" + headerFingerprint(request.headers()));
+        String scopedKey = scopedSourceIdentity(
+                request.cacheKey(), request.sourceUri().toString(), headerFingerprint(request.headers()));
         if (request.representationRevision() != null) {
             return BufferRepository.RepresentationIdentity.immutableRevision(
                     scopedKey, POLICY_VERSION);
@@ -185,6 +186,13 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
         return BufferRepository.RepresentationIdentity.sessionOnly(
                 BufferRepository.RepresentationIdentity.VersionKind.UNVALIDATED,
                 scopedKey, sessionId, POLICY_VERSION);
+    }
+
+    static String scopedSourceIdentity(String cacheKey, String sourceUri, String headersFingerprint) {
+        // Source URIs may contain signed credentials. Include only a digest so distinct
+        // endpoints cannot accidentally share bytes, without retaining the raw URI.
+        return sha256(cacheKey + "|uri|" + sha256(sourceUri)
+                + "|headers|" + headersFingerprint);
     }
 
     private static String headerFingerprint(Map<String, String> headers) {
@@ -393,12 +401,8 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                 if (value == null) throw new IOException("206 response omitted Content-Range");
                 Matcher matcher = CONTENT_RANGE.matcher(value.trim());
                 if (!matcher.matches()) throw new IOException("invalid Content-Range response");
-                long start = parseLong(matcher.group(1));
-                long end = parseLong(matcher.group(2));
-                if (start != rangePosition || end < start) {
-                    throw new IOException("upstream returned a mismatched byte range");
-                }
-                long rangeLength = end - start + 1L;
+                long rangeLength = validatePartialContentRange(
+                        value, rangePosition, requestedLength);
                 return validatePartialContentLength(bodyLength, rangeLength);
             }
             if (bodyLength < 0L) return C.LENGTH_UNSET;
@@ -540,6 +544,38 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             this.contentType = contentType;
             this.contentLength = contentLength;
         }
+    }
+
+    static long validatePartialContentRange(
+            String value, long requestedPosition, long requestedLength) throws IOException {
+        if (value == null) throw new IOException("206 response omitted Content-Range");
+        Matcher matcher = CONTENT_RANGE.matcher(value.trim());
+        if (!matcher.matches()) throw new IOException("invalid Content-Range response");
+        long start = parseLong(matcher.group(1));
+        long end = parseLong(matcher.group(2));
+        if (start != requestedPosition || end < start) {
+            throw new IOException("upstream returned a mismatched byte range");
+        }
+        String totalValue = matcher.group(3);
+        if (!"*".equals(totalValue)) {
+            long total = parseLong(totalValue);
+            if (total <= end) {
+                throw new IOException("Content-Range end is outside the complete representation");
+            }
+        }
+        if (requestedLength != C.LENGTH_UNSET) {
+            if (requestedLength <= 0L
+                    || requestedLength - 1L > Long.MAX_VALUE - requestedPosition) {
+                throw new IOException("requested byte range overflows");
+            }
+            long requestedEnd = requestedPosition + requestedLength - 1L;
+            if (end > requestedEnd) {
+                throw new IOException("upstream returned bytes beyond the requested range");
+            }
+        }
+        long rangeLength = end - start + 1L;
+        if (rangeLength <= 0L) throw new IOException("invalid Content-Range interval length");
+        return rangeLength;
     }
 
     static long validatePartialContentLength(long bodyLength, long contentRangeLength)
