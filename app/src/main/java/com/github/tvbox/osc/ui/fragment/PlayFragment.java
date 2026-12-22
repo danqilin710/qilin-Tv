@@ -66,6 +66,7 @@ import xyz.doikki.videoplayer.player.AndroidMediaPlayer;
 import com.github.tvbox.osc.player.TrackInfo;
 import com.github.tvbox.osc.player.TrackInfoBean;
 import com.github.tvbox.osc.player.controller.VodController;
+import com.github.tvbox.osc.playback.integration.VodPlaybackBuildIntegration;
 import com.github.tvbox.osc.player.danmu.Parser;
 import com.github.tvbox.osc.player.thirdparty.Kodi;
 import com.github.tvbox.osc.player.thirdparty.MXPlayer;
@@ -189,6 +190,8 @@ public class PlayFragment extends BaseLazyFragment {
     private ImageView mPlayLoadErr;
     private ProgressBar mPlayLoading;
     private VodController mController;
+    private final VodPlaybackBuildIntegration vodPlaybackIntegration = new VodPlaybackBuildIntegration();
+    private boolean engineFallbackDispatch;
     private SourceViewModel sourceViewModel;
     private Handler mHandler;
 
@@ -890,6 +893,52 @@ public class PlayFragment extends BaseLazyFragment {
             public void run() {
                 stopParse();
                 if (mVideoView != null) {
+                    if (finalUrl != null) {
+                        String url = finalUrl;
+                        videoURL = url;
+                        if (!url.equals(currentPlayUrl)) {
+                            currentPlayUrl = url;
+                            currentPlayHeaders = headers;
+                            triedCompatModes.clear();
+                            compatDowngraded = false;
+                        }
+                        recordCurrentCompatMode();
+
+                        int selectedPlayerType = mVodPlayerCfg == null
+                                ? PlaybackCompatProfile.PLAYER_EXO_HW
+                                : mVodPlayerCfg.optInt("pl", PlaybackCompatProfile.PLAYER_EXO_HW);
+                        if (!engineFallbackDispatch && selectedPlayerType < 10) {
+                            long startPositionMs = engineStartPosition(url);
+                            boolean accepted = vodPlaybackIntegration.tryStart(
+                                    requireActivity(), mVideoView, mController, url, headers,
+                                    engineContentIdentity(), engineSourceIdentity(),
+                                    engineVariantIdentity(), startPositionMs,
+                                    new VodPlaybackBuildIntegration.Callback() {
+                                        @Override public void onFirstFrame() {
+                                            PlayFragment.this.onFirstFrame();
+                                        }
+                                        @Override public void onCompleted() {
+                                            PlayFragment.this.playNext(true);
+                                        }
+                                        @Override public void onFallback(long positionMs, String reason) {
+                                            CacheManager.save(MD5.string2MD5(url), Math.max(0L, positionMs));
+                                            engineFallbackDispatch = true;
+                                            try {
+                                                startPlayUrl(url, headers);
+                                            } finally {
+                                                engineFallbackDispatch = false;
+                                            }
+                                        }
+                                    });
+                            if (accepted) {
+                                playerStartAt = SystemClock.elapsedRealtime();
+                                mHandler.removeMessages(MSG_START_WATCHDOG);
+                                mHandler.sendEmptyMessageDelayed(MSG_START_WATCHDOG, START_WATCHDOG_MS);
+                                return;
+                            }
+                        }
+                    }
+                    vodPlaybackIntegration.release();
                     mVideoView.release();
                     if (finalUrl != null) {
                         String url = finalUrl;
@@ -962,6 +1011,29 @@ public class PlayFragment extends BaseLazyFragment {
                 }
             }
         });
+    }
+
+    private String engineContentIdentity() {
+        if (!TextUtils.isEmpty(progressKey)) return progressKey;
+        if (mVodInfo != null && !TextUtils.isEmpty(mVodInfo.name)) return mVodInfo.name;
+        return "qilin-vod";
+    }
+
+    private String engineSourceIdentity() {
+        return TextUtils.isEmpty(sourceKey) ? "unknown-source" : sourceKey;
+    }
+
+    private String engineVariantIdentity() {
+        if (mVodInfo == null) return "default";
+        return String.valueOf(mVodInfo.playFlag) + ":" + mVodInfo.getplayIndex();
+    }
+
+    private long engineStartPosition(String url) {
+        long position = 0L;
+        Object saved = CacheManager.getCache(MD5.string2MD5(url));
+        if (saved instanceof Number) position = Math.max(0L, ((Number) saved).longValue());
+        int skipSeconds = mVodPlayerCfg == null ? 0 : mVodPlayerCfg.optInt("st", 0);
+        return Math.max(position, Math.max(0L, skipSeconds) * 1000L);
     }
 
     private void initSubtitleView() {
@@ -1273,7 +1345,7 @@ public class PlayFragment extends BaseLazyFragment {
         super.onPause();
         if (mVideoView != null) {
             getVodController().mProgressTop.setAlpha(0);
-            mVideoView.pause();
+            if (!vodPlaybackIntegration.isEngineActive()) mVideoView.pause();
         }
     }
 
@@ -1282,7 +1354,7 @@ public class PlayFragment extends BaseLazyFragment {
         super.onResume();
         if (mVideoView != null) {
             getVodController().mProgressTop.setAlpha(1);
-            mVideoView.resume();
+            if (!vodPlaybackIntegration.isEngineActive()) mVideoView.resume();
         }
     }
 
@@ -1317,6 +1389,7 @@ public class PlayFragment extends BaseLazyFragment {
             mHandler.removeMessages(MSG_STABLE_PLAY);
         }
         EventBus.getDefault().unregister(this);
+        vodPlaybackIntegration.release();
         if (mVideoView != null) {
             mVideoView.release();
             mVideoView = null;
@@ -1576,6 +1649,7 @@ public class PlayFragment extends BaseLazyFragment {
     }
 
     private void onStartWatchdog() {
+        if (vodPlaybackIntegration.onStartWatchdog()) return;
         // 详情页小窗没有换线链，慢源就让它继续缓冲
         if (firstFrameRecorded || mVideoView == null || extPlay || !isStandalone() || !isResumed()) return;
         int state = mVideoView.getCurrentPlayState();
