@@ -14,6 +14,7 @@ import com.qilin.playback.engine.vod.VodRequest;
 import com.qilin.playback.engine.vod.VodUpstreamFactory;
 
 import java.io.IOException;
+import java.io.EOFException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.security.MessageDigest;
@@ -308,10 +309,9 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
 
                 long bodyLength = body.contentLength();
                 long availableLength = resolveAvailableLength(response, bodyLength);
-                long outputLength = requestedLength == C.LENGTH_UNSET
+                long outputLength = requestedLength == C.LENGTH_UNSET || availableLength == C.LENGTH_UNSET
                         ? availableLength
-                        : (availableLength == C.LENGTH_UNSET
-                            ? requestedLength : Math.min(requestedLength, availableLength));
+                        : Math.min(requestedLength, availableLength);
                 metadata = new Metadata(
                         response.request().url().toString(),
                         response.headers().toMultimap(),
@@ -335,6 +335,9 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                     written += count;
                 }
                 if (cancelled) throw new IOException("buffer producer cancelled");
+                if (outputLength != C.LENGTH_UNSET && written != outputLength) {
+                    throw new EOFException("upstream ended before the requested byte range was complete");
+                }
                 writer.complete();
                 completed = true;
             } catch (IOException | RuntimeException problem) {
@@ -398,8 +401,8 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
         private final Purpose purpose;
         private final List<TransferListener> listeners = new ArrayList<TransferListener>();
         @Nullable private volatile ReaderBinding binding;
-        @Nullable private Metadata metadata;
-        @Nullable private DataSpec openedSpec;
+        @Nullable private volatile Metadata metadata;
+        @Nullable private volatile DataSpec openedSpec;
         private long remaining = C.LENGTH_UNSET;
         private boolean opened;
         private volatile boolean transferStarted;
