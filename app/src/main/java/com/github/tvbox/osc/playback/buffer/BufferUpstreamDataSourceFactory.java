@@ -57,7 +57,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
     private static final String POLICY_VERSION = "qilin-buffer-policy-v1";
     private static final int MAX_TRACKED_PRODUCERS = 128;
     private static final Pattern CONTENT_RANGE =
-            Pattern.compile("bytes (\\d+)-(\\d+)/(\\d+|\\*)");
+            Pattern.compile("(?i)bytes (\\d+)-(\\d+)/(\\d+|\\*)");
 
     private final BufferRepository repository;
     private final OkHttpClient client;

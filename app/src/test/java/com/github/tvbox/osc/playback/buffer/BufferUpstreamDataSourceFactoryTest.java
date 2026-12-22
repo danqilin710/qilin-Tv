@@ -31,6 +31,18 @@ public class BufferUpstreamDataSourceFactoryTest {
     }
 
     @Test
+    public void acceptsCaseInsensitiveContentRangeUnit() throws Exception {
+        assertEquals(10L, BufferUpstreamDataSourceFactory.validatePartialContentRange(
+                "Bytes 0-9/10", 0L, 10L));
+    }
+
+    @Test
+    public void acceptsUppercaseContentRangeUnit() throws Exception {
+        assertEquals(10L, BufferUpstreamDataSourceFactory.validatePartialContentRange(
+                "BYTES 0-9/10", 0L, 10L));
+    }
+
+    @Test
     public void acceptsMatchingPartialContentLength() throws Exception {
         assertEquals(100L, BufferUpstreamDataSourceFactory
                 .validatePartialContentLength(100L, 100L));
