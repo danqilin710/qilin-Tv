@@ -184,9 +184,6 @@ dependencies {
     // Robolectric runs on the host JVM; the Android Conscrypt artifact ships Android JNI,
     // not the host-native library required by Robolectric's AndroidTestEnvironment.
     testRuntimeOnly 'org.conscrypt:conscrypt-openjdk-uber:2.5.2'
-    configurations.testRuntimeClasspath {
-        exclude group: 'org.conscrypt', module: 'conscrypt-android'
-    }
     constraints {
         testImplementation("org.bouncycastle:bcprov-jdk18on:1.77") {
             version {
@@ -276,4 +273,9 @@ dependencies {
             exclude group: 'xpp3', module: 'xpp3'
         }
     }
+}
+
+// Keep Android Conscrypt in the APK, but use host-native Conscrypt for JVM tests.
+configurations.testRuntimeClasspath {
+    exclude group: 'org.conscrypt', module: 'conscrypt-android'
 }
