@@ -8,7 +8,7 @@ import java.util.Objects;
 
 /**
  * Immutable request for a source that the host has already classified as
- * progressive HTTP(S) VOD. This contract deliberately contains no Media3 types.
+ * HTTP(S) VOD. This contract deliberately contains no Media3 types.
  *
  * The host owns semantic identity: contentId, sourceId and variantId must be
  * stable identifiers, not raw URLs or credentials.

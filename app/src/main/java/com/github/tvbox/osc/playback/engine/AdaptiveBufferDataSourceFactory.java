@@ -68,8 +68,7 @@ final class AdaptiveBufferDataSourceFactory implements DataSource.Factory {
         public Uri getUri() {
             DataSource active = delegate;
             if (active != null) return active.getUri();
-            return requestedUri == null
-                    ? Uri.parse(baseRequest.sourceUri().toString()) : requestedUri;
+            return requestedUri;
         }
 
         @Override
@@ -91,6 +90,7 @@ final class AdaptiveBufferDataSourceFactory implements DataSource.Factory {
         public void close() throws IOException {
             DataSource active = delegate;
             delegate = null;
+            requestedUri = null;
             if (active != null) active.close();
         }
     }
