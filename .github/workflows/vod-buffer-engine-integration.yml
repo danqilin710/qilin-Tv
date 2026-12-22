@@ -52,6 +52,7 @@ jobs:
         run: >
           ./gradlew
           :qilin-playback-engine:assembleDebug
+          :qilin-playback-engine:testDebugUnitTest
           :app:compileArm64GenericNormalDebugJavaWithJavac
           :app:testArm64GenericNormalDebugUnitTest
           :app:assembleArm64GenericNormalDebug
