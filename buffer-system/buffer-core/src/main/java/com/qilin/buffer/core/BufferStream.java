@@ -189,8 +189,8 @@ public interface BufferStream {
             lock.unlock();
             IOException reserveFailure = null;
             try {
-                globalBudget.acquire(limits.chunkBytes, new java.util.function.BooleanSupplier() {
-                    @Override public boolean getAsBoolean() { return isCancelledOrDisposed(); }
+                globalBudget.acquire(limits.chunkBytes, new MemoryBudget.CancellationProbe() {
+                    @Override public boolean isCancelled() { return isCancelledOrDisposed(); }
                 });
             } catch (IOException error) {
                 reserveFailure = error;
