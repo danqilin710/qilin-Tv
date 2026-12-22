@@ -2,6 +2,7 @@ name: VOD Buffer Engine Integration
 # Keep this workflow scoped to the isolated VOD integration branch.
 # The run covers Engine task cancellation and Buffer HTTP range validation.
 # Engine scope wrapper avoids an extra AndroidX annotation dependency.
+# Test-only crypto is pinned in app/build.gradle for AGP 7.4.2 Jetifier compatibility.
 
 on:
   push:
