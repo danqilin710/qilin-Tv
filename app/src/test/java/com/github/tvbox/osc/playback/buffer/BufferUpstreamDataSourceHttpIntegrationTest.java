@@ -5,6 +5,7 @@ import androidx.media3.common.C;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DataSpec;
 import com.qilin.buffer.repository.BufferRepository;
+import com.qilin.playback.engine.vod.TaskCallScope;
 import com.qilin.playback.engine.vod.VodRequest;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -14,13 +15,17 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 @RunWith(RobolectricTestRunner.class)
@@ -57,6 +62,63 @@ public class BufferUpstreamDataSourceHttpIntegrationTest {
             prefetch.close();
             factory.close();
             server.shutdown();
+        }
+    }
+
+    @Test
+    public void taskCancellationUnblocksAReaderWaitingForTheFirstBytes() throws Exception {
+        MockWebServer server = new MockWebServer();
+        BufferUpstreamDataSourceFactory factory = newFactory();
+        TaskCallScope scope = new TaskCallScope(new okhttp3.OkHttpClient());
+        server.start();
+        server.enqueue(new MockResponse().setResponseCode(200)
+                .setBodyDelay(5, TimeUnit.SECONDS)
+                .setBody("delayed-media-body"));
+        URI uri = server.url("/video").uri();
+        DataSource source = factory.createDataSource(
+                request(uri, 0L, C.LENGTH_UNSET),
+                com.qilin.playback.engine.vod.VodUpstreamFactory.Purpose.FOREGROUND,
+                scope);
+        CountDownLatch readEntered = new CountDownLatch(1);
+        AtomicReference<Throwable> readFailure = new AtomicReference<>();
+        Thread reader = null;
+        try {
+            source.open(dataSpec(uri, 0L, C.LENGTH_UNSET));
+            reader = new Thread(() -> {
+                readEntered.countDown();
+                try {
+                    source.read(new byte[16], 0, 16);
+                } catch (Throwable failure) {
+                    readFailure.set(failure);
+                }
+            }, "buffer-cancel-read-test");
+            reader.start();
+            assertTrue("reader did not enter read()", readEntered.await(2, TimeUnit.SECONDS));
+
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (reader.getState() != Thread.State.WAITING
+                    && reader.getState() != Thread.State.TIMED_WAITING
+                    && reader.isAlive() && System.nanoTime() < deadline) {
+                Thread.yield();
+            }
+            assertTrue("reader never blocked waiting for producer bytes",
+                    reader.getState() == Thread.State.WAITING
+                            || reader.getState() == Thread.State.TIMED_WAITING);
+
+            scope.cancel();
+            reader.join(2000L);
+            assertFalse("cancel did not unblock the DataSource reader", reader.isAlive());
+            assertTrue("cancelled read should report an IOException",
+                    readFailure.get() instanceof IOException);
+        } finally {
+            scope.finish();
+            source.close();
+            factory.close();
+            server.shutdown();
+            if (reader != null && reader.isAlive()) {
+                reader.interrupt();
+                reader.join(1000L);
+            }
         }
     }
 
