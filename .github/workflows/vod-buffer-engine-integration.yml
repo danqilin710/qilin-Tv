@@ -24,7 +24,7 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
       - name: Make Gradle wrapper executable
-        run: chmod +x ./gradlew
+        run: sed -i 's/\r$//' ./gradlew && chmod +x ./gradlew
       - name: Run Buffer P0 tests
         run: ./gradlew -p buffer-system clean test --no-daemon --console=plain
 
@@ -37,14 +37,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Accept Android SDK licenses and install SDK 34
-        env:
-          ANDROID_HOME: /usr/local/lib/android/sdk
-          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-        run: |
-          yes | /usr/local/lib/android/sdk/cmdline-tools/16.0/bin/sdkmanager --licenses >/dev/null
-          /usr/local/lib/android/sdk/cmdline-tools/16.0/bin/sdkmanager --install "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+      - name: Install Android SDK 34
+        run: sdkmanager --install "platforms;android-34" "build-tools;34.0.0"
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
       - name: Compile Engine and QilinTV ARM64 debug variant
