@@ -1,6 +1,8 @@
 package com.qilin.playback.engine.vod;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import okhttp3.Call;
 import okhttp3.Callback;
@@ -24,6 +26,7 @@ public final class TaskCallScope implements Call.Factory {
     private Call activeCall;
     private boolean cancelled;
     private boolean finished;
+    private final List<Runnable> cancellationListeners = new ArrayList<>();
 
     public TaskCallScope(Call.Factory delegateFactory) {
         this.delegateFactory = Objects.requireNonNull(delegateFactory, "delegateFactory");
@@ -60,12 +63,48 @@ public final class TaskCallScope implements Call.Factory {
     /** Cancels only the actual Call currently registered to this session. */
     public void cancel() {
         Call call;
+        List<Runnable> listeners;
         synchronized (this) {
             cancelled = true;
             call = activeCall;
+            listeners = new ArrayList<>(cancellationListeners);
+            cancellationListeners.clear();
         }
-        if (call != null) {
-            call.cancel();
+        try {
+            if (call != null) call.cancel();
+        } finally {
+            runCancellationListeners(listeners);
+        }
+    }
+
+    /**
+     * Registers task-local cleanup. Listeners run on cancel or finish, outside
+     * the scope monitor, so a listener may safely close a DataSource and
+     * unregister itself. Registration after cancellation closes immediately.
+     */
+    public void addCancellationListener(Runnable listener) {
+        Objects.requireNonNull(listener, "listener");
+        boolean runImmediately;
+        synchronized (this) {
+            runImmediately = cancelled || finished;
+            if (!runImmediately) cancellationListeners.add(listener);
+        }
+        if (runImmediately) runCancellationListener(listener);
+    }
+
+    public synchronized void removeCancellationListener(Runnable listener) {
+        cancellationListeners.remove(listener);
+    }
+
+    private static void runCancellationListeners(List<Runnable> listeners) {
+        for (Runnable listener : listeners) runCancellationListener(listener);
+    }
+
+    private static void runCancellationListener(Runnable listener) {
+        try {
+            listener.run();
+        } catch (RuntimeException ignored) {
+            // One cleanup callback must not prevent the remaining readers from closing.
         }
     }
 
@@ -75,14 +114,19 @@ public final class TaskCallScope implements Call.Factory {
      */
     public void finish() {
         Call call;
+        List<Runnable> listeners;
         synchronized (this) {
             if (finished) return;
             finished = true;
             call = activeCall;
             activeCall = null;
+            listeners = new ArrayList<>(cancellationListeners);
+            cancellationListeners.clear();
         }
-        if (call != null) {
-            call.cancel();
+        try {
+            if (call != null) call.cancel();
+        } finally {
+            runCancellationListeners(listeners);
         }
     }
 

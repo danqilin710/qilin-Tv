@@ -60,7 +60,7 @@ public final class VodPrefetchDataSourceFactory {
         if (injectedUpstreamFactory != null) {
             upstream = Objects.requireNonNull(
                     injectedUpstreamFactory.createDataSource(
-                            request, VodUpstreamFactory.Purpose.PREFETCH),
+                            request, VodUpstreamFactory.Purpose.PREFETCH, callScope),
                     "injected prefetch DataSource");
         } else if (upstreamFactory instanceof OkHttpDataSource.Factory) {
             upstream = new OkHttpDataSource.Factory(callScope)

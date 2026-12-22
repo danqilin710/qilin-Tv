@@ -134,7 +134,7 @@ public final class VodDataSourceFactory {
         if (injectedUpstreamFactory != null) {
             return Objects.requireNonNull(
                     injectedUpstreamFactory.createDataSource(
-                            request, VodUpstreamFactory.Purpose.FOREGROUND),
+                            request, VodUpstreamFactory.Purpose.FOREGROUND, callScope),
                     "injected foreground DataSource");
         }
         return new OkHttpDataSource.Factory(callScope)

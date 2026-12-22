@@ -58,7 +58,7 @@ public final class VodForegroundBypassDataSourceFactory {
                             .createDataSource()
                     : Objects.requireNonNull(
                             injectedUpstreamFactory.createDataSource(
-                                    request, VodUpstreamFactory.Purpose.FOREGROUND_BYPASS),
+                                    request, VodUpstreamFactory.Purpose.FOREGROUND_BYPASS, callScope),
                             "injected bypass DataSource");
             return new LeaseBoundDataSource(upstream, use);
         } catch (RuntimeException failure) {
