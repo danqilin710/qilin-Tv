@@ -179,4 +179,20 @@ public class BufferUpstreamDataSourceFactoryTest {
             // Expected: inconsistent HTTP 206 metadata must not be accepted.
         }
     }
+    @Test
+    public void closeIsIdempotentAndRejectsNewDataSources() {
+        BufferUpstreamDataSourceFactory factory = new BufferUpstreamDataSourceFactory(
+                new BufferRepository(BufferRepository.Policy.defaults(),
+                        () -> System.currentTimeMillis()),
+                new OkHttpClient());
+        factory.close();
+        factory.close();
+        try {
+            factory.createDataSource(null, null);
+            fail("Expected closed factory to reject new DataSources");
+        } catch (IllegalStateException expected) {
+            // Expected: shutdown is terminal and idempotent.
+        }
+    }
+
 }
