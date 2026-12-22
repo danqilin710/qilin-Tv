@@ -66,6 +66,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: qilintv-arm64-generic-normal-debug
-          path: app/build/outputs/apk/arm64/generic/normal/debug/*.apk
+          path: app/build/outputs/apk/**/*.apk
           if-no-files-found: error
           retention-days: 14
