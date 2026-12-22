@@ -310,6 +310,7 @@ public final class Media3VodEngineAdapter implements PlaybackEngine {
                 Math.max(0L, player.getBufferedPosition()),
                 duration,
                 player.isPlaying(),
+                player.getPlayWhenReady(),
                 player.getPlaybackParameters().speed,
                 Math.max(0, player.getVideoSize().width),
                 Math.max(0, player.getVideoSize().height));

@@ -16,6 +16,16 @@ public class PlaybackSnapshotTest {
     }
 
     @Test
+    public void bufferingSnapshotPreservesPlayWhenReadyIntent() {
+        PlaybackSnapshot snapshot = new PlaybackSnapshot(
+                PlaybackSnapshot.State.BUFFERING, 1200L, 1800L, 9000L,
+                false, true, 1.0f, 1920, 1080);
+
+        org.junit.Assert.assertFalse(snapshot.isPlaying());
+        org.junit.Assert.assertTrue(snapshot.isPlayWhenReady());
+    }
+
+    @Test
     public void legacyConstructorKeepsNeutralMetadataDefaults() {
         PlaybackSnapshot snapshot = new PlaybackSnapshot(
                 PlaybackSnapshot.State.IDLE, 0L, 0L, -1L, false);

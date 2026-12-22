@@ -302,7 +302,10 @@ public final class DebugVodSurfaceHost
     private void pauseIfPlaying() {
         if (disposed || resumeAfterLifecyclePause) return;
         try {
-            if (port.snapshot().isPlaying()) {
+            PlaybackSnapshot snapshot = port.snapshot();
+            if (snapshot.isPlayWhenReady()
+                    && (snapshot.state() == PlaybackSnapshot.State.BUFFERING
+                        || snapshot.state() == PlaybackSnapshot.State.READY)) {
                 resumeAfterLifecyclePause = true;
                 port.pause();
                 videoView.pauseDanmakuForEngine();
