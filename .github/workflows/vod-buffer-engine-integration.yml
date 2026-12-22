@@ -61,6 +61,7 @@ jobs:
           :app:assembleArm64GenericNormalDebug
           :app:compileArm64GenericNormalReleaseJavaWithJavac
           :app:assembleArm64GenericNormalRelease
+          -PallowUnsigned
           --no-daemon
           --console=plain
       - name: Upload QilinTV ARM64 Debug APK
