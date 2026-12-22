@@ -66,6 +66,33 @@ public class BufferUpstreamDataSourceHttpIntegrationTest {
     }
 
     @Test
+    public void opensTheDataSpecUriInsteadOfTheRequestTemplateUri() throws Exception {
+        MockWebServer server = new MockWebServer();
+        BufferUpstreamDataSourceFactory factory = newFactory();
+        server.start();
+        byte[] expected = "segment-data".getBytes(StandardCharsets.US_ASCII);
+        server.enqueue(new MockResponse().setResponseCode(200)
+                .setBody(new String(expected, StandardCharsets.US_ASCII)));
+        URI templateUri = server.url("/manifest.m3u8").uri();
+        URI segmentUri = server.url("/segment-001.ts").uri();
+        DataSource source = factory.createDataSource(
+                request(templateUri, 0L, expected.length),
+                com.qilin.playback.engine.vod.VodUpstreamFactory.Purpose.FOREGROUND);
+        try {
+            assertEquals(expected.length, source.open(dataSpec(segmentUri, 0L, expected.length)));
+            assertArrayEquals(expected, readAll(source));
+            okhttp3.mockwebserver.RecordedRequest upstream = server.takeRequest(5, TimeUnit.SECONDS);
+            assertNotNull(upstream);
+            assertEquals("/segment-001.ts", upstream.getPath());
+            assertEquals(segmentUri.toString(), source.getUri().toString());
+        } finally {
+            source.close();
+            factory.close();
+            server.shutdown();
+        }
+    }
+
+    @Test
     public void closingLastReaderUnblocksReadAndCancelsItsProducer() throws Exception {
         MockWebServer server = new MockWebServer();
         BufferUpstreamDataSourceFactory factory = newFactory();

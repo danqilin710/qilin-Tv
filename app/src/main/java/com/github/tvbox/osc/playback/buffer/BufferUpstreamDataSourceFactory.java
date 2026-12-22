@@ -134,7 +134,9 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
         long position = dataSpec.position;
         long length = dataSpec.length;
         String purposeNamespace = purpose == Purpose.FOREGROUND_BYPASS ? "bypass" : "shared";
-        BufferRepository.RepresentationIdentity identity = representationIdentity(request, callScope);
+        String dataSourceUri = dataSpec.uri.toString();
+        BufferRepository.RepresentationIdentity identity =
+                representationIdentity(request, callScope, dataSourceUri);
         String logicalKey = sha256(identity.versionKind().name() + "|" + identity.value()
                 + "|" + identity.sessionId() + "|" + purposeNamespace
                 + "|" + position + "|" + length);
@@ -157,7 +159,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             BufferStream stream = repository.create(repositoryKey, limits);
             SharedProducer created = new SharedProducer(
                     logicalKey, repositoryKey, stream, stream.openWriter(),
-                    request, position, length);
+                    request, dataSourceUri, position, length);
             repository.attachProducer(repositoryKey, created);
             BufferRepository.ReaderLease lease = created.openReader();
             if (lease == null) {
@@ -175,28 +177,32 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
     }
 
     private BufferRepository.RepresentationIdentity representationIdentity(
-            VodRequest request, @Nullable TaskCallScope callScope) {
+            VodRequest request, @Nullable TaskCallScope callScope, String dataSourceUri) {
         String sessionId = sessionIdentity(callScope);
+        boolean sameResource = request.sourceUri().toString().equals(dataSourceUri);
         // Header values may contain credentials. Only a digest enters Buffer identity;
         // raw values remain confined to the OkHttp request and are never logged or keyed.
         String scopedKey = scopedSourceIdentity(
-                request.cacheKey(), request.sourceUri().toString(), headerFingerprint(request.headers()));
+                request.cacheKey(), dataSourceUri, headerFingerprint(request.headers()));
         if (request.representationRevision() != null) {
             return BufferRepository.RepresentationIdentity.immutableRevision(
                     scopedKey, POLICY_VERSION);
         }
-        if (request.allowsPersistentCacheReuse()) {
+        // Validators belong to the exact resource URI. A manifest ETag must never
+        // authorize reuse of a different HLS/DASH segment URI.
+        if (sameResource && request.allowsPersistentCacheReuse()) {
             return BufferRepository.RepresentationIdentity.validatedStrongEtag(
                     scopedKey, POLICY_VERSION);
         }
-        if (request.freshnessPolicy() == VodRequest.FreshnessPolicy.WEAK_VALIDATOR
+        if (sameResource
+                && request.freshnessPolicy() == VodRequest.FreshnessPolicy.WEAK_VALIDATOR
                 && request.etag() != null) {
             return BufferRepository.RepresentationIdentity.sessionOnly(
                     BufferRepository.RepresentationIdentity.VersionKind.WEAK_ETAG,
                     sha256(scopedKey + "|weak-etag|" + request.etag()),
                     sessionId, POLICY_VERSION);
         }
-        if (request.lastModified() != null) {
+        if (sameResource && request.lastModified() != null) {
             return BufferRepository.RepresentationIdentity.sessionOnly(
                     BufferRepository.RepresentationIdentity.VersionKind.LAST_MODIFIED,
                     sha256(scopedKey + "|last-modified|" + request.lastModified()),
@@ -261,6 +267,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
         private final BufferStream stream;
         private final BufferStream.Writer writer;
         private final VodRequest vodRequest;
+        private final String dataSourceUri;
         private final long rangePosition;
         private final long requestedLength;
         private final CountDownLatch metadataReady = new CountDownLatch(1);
@@ -274,13 +281,14 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
         private int readerCount;
 
         SharedProducer(String logicalKey, BufferRepository.Key key, BufferStream stream,
-                       BufferStream.Writer writer, VodRequest request,
+                       BufferStream.Writer writer, VodRequest request, String dataSourceUri,
                        long rangePosition, long requestedLength) {
             this.logicalKey = logicalKey;
             this.key = key;
             this.stream = stream;
             this.writer = writer;
             this.vodRequest = request;
+            this.dataSourceUri = dataSourceUri;
             this.rangePosition = rangePosition;
             this.requestedLength = requestedLength;
         }
@@ -423,7 +431,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
         }
 
         private Request buildRequest() {
-            Request.Builder builder = new Request.Builder().url(vodRequest.sourceUri().toString()).get();
+            Request.Builder builder = new Request.Builder().url(dataSourceUri).get();
             for (Map.Entry<String, String> header : vodRequest.headers().entrySet()) {
                 builder.header(header.getKey(), header.getValue());
             }
@@ -540,7 +548,10 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
         @Override
         public Uri getUri() {
             Metadata value = metadata;
-            return Uri.parse(value == null ? request.sourceUri().toString() : value.finalUri);
+            DataSpec spec = openedSpec;
+            String fallbackUri = spec == null
+                    ? request.sourceUri().toString() : spec.uri.toString();
+            return Uri.parse(value == null ? fallbackUri : value.finalUri);
         }
 
         @Override
