@@ -399,7 +399,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                     throw new IOException("upstream returned a mismatched byte range");
                 }
                 long rangeLength = end - start + 1L;
-                return bodyLength >= 0L ? Math.min(bodyLength, rangeLength) : rangeLength;
+                return validatePartialContentLength(bodyLength, rangeLength);
             }
             if (bodyLength < 0L) return C.LENGTH_UNSET;
             if (bodyLength < rangePosition) {
@@ -540,6 +540,17 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             this.contentType = contentType;
             this.contentLength = contentLength;
         }
+    }
+
+    static long validatePartialContentLength(long bodyLength, long contentRangeLength)
+            throws IOException {
+        if (contentRangeLength < 0L) {
+            throw new IOException("invalid Content-Range interval length");
+        }
+        if (bodyLength >= 0L && bodyLength != contentRangeLength) {
+            throw new IOException("Content-Length does not match Content-Range interval");
+        }
+        return contentRangeLength;
     }
 
     private static long parseLong(String value) throws IOException {
