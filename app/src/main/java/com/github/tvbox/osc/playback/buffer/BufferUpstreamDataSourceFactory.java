@@ -22,6 +22,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Locale;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.HashMap;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -149,30 +151,46 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
     }
 
     private BufferRepository.RepresentationIdentity representationIdentity(VodRequest request) {
+        // Header values may contain credentials. Only a digest enters Buffer identity;
+        // raw values remain confined to the OkHttp request and are never logged or keyed.
+        String scopedKey = sha256(request.cacheKey() + "|headers|" + headerFingerprint(request.headers()));
         if (request.representationRevision() != null) {
             return BufferRepository.RepresentationIdentity.immutableRevision(
-                    request.cacheKey(), POLICY_VERSION);
+                    scopedKey, POLICY_VERSION);
         }
         if (request.allowsPersistentCacheReuse()) {
             return BufferRepository.RepresentationIdentity.validatedStrongEtag(
-                    request.cacheKey(), POLICY_VERSION);
+                    scopedKey, POLICY_VERSION);
         }
         if (request.freshnessPolicy() == VodRequest.FreshnessPolicy.WEAK_VALIDATOR
                 && request.etag() != null) {
             return BufferRepository.RepresentationIdentity.sessionOnly(
                     BufferRepository.RepresentationIdentity.VersionKind.WEAK_ETAG,
-                    sha256(request.cacheKey() + "|weak-etag|" + request.etag()),
+                    sha256(scopedKey + "|weak-etag|" + request.etag()),
                     sessionId, POLICY_VERSION);
         }
         if (request.lastModified() != null) {
             return BufferRepository.RepresentationIdentity.sessionOnly(
                     BufferRepository.RepresentationIdentity.VersionKind.LAST_MODIFIED,
-                    sha256(request.cacheKey() + "|last-modified|" + request.lastModified()),
+                    sha256(scopedKey + "|last-modified|" + request.lastModified()),
                     sessionId, POLICY_VERSION);
         }
         return BufferRepository.RepresentationIdentity.sessionOnly(
                 BufferRepository.RepresentationIdentity.VersionKind.UNVALIDATED,
-                request.cacheKey(), sessionId, POLICY_VERSION);
+                scopedKey, sessionId, POLICY_VERSION);
+    }
+
+    private static String headerFingerprint(Map<String, String> headers) {
+        TreeMap<String, String> ordered = new TreeMap<String, String>();
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            ordered.put(entry.getKey().toLowerCase(Locale.US), entry.getValue());
+        }
+        StringBuilder canonical = new StringBuilder();
+        for (Map.Entry<String, String> entry : ordered.entrySet()) {
+            canonical.append(entry.getKey().length()).append(':').append(entry.getKey())
+                    .append(entry.getValue().length()).append(':').append(entry.getValue());
+        }
+        return sha256(canonical.toString());
     }
 
     private void onProducerTerminal(String logicalKey, SharedProducer producer, boolean reusable) {
