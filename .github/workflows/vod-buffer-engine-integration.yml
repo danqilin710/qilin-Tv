@@ -8,12 +8,13 @@ on:
   push:
     branches:
       - integration/vod-buffer-engine-full-line-2026-12-22
+      - experiment/vod-adaptive-hls-dash-2026-12-22
 
 permissions:
   contents: read
 
 concurrency:
-  group: vod-buffer-engine-integration
+  group: vod-buffer-engine-integration-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
