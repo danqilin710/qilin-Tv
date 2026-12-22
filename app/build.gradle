@@ -162,12 +162,7 @@ android {
         dataBinding = true
     }
 
-    lint {
-        disable 'UnsafeOptInUsageError'
-    }
-}
-
-testOptions {
+    testOptions {
         unitTests.all {
             testLogging {
                 events "failed"
@@ -175,6 +170,12 @@ testOptions {
             }
         }
     }
+
+    lint {
+        disable 'UnsafeOptInUsageError'
+    }
+}
+
 
 dependencies {
     testImplementation 'junit:junit:4.13.2'
