@@ -44,6 +44,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Install Android SDK 34
         run: sdkmanager --install "platforms;android-34" "build-tools;34.0.0"
+      - name: Create local Android SDK configuration
+        run: printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
       - name: Make Gradle wrapper executable
         run: sed -i 's/\r$//' ./gradlew && chmod +x ./gradlew
       - name: Compile Engine and QilinTV ARM64 debug variant
