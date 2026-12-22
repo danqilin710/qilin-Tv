@@ -276,6 +276,5 @@ dependencies {
 }
 
 // Keep Android Conscrypt in the APK, but use host-native Conscrypt for JVM tests.
-configurations.testRuntimeClasspath {
-    exclude group: 'org.conscrypt', module: 'conscrypt-android'
-}
+configurations.testRuntimeClasspath.exclude(
+        group: 'org.conscrypt', module: 'conscrypt-android')
