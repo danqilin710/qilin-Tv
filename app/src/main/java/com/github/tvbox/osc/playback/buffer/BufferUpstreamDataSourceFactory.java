@@ -23,10 +23,12 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.HashMap;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -55,14 +57,15 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
     private final BufferStream.Limits limits;
     private final String sessionId = UUID.randomUUID().toString();
     private final ExecutorService producerExecutor =
-            Executors.newFixedThreadPool(2, r -> {
-                Thread thread = new Thread(r, "qilin-buffer-producer");
-                thread.setDaemon(true);
-                return thread;
-            });
+            new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
+                    new ArrayBlockingQueue<Runnable>(16), r -> {
+                        Thread thread = new Thread(r, "qilin-buffer-producer");
+                        thread.setDaemon(true);
+                        return thread;
+                    }, new ThreadPoolExecutor.AbortPolicy());
     private final Object producerLock = new Object();
     private final Map<String, SharedProducer> producers =
-            new ConcurrentHashMap<String, SharedProducer>();
+            new HashMap<String, SharedProducer>();
     private volatile boolean closed;
 
     public BufferUpstreamDataSourceFactory(
@@ -116,7 +119,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             if (existing != null) {
                 BufferRepository.ReaderLease lease = existing.openReader();
                 if (lease != null) return new ReaderBinding(existing, lease);
-                producers.remove(logicalKey, existing);
+                if (producers.get(logicalKey) == existing) producers.remove(logicalKey);
             }
 
             String generation = UUID.randomUUID().toString();

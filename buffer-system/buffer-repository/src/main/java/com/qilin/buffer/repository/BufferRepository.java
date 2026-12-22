@@ -69,7 +69,7 @@ public final class BufferRepository implements AutoCloseable {
                 if (versionKind != VersionKind.WEAK_ETAG
                         && versionKind != VersionKind.LAST_MODIFIED
                         && versionKind != VersionKind.UNVALIDATED) {
-                    throw new IllegalArgumentException("session-only identity requires a weak validator");
+                    throw new IllegalArgumentException("session-only identity requires a weak validator or an unvalidated representation");
                 }
             } else if (sessionId != null) {
                 throw new IllegalArgumentException("cross-session identity must not contain sessionId");
@@ -94,14 +94,14 @@ public final class BufferRepository implements AutoCloseable {
                     ReuseScope.CROSS_SESSION, null, policyVersion);
         }
 
-        /** Weak ETag and Last-Modified may identify data within one session, never across sessions. */
+        /** Weak validators and unvalidated representations may identify data within one session, never across sessions. */
         public static RepresentationIdentity sessionOnly(VersionKind kind,
                                                           String opaqueGenerationKey,
                                                           String sessionId,
                                                           String policyVersion) {
             if (kind != VersionKind.WEAK_ETAG && kind != VersionKind.LAST_MODIFIED
                     && kind != VersionKind.UNVALIDATED) {
-                throw new IllegalArgumentException("sessionOnly supports WEAK_ETAG or LAST_MODIFIED");
+                throw new IllegalArgumentException("sessionOnly supports WEAK_ETAG, LAST_MODIFIED or UNVALIDATED");
             }
             return new RepresentationIdentity(opaqueGenerationKey, kind, ReuseScope.SESSION_ONLY,
                     sessionId, policyVersion);
