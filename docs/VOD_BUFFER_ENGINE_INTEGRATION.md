@@ -38,6 +38,6 @@ The current producer registry deduplicates identical semantic requests with the 
 
 ## Current integration gate
 
-The host adapter remains in the Debug/test integration layer. The Release build integration is still disabled and `PlayFragment` routing is unchanged. This keeps the existing Doikki production path intact until the integrated Buffer/Engine chain passes compile, unit, and device runtime gates.
+`PlayFragment` now has an explicit Debug-only route through the host adapter. The Release build integration still returns `false`, so Release playback continues through the existing Doikki path. The Debug route currently accepts only classified progressive MP4; unsupported formats and rejected requests fall back to Doikki. This keeps production behavior unchanged until the integrated Buffer/Engine chain passes compile, unit, and device runtime gates.
 
 A source commit or successful compile is not proof of stable playback. Runtime validation must still cover progressive MP4 playback, seek/range behavior, prefetch-to-foreground handoff, cancellation with multiple readers, surface lifecycle, and asynchronous release.
