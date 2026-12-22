@@ -107,7 +107,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
         if (request == null || purpose == null) {
             throw new IllegalArgumentException("request/purpose must not be null");
         }
-        return new TaskScopedDataSource(
+        return new ScopedBufferDataSource(
                 new BufferDataSource(request, purpose, callScope), callScope);
     }
 
@@ -555,6 +555,56 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                         listener.onTransferEnd(this, openedSpec, false);
                     }
                 }
+            }
+        }
+    }
+
+    /** Adapter-local task scope bridge; Engine's wrapper is package-private. */
+    private static final class ScopedBufferDataSource implements DataSource {
+        private final DataSource delegate;
+        @Nullable private final TaskCallScope callScope;
+        private final AtomicBoolean closed = new AtomicBoolean(false);
+        private final Runnable cancellationListener = this::closeQuietly;
+
+        ScopedBufferDataSource(DataSource delegate, @Nullable TaskCallScope callScope) {
+            this.delegate = delegate;
+            this.callScope = callScope;
+            if (callScope != null) callScope.addCancellationListener(cancellationListener);
+        }
+
+        @Override public long open(DataSpec dataSpec) throws IOException {
+            ensureOpen();
+            return delegate.open(dataSpec);
+        }
+
+        @Override public int read(byte[] buffer, int offset, int length) throws IOException {
+            ensureOpen();
+            return delegate.read(buffer, offset, length);
+        }
+
+        @Override public Uri getUri() { return delegate.getUri(); }
+
+        @Override public Map<String, List<String>> getResponseHeaders() {
+            return delegate.getResponseHeaders();
+        }
+
+        @Override public void addTransferListener(TransferListener listener) {
+            delegate.addTransferListener(listener);
+        }
+
+        @Override public void close() throws IOException {
+            if (!closed.compareAndSet(false, true)) return;
+            if (callScope != null) callScope.removeCancellationListener(cancellationListener);
+            delegate.close();
+        }
+
+        private void ensureOpen() throws IOException {
+            if (closed.get()) throw new IOException("task-scoped buffer DataSource is closed");
+        }
+
+        private void closeQuietly() {
+            try { close(); } catch (IOException ignored) {
+                // Cancellation is best-effort; the owning task observes its cancellation state.
             }
         }
     }
