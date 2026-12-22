@@ -62,3 +62,10 @@ jobs:
           :app:compileArm64GenericNormalReleaseJavaWithJavac
           --no-daemon
           --console=plain
+      - name: Upload QilinTV ARM64 Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: qilintv-arm64-generic-normal-debug
+          path: app/build/outputs/apk/arm64/generic/normal/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
