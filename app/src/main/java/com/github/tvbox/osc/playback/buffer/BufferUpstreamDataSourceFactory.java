@@ -397,12 +397,13 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
         private final VodRequest request;
         private final Purpose purpose;
         private final List<TransferListener> listeners = new ArrayList<TransferListener>();
-        @Nullable private ReaderBinding binding;
+        @Nullable private volatile ReaderBinding binding;
         @Nullable private Metadata metadata;
         @Nullable private DataSpec openedSpec;
         private long remaining = C.LENGTH_UNSET;
         private boolean opened;
-        private boolean closedSource;
+        private volatile boolean transferStarted;
+        private volatile boolean closedSource;
 
         BufferDataSource(VodRequest request, Purpose purpose) {
             this.request = request;
@@ -417,31 +418,35 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             for (TransferListener listener : listeners) {
                 listener.onTransferInitializing(this, dataSpec, false);
             }
-            binding = acquireReader(request, purpose, dataSpec);
+            ReaderBinding acquired = acquireReader(request, purpose, dataSpec);
+            binding = acquired;
             try {
-                metadata = binding.producer.awaitMetadata();
+                metadata = acquired.producer.awaitMetadata();
+                if (closedSource) throw new IOException("DataSource closed while opening");
                 remaining = metadata.contentLength;
                 for (TransferListener listener : listeners) {
                     listener.onTransferStart(this, dataSpec, false);
                 }
+                transferStarted = true;
                 return remaining;
             } catch (IOException failure) {
-                binding.producer.releaseReader(binding.lease);
-                binding = null;
+                if (binding == acquired) binding = null;
+                acquired.release();
                 throw failure;
             }
         }
 
         @Override
         public int read(byte[] buffer, int offset, int length) throws IOException {
-            if (!opened || closedSource || binding == null) {
+            ReaderBinding active = binding;
+            if (!opened || closedSource || active == null) {
                 throw new IOException("DataSource is not open");
             }
             if (length == 0) return 0;
             if (remaining == 0L) return -1;
             int wanted = remaining == C.LENGTH_UNSET
                     ? length : (int) Math.min((long) length, remaining);
-            int count = binding.lease.read(buffer, offset, wanted);
+            int count = active.lease.read(buffer, offset, wanted);
             if (count > 0) {
                 if (remaining != C.LENGTH_UNSET) remaining -= count;
                 for (TransferListener listener : listeners) {
@@ -475,9 +480,12 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             ReaderBinding active = binding;
             binding = null;
             if (active != null) {
-                active.producer.releaseReader(active.lease);
-                for (TransferListener listener : listeners) {
-                    listener.onTransferEnd(this, openedSpec, false);
+                active.release();
+                if (transferStarted) {
+                    transferStarted = false;
+                    for (TransferListener listener : listeners) {
+                        listener.onTransferEnd(this, openedSpec, false);
+                    }
                 }
             }
         }
@@ -486,9 +494,13 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
     private static final class ReaderBinding {
         final SharedProducer producer;
         final BufferRepository.ReaderLease lease;
+        private final AtomicBoolean released = new AtomicBoolean(false);
         ReaderBinding(SharedProducer producer, BufferRepository.ReaderLease lease) {
             this.producer = producer;
             this.lease = lease;
+        }
+        void release() {
+            if (released.compareAndSet(false, true)) producer.releaseReader(lease);
         }
     }
 
