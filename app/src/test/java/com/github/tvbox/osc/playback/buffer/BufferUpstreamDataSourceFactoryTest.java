@@ -8,6 +8,11 @@ import org.junit.Test;
 import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
@@ -198,6 +203,46 @@ public class BufferUpstreamDataSourceFactoryTest {
             // Expected: inconsistent HTTP 206 metadata must not be accepted.
         }
     }
+    @Test
+    public void cancelledQueuedProducerCanBeRemovedWithoutWaitingForWorker() throws Exception {
+        final ThreadPoolExecutor executor = new ThreadPoolExecutor(
+                1, 1, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<Runnable>(2));
+        final CountDownLatch workerStarted = new CountDownLatch(1);
+        final CountDownLatch releaseWorker = new CountDownLatch(1);
+        final AtomicBoolean queuedTaskRan = new AtomicBoolean(false);
+        Runnable blocker = new Runnable() {
+            @Override public void run() {
+                workerStarted.countDown();
+                try {
+                    releaseWorker.await();
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
+        Runnable cancelledProducer = new Runnable() {
+            @Override public void run() { queuedTaskRan.set(true); }
+        };
+        try {
+            executor.execute(blocker);
+            org.junit.Assert.assertTrue(workerStarted.await(2, TimeUnit.SECONDS));
+            executor.execute(cancelledProducer);
+            org.junit.Assert.assertEquals(1, executor.getQueue().size());
+
+            org.junit.Assert.assertTrue(BufferUpstreamDataSourceFactory
+                    .removeQueuedProducer(executor, cancelledProducer));
+            org.junit.Assert.assertEquals(0, executor.getQueue().size());
+            releaseWorker.countDown();
+            executor.shutdown();
+            org.junit.Assert.assertTrue(executor.awaitTermination(2, TimeUnit.SECONDS));
+            org.junit.Assert.assertFalse(queuedTaskRan.get());
+        } finally {
+            releaseWorker.countDown();
+            executor.shutdownNow();
+        }
+    }
+
     @Test
     public void closeIsIdempotentAndRejectsNewDataSources() {
         BufferUpstreamDataSourceFactory factory = new BufferUpstreamDataSourceFactory(
