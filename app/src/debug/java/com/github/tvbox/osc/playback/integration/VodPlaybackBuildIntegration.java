@@ -84,6 +84,10 @@ public final class VodPlaybackBuildIntegration {
         }
 
         if (coordinator != null && control != null) {
+            // PlayFragment may release the legacy Doikki view between episodes.
+            // Reassert Media3 ownership before every item so the blank legacy
+            // render target cannot cover the active engine TextureView.
+            videoView.hideLegacyRenderViewForEngine();
             videoView.pauseDanmakuForEngine();
         }
         if (eventAdapter != null) eventAdapter.onNewItem();
