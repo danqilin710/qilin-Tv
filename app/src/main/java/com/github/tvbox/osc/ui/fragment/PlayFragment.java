@@ -1884,7 +1884,13 @@ public class PlayFragment extends BaseLazyFragment {
 
         stopParse();
         initParseLoadFound();
-        if (mVideoView != null) mVideoView.release();
+        // The Debug Media3 integration deliberately keeps the paused Doikki player and
+        // its hidden render target alive for fallback. Releasing MyVideoView here would
+        // restore the legacy render layer and release danmaku while the Engine session
+        // is being reused for the next episode.
+        if (mVideoView != null && !vodPlaybackIntegration.isEngineActive()) {
+            mVideoView.release();
+        }
         subtitleCacheKey = mVodInfo.sourceKey + "-" + mVodInfo.id + "-" + mVodInfo.playFlag + "-" + mVodInfo.getplayIndex() + "-" + vs.name + "-subt";
         progressKey = mVodInfo.sourceKey + mVodInfo.id + mVodInfo.playFlag + mVodInfo.getplayIndex();
         //重新播放清除现有进度
