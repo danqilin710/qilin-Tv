@@ -1087,7 +1087,7 @@ public class SourceViewModel extends ViewModel {
             }
         });
     }
-    private void publishPlayResult(long requestSerial, @Nullable JSONObject result) {
+    private void publishPlayResult(long requestSerial, JSONObject result) {
         // Recheck on the main thread: postValue() can queue a stale result just before
         // a newer request increments the serial, then deliver it afterwards.
         mainHandler.post(() -> {
