@@ -894,13 +894,6 @@ public class PlayFragment extends BaseLazyFragment {
                 stopParse();
                 if (mVideoView != null) {
                     if (finalUrl != null) {
-                        // Every resolved media URL, including split-MP4 segments and engine fallback,
-                        // starts a fresh first-frame/watchdog interval instead of inheriting prior-item state.
-                        firstFrameRecorded = false;
-                        playRequestAt = SystemClock.elapsedRealtime();
-                        mHandler.removeMessages(MSG_START_WATCHDOG);
-                        mHandler.removeMessages(MSG_BLACK_SCREEN_CHECK);
-                        mHandler.removeMessages(MSG_STABLE_PLAY);
                         String url = finalUrl;
                         videoURL = url;
                         if (!url.equals(currentPlayUrl)) {
@@ -1544,9 +1537,11 @@ public class PlayFragment extends BaseLazyFragment {
         // The engine route bypasses the legacy pre-start hideTip() call.
         // Dismiss the parse/loading overlay when the first video frame is rendered.
         hideTip();
+        // Always satisfy this media start's watchdog, even when this is a later split segment
+        // whose one-shot quality/first-frame bookkeeping was already recorded for the episode.
+        mHandler.removeMessages(MSG_START_WATCHDOG);
         if (firstFrameRecorded || mVodInfo == null) return;
         firstFrameRecorded = true;
-        mHandler.removeMessages(MSG_START_WATCHDOG);
         long cost = SystemClock.elapsedRealtime() - playRequestAt;
         if (playerStartAt > 0) PlaybackPerfLog.log("player_start_to_first_frame", playerStartAt, "");
         if (playRequestAt > 0) PlaybackPerfLog.log("play_request_to_first_frame", playRequestAt, "");
