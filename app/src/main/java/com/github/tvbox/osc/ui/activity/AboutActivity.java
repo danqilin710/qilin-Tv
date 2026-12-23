@@ -1,7 +1,12 @@
 package com.github.tvbox.osc.ui.activity;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.view.View;
+import android.widget.ScrollView;
 import android.widget.TextView;
+import android.app.AlertDialog;
 
 import com.github.tvbox.osc.BuildConfig;
 import com.github.tvbox.osc.R;
@@ -10,6 +15,7 @@ import com.github.tvbox.osc.commercial.MonetizationManager;
 import com.github.tvbox.osc.ui.dialog.TipDialog;
 import com.github.tvbox.osc.ui.tv.Motion;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
+import com.github.tvbox.osc.util.PlaybackDiagnostics;
 
 /**
  * 关于页：应用名、版本和 about_content（简介、内容声明、隐私、开源说明）。
@@ -33,6 +39,7 @@ public class AboutActivity extends BaseActivity {
 
         View disclaimerBtn = findViewById(R.id.aboutDisclaimer);
         View updateBtn = findViewById(R.id.aboutUpdate);
+        View diagnosticsBtn = findViewById(R.id.aboutDiagnostics);
         TextView analytics = findViewById(R.id.aboutAnalytics);
         View.OnFocusChangeListener buttonFocus = (v, hasFocus) -> {
             if (hasFocus) Motion.focusButton(v);
@@ -40,6 +47,7 @@ public class AboutActivity extends BaseActivity {
         };
         disclaimerBtn.setOnFocusChangeListener(buttonFocus);
         updateBtn.setOnFocusChangeListener(buttonFocus);
+        diagnosticsBtn.setOnFocusChangeListener(buttonFocus);
         analytics.setOnFocusChangeListener(buttonFocus);
 
         disclaimerBtn.setOnClickListener(v -> {
@@ -50,6 +58,32 @@ public class AboutActivity extends BaseActivity {
         updateBtn.setOnClickListener(v -> {
             FastClickCheckUtil.check(v);
             com.github.tvbox.osc.update.UpdateManager.checkManually(this);
+        });
+
+        diagnosticsBtn.setOnClickListener(v -> {
+            FastClickCheckUtil.check(v);
+            String diagnosticText = PlaybackDiagnostics.readRecent(this, 16000);
+            TextView content = new TextView(this);
+            content.setText(diagnosticText);
+            content.setTextIsSelectable(true);
+            content.setTextSize(12);
+            int padding = (int) (16 * getResources().getDisplayMetrics().density);
+            content.setPadding(padding, padding, padding, padding);
+            ScrollView scroll = new ScrollView(this);
+            scroll.setFillViewport(true);
+            scroll.addView(content);
+            AlertDialog dialog = new AlertDialog.Builder(this)
+                    .setTitle("最近播放诊断（仅保存在本机）")
+                    .setView(scroll)
+                    .setPositiveButton("复制诊断", (d, which) -> {
+                        ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                        if (clipboard != null) {
+                            clipboard.setPrimaryClip(ClipData.newPlainText("QilinTV playback diagnostics", diagnosticText));
+                        }
+                    })
+                    .setNegativeButton("关闭", null)
+                    .create();
+            dialog.show();
         });
 
         updateAnalyticsText(analytics);
