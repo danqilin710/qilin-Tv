@@ -1534,6 +1534,9 @@ public class PlayFragment extends BaseLazyFragment {
     private boolean firstFrameRecorded = false;
 
     private void onFirstFrame() {
+        // The engine route bypasses the legacy pre-start hideTip() call.
+        // Dismiss the parse/loading overlay when the first video frame is rendered.
+        hideTip();
         if (firstFrameRecorded || mVodInfo == null) return;
         firstFrameRecorded = true;
         mHandler.removeMessages(MSG_START_WATCHDOG);
