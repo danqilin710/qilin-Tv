@@ -26,7 +26,7 @@ public class DebugVodPlaybackRouteFactoryTest {
 
         String[] rejected = {
                 "https://cdn.example/segment.ts",
-                "https://cdn.example/movie.mkv",
+                "https://cdn.example/segment.m4s",
                 "https://cdn.example/unknown?id=1"
         };
         for (String uri : rejected) {
