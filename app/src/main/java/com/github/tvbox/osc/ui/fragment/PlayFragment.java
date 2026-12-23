@@ -894,6 +894,13 @@ public class PlayFragment extends BaseLazyFragment {
                 stopParse();
                 if (mVideoView != null) {
                     if (finalUrl != null) {
+                        // Every resolved media URL, including split-MP4 segments and engine fallback,
+                        // starts a fresh first-frame/watchdog interval instead of inheriting prior-item state.
+                        firstFrameRecorded = false;
+                        playRequestAt = SystemClock.elapsedRealtime();
+                        mHandler.removeMessages(MSG_START_WATCHDOG);
+                        mHandler.removeMessages(MSG_BLACK_SCREEN_CHECK);
+                        mHandler.removeMessages(MSG_STABLE_PLAY);
                         String url = finalUrl;
                         videoURL = url;
                         if (!url.equals(currentPlayUrl)) {
