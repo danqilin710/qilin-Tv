@@ -1032,11 +1032,12 @@ public class SourceViewModel extends ViewModel {
         final Object requestTag = new Object();
         Object previousTag = activePlayRequestTag;
         activePlayRequestTag = requestTag;
-        if (previousTag != null) OkGo.getInstance().cancelTag(previousTag);
         ExecutorService previousExecutor = threadPoolGetPlay;
+        if (previousExecutor != null) previousExecutor.shutdownNow();
+        // Stop the old worker first, then cancel any OkGo Call it had already created.
+        if (previousTag != null) OkGo.getInstance().cancelTag(previousTag);
         final ExecutorService requestExecutor = Executors.newFixedThreadPool(2);
         threadPoolGetPlay = requestExecutor;
-        if (previousExecutor != null) previousExecutor.shutdownNow();
 
         Callable<JSONObject> callable = () -> {
             if (Thread.currentThread().isInterrupted()
