@@ -220,11 +220,32 @@ public class HomeActivity extends BaseActivity {
         sortAdapter.registerAdapterDataObserver(new RecyclerView.AdapterDataObserver() {
             @Override
             public void onChanged() {
+                // Adapter refreshes can arrive after the user has entered a movie/series page.
+                // Never steal focus from the content area; only restore the category rail when
+                // it already owned focus (or the window has no focused view yet).
+                final View focusBeforeRefresh = getCurrentFocus();
+                final boolean restoreCategoryFocus = mGridView.hasFocus()
+                        || (focusBeforeRefresh != null && isDescendant(mGridView, focusBeforeRefresh))
+                        || focusBeforeRefresh == null;
+                if (!restoreCategoryFocus) {
+                    return;
+                }
                 mGridView.post(() -> {
-                    View firstChild = Objects.requireNonNull(mGridView.getLayoutManager()).findViewByPosition(0);
-                    if (firstChild != null) {
-                        mGridView.setSelectedPosition(0);
-                        firstChild.requestFocus();
+                    if (isFinishing() || sortAdapter == null || sortAdapter.getItemCount() == 0) {
+                        return;
+                    }
+                    int targetPosition = sortFocused >= 0 && sortFocused < sortAdapter.getItemCount()
+                            ? sortFocused
+                            : Math.max(0, Math.min(currentSelected, sortAdapter.getItemCount() - 1));
+                    mGridView.setSelectedPosition(targetPosition);
+                    mGridView.setSelection(targetPosition);
+                    RecyclerView.LayoutManager layoutManager = mGridView.getLayoutManager();
+                    View target = layoutManager == null ? null
+                            : layoutManager.findViewByPosition(targetPosition);
+                    if (target != null && target.isShown() && target.isFocusable()) {
+                        target.requestFocus();
+                    } else {
+                        mGridView.requestFocus();
                     }
                 });
             }
@@ -726,6 +747,10 @@ public class HomeActivity extends BaseActivity {
     }
 
     private void initViewPager(AbsSortXml absXml) {
+        // Source-specific categories may arrive asynchronously after the user has started browsing.
+        // Rebuilding ViewPager invalidates the old fragment's focused View, so restore the logical
+        // entry point on the replacement page instead of leaving DPAD navigation without a target.
+        final boolean restoreContentFocus = isDescendant(mViewPager, getCurrentFocus());
         setPosterBrowseMode(false);
         if (sortAdapter.getData().size() > 0) {
             fragments.clear();
@@ -757,6 +782,13 @@ public class HomeActivity extends BaseActivity {
             mViewPager.setAdapter(pageAdapter);
             mViewPager.setCurrentItem(currentSelected, false);
             sortAdapter.setActivePosition(mGridView, currentSelected);
+            if (restoreContentFocus) {
+                mViewPager.post(() -> {
+                    if (!isFinishing() && currentSelected >= 0 && currentSelected < fragments.size()) {
+                        focusContent();
+                    }
+                });
+            }
         }
     }
 
