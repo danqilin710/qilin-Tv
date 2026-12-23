@@ -68,6 +68,17 @@ public class PlayActivity extends BaseActivity {
     }
 
     @Override
+    public void finishAfterTransition() {
+        StackTraceElement[] trace = new Throwable().getStackTrace();
+        String caller = trace.length > 1
+                ? trace[1].getClassName() + "#" + trace[1].getMethodName() + ":" + trace[1].getLineNumber()
+                : "unknown";
+        Log.w("QilinPlayLifecycle", "PlayActivity.finishAfterTransition requested caller=" + caller);
+        PlaybackDiagnostics.record(this, "activity_finish_after_transition", "caller=" + caller);
+        super.finishAfterTransition();
+    }
+
+    @Override
     public void finish() {
         StackTraceElement[] trace = new Throwable().getStackTrace();
         String caller = trace.length > 1
