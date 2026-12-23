@@ -25,6 +25,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Locale;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.WeakHashMap;
 import java.util.Iterator;
@@ -235,20 +236,14 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
     }
 
     static String headerFingerprint(Map<String, String> headers) {
-        // HTTP field names are case-insensitive, but distinct values must never
-        // be collapsed when callers supply duplicate names with different casing.
-        List<Map.Entry<String, String>> ordered = new ArrayList<Map.Entry<String, String>>();
+        // OkHttp Request.Builder.header() replaces an existing field of the same
+        // case-insensitive name. Mirror that last-value-wins behavior exactly.
+        TreeMap<String, String> effective = new TreeMap<String, String>();
         for (Map.Entry<String, String> entry : headers.entrySet()) {
-            ordered.add(new java.util.AbstractMap.SimpleImmutableEntry<String, String>(
-                    entry.getKey().toLowerCase(Locale.US), entry.getValue()));
+            effective.put(entry.getKey().toLowerCase(Locale.US), entry.getValue());
         }
-        Collections.sort(ordered, (left, right) -> {
-            int nameOrder = left.getKey().compareTo(right.getKey());
-            return nameOrder != 0 ? nameOrder : left.getValue().compareTo(right.getValue());
-        });
         StringBuilder canonical = new StringBuilder();
-        canonical.append(ordered.size()).append(':');
-        for (Map.Entry<String, String> entry : ordered) {
+        for (Map.Entry<String, String> entry : effective.entrySet()) {
             canonical.append(entry.getKey().length()).append(':').append(entry.getKey())
                     .append(entry.getValue().length()).append(':').append(entry.getValue());
         }
