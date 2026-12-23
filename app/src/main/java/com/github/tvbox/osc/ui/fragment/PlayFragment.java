@@ -298,6 +298,15 @@ public class PlayFragment extends BaseLazyFragment {
         mPlayLoadTip = findViewById(R.id.play_load_tip);
         mPlayLoading = findViewById(R.id.play_loading);
         mPlayLoadErr = findViewById(R.id.play_load_error);
+        mPlayLoadErr.setFocusable(true);
+        mPlayLoadErr.setClickable(true);
+        mPlayLoadErr.setContentDescription("重试获取播放地址");
+        mPlayLoadErr.setOnClickListener(v -> {
+            if (mVodInfo == null || !isAdded()) return;
+            autoRetryCount = 0;
+            episodeSwitchPending = false;
+            play(false);
+        });
         mController = new VodController(requireContext());
         mController.setCanChangePosition(true);
         mController.setEnableInNormal(true);
@@ -709,6 +718,7 @@ public class PlayFragment extends BaseLazyFragment {
                 mPlayLoadTip.setVisibility(View.VISIBLE);
                 mPlayLoading.setVisibility(loading ? View.VISIBLE : View.GONE);
                 mPlayLoadErr.setVisibility(err ? View.VISIBLE : View.GONE);
+                if (err) mPlayLoadErr.requestFocus();
             }
         });
     }
