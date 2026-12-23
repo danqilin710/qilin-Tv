@@ -52,13 +52,13 @@ jobs:
         run: printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
       - name: Make Gradle wrapper executable
         run: sed -i 's/\r$//' ./gradlew && chmod +x ./gradlew
+      # Package first so a transient Robolectric/Maven outage cannot hide a
+      # successfully built Debug APK. Unit tests remain mandatory and run below.
       - name: Compile and package QilinTV ARM64 Debug and Release variants
         run: >
           ./gradlew
           :qilin-playback-engine:assembleDebug
-          :qilin-playback-engine:testDebugUnitTest
           :app:compileArm64GenericNormalDebugJavaWithJavac
-          :app:testArm64GenericNormalDebugUnitTest
           :app:assembleArm64GenericNormalDebug
           :app:compileArm64GenericNormalReleaseJavaWithJavac
           :app:assembleArm64GenericNormalRelease
@@ -72,3 +72,10 @@ jobs:
           path: app/build/outputs/apk/arm64GenericNormal/debug/*.apk
           if-no-files-found: error
           retention-days: 14
+      - name: Run Engine and QilinTV unit tests
+        run: >
+          ./gradlew
+          :qilin-playback-engine:testDebugUnitTest
+          :app:testArm64GenericNormalDebugUnitTest
+          --no-daemon
+          --console=plain
