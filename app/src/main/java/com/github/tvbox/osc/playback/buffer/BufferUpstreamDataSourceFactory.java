@@ -281,6 +281,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
         private final String dataSourceUri;
         private final long rangePosition;
         private final long requestedLength;
+        private final long submittedAtElapsedMs = SystemClock.elapsedRealtime();
         private final CountDownLatch metadataReady = new CountDownLatch(1);
         private final AtomicBoolean terminalNotified = new AtomicBoolean();
 
@@ -386,6 +387,14 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
         void run() {
             Response response = null;
             boolean completed = false;
+            long queueWaitMs = SystemClock.elapsedRealtime() - submittedAtElapsedMs;
+            if (BuildConfig.DEBUG && queueWaitMs >= SLOW_IO_THRESHOLD_MS) {
+                ThreadPoolExecutor executor = (ThreadPoolExecutor) producerExecutor;
+                Log.i(TAG, "BUFFER_IO stage=PRODUCER_QUEUE_WAIT wait_ms=" + queueWaitMs
+                        + " active_workers=" + executor.getActiveCount()
+                        + " queued_tasks=" + executor.getQueue().size()
+                        + " uri_fp=" + sha256(dataSourceUri));
+            }
             try {
                 if (cancelled) throw new IOException("buffer producer cancelled before start");
                 Request upstreamRequest = buildRequest();
