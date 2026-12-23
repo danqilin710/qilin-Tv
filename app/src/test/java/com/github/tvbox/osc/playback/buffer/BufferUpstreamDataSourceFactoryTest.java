@@ -161,6 +161,23 @@ public class BufferUpstreamDataSourceFactoryTest {
 
 
 
+    @Test
+    public void headerFingerprintPreservesCaseInsensitiveDuplicateNames() {
+        Map<String, String> first = new LinkedHashMap<String, String>();
+        first.put("Authorization", "Bearer alpha");
+        first.put("authorization", "Bearer beta");
+        Map<String, String> reversed = new LinkedHashMap<String, String>();
+        reversed.put("authorization", "Bearer beta");
+        reversed.put("Authorization", "Bearer alpha");
+        Map<String, String> single = new LinkedHashMap<String, String>();
+        single.put("Authorization", "Bearer alpha");
+
+        assertEquals(BufferUpstreamDataSourceFactory.headerFingerprint(first),
+                BufferUpstreamDataSourceFactory.headerFingerprint(reversed));
+        assertNotEquals(BufferUpstreamDataSourceFactory.headerFingerprint(first),
+                BufferUpstreamDataSourceFactory.headerFingerprint(single));
+    }
+
     private static void assertInvalidRange(String value, long position, long length)
             throws Exception {
         try {
