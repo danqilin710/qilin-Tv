@@ -9,6 +9,7 @@ import android.content.IntentFilter;
 import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.util.Rational;
+import android.util.Log;
 import android.view.KeyEvent;
 
 import androidx.annotation.RequiresApi;
@@ -63,6 +64,12 @@ public class PlayActivity extends BaseActivity {
     /** Fragment 初始化完成（控制器已创建）后才转发按键，避免启动瞬间按键导致空指针 */
     private VodController controller() {
         return playFragment == null ? null : playFragment.getVodController();
+    }
+
+    @Override
+    public void finish() {
+        Log.w("QilinPlayLifecycle", "PlayActivity.finish requested", new Throwable("finish caller"));
+        super.finish();
     }
 
     @Override
@@ -197,6 +204,7 @@ public class PlayActivity extends BaseActivity {
 
     @Override
     protected void onDestroy() {
+        Log.i("QilinPlayLifecycle", "PlayActivity.onDestroy finishing=" + isFinishing() + " changingConfig=" + isChangingConfigurations());
         unregisterPipReceiver();
         super.onDestroy();
     }
