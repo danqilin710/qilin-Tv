@@ -5,11 +5,12 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
-/** Conservative format admission for progressive MP4, HLS VOD and DASH VOD URLs. */
+/** Conservative format admission for progressive VOD containers, HLS VOD and DASH VOD. */
 public final class VodPlaybackClassifier {
-    public enum Format { MP4, HLS, DASH }
+    public enum Format { MP4, PROGRESSIVE, HLS, DASH }
     public enum Reason {
-        ACCEPTED_MP4, ACCEPTED_HLS_PATH, ACCEPTED_HLS_QUERY, ACCEPTED_HLS_CONTENT_TYPE,
+        ACCEPTED_MP4, ACCEPTED_PROGRESSIVE_PATH, ACCEPTED_PROGRESSIVE_CONTENT_TYPE,
+        ACCEPTED_HLS_PATH, ACCEPTED_HLS_QUERY, ACCEPTED_HLS_CONTENT_TYPE,
         ACCEPTED_DASH_PATH, ACCEPTED_DASH_QUERY, ACCEPTED_DASH_CONTENT_TYPE,
         REJECTED_EMPTY_URI, REJECTED_INVALID_URI, REJECTED_NON_HTTP_SCHEME,
         REJECTED_MISSING_HOST, REJECTED_CONFLICTING_EVIDENCE, REJECTED_UNCONFIRMED
@@ -46,7 +47,13 @@ public final class VodPlaybackClassifier {
         boolean mp4Path = path.endsWith(".mp4");
         boolean hlsPath = path.endsWith(".m3u8");
         boolean dashPath = path.endsWith(".mpd");
-        if (!mp4Path && !hlsPath && !dashPath && hasKnownSegmentExtension(path)) {
+        boolean progressivePath = isSupportedProgressivePath(path);
+        boolean transportStreamPath = path.endsWith(".ts");
+
+        // Fragmented/adaptive segments and Smooth Streaming manifests are not standalone
+        // progressive VOD entry points. A .ts entry needs an explicit transport-stream MIME
+        // because the same suffix is routinely used by HLS segments.
+        if (path.endsWith(".m4s") || path.endsWith(".ism") || path.endsWith(".isml")) {
             return rejected(Reason.REJECTED_CONFLICTING_EVIDENCE);
         }
 
@@ -57,6 +64,7 @@ public final class VodPlaybackClassifier {
                 || "application/x-mpegurl".equals(mime)
                 || "audio/mpegurl".equals(mime) || "audio/x-mpegurl".equals(mime);
         boolean dashMime = "application/dash+xml".equals(mime);
+        boolean progressiveMime = isSupportedProgressiveMime(mime);
         boolean genericMime = mime.isEmpty() || "application/octet-stream".equals(mime)
                 || "binary/octet-stream".equals(mime);
 
@@ -65,11 +73,19 @@ public final class VodPlaybackClassifier {
         boolean mp4Query = query == QueryFormat.MP4;
         boolean hlsQuery = query == QueryFormat.HLS;
         boolean dashQuery = query == QueryFormat.DASH;
+
+        if (transportStreamPath && !("video/mp2t".equals(mime)
+                || "video/mpeg".equals(mime))) {
+            return rejected(Reason.REJECTED_CONFLICTING_EVIDENCE);
+        }
+
         int positiveFormats = (mp4Path || mp4Mime || mp4Query ? 1 : 0)
                 + (hlsPath || hlsMime || hlsQuery ? 1 : 0)
-                + (dashPath || dashMime || dashQuery ? 1 : 0);
+                + (dashPath || dashMime || dashQuery ? 1 : 0)
+                + (progressivePath || progressiveMime ? 1 : 0)
+                + (transportStreamPath ? 1 : 0);
         if (positiveFormats > 1) return rejected(Reason.REJECTED_CONFLICTING_EVIDENCE);
-        if (!genericMime && !mp4Mime && !hlsMime && !dashMime) {
+        if (!genericMime && !mp4Mime && !hlsMime && !dashMime && !progressiveMime) {
             return rejected(Reason.REJECTED_CONFLICTING_EVIDENCE);
         }
 
@@ -87,14 +103,25 @@ public final class VodPlaybackClassifier {
             return accepted(Format.DASH, dashPath ? Reason.ACCEPTED_DASH_PATH
                     : dashQuery ? Reason.ACCEPTED_DASH_QUERY : Reason.ACCEPTED_DASH_CONTENT_TYPE);
         }
+        if (progressivePath || progressiveMime || transportStreamPath) {
+            return accepted(Format.PROGRESSIVE, progressivePath
+                    ? Reason.ACCEPTED_PROGRESSIVE_PATH : Reason.ACCEPTED_PROGRESSIVE_CONTENT_TYPE);
+        }
         return rejected(Reason.REJECTED_UNCONFIRMED);
     }
 
-    private static boolean hasKnownSegmentExtension(String path) {
-        return path.endsWith(".ts") || path.endsWith(".m4s") || path.endsWith(".mkv")
-                || path.endsWith(".flv") || path.endsWith(".avi") || path.endsWith(".mov")
-                || path.endsWith(".webm") || path.endsWith(".mpg") || path.endsWith(".mpeg")
-                || path.endsWith(".wmv") || path.endsWith(".ism") || path.endsWith(".isml");
+    private static boolean isSupportedProgressivePath(String path) {
+        return path.endsWith(".mkv") || path.endsWith(".webm")
+                || path.endsWith(".mpg") || path.endsWith(".mpeg")
+                || path.endsWith(".flv");
+    }
+
+    private static boolean isSupportedProgressiveMime(String mime) {
+        return "video/x-matroska".equals(mime)
+                || "video/webm".equals(mime)
+                || "video/mp2t".equals(mime)
+                || "video/mpeg".equals(mime)
+                || "video/x-flv".equals(mime);
     }
 
     private static QueryFormat readQueryFormat(String rawQuery) {
