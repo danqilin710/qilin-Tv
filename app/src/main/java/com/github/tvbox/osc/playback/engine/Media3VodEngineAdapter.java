@@ -95,7 +95,8 @@ public final class Media3VodEngineAdapter implements PlaybackEngine {
                 bufferUpstreamFactory,
                 new DefaultExtractorsFactory(),
                 mediaItem -> createEngineRequest(mediaItem),
-                () -> adaptiveCallScope);
+                () -> adaptiveCallScope,
+                httpClient);
 
         player = new ExoPlayer.Builder(appContext)
                 .setMediaSourceFactory(sourceFactory)
