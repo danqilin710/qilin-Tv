@@ -56,23 +56,50 @@ public final class PlaybackDiagnostics {
 
     public static String readRecent(Context context, int maxChars) {
         if (context == null) return "诊断记录不可用";
-        synchronized (LOCK) {
-            File file = new File(new File(context.getApplicationContext().getFilesDir(), DIR_NAME), FILE_NAME);
-            if (!file.isFile()) return "暂无播放诊断记录";
-            StringBuilder result = new StringBuilder();
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                    new FileInputStream(file), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    result.append(line).append('\n');
-                }
-            } catch (Throwable ignored) {
-                return "读取播放诊断记录失败";
+        StringBuilder result = new StringBuilder();
+        File filesDir = context.getApplicationContext().getFilesDir();
+        File playbackFile = new File(new File(filesDir, DIR_NAME), FILE_NAME);
+        appendFile(result, "播放事件记录", playbackFile, 12000);
+
+        File crashDir = new File(filesDir, "crash");
+        File[] crashFiles = crashDir.listFiles((dir, name) ->
+                name.startsWith("crash_") && name.endsWith(".log"));
+        if (crashFiles != null && crashFiles.length > 0) {
+            java.util.Arrays.sort(crashFiles, (a, b) ->
+                    Long.compare(b.lastModified(), a.lastModified()));
+            result.append("\\n========== 最近崩溃堆栈（本机） ==========\\n");
+            int count = Math.min(3, crashFiles.length);
+            for (int i = 0; i < count; i++) {
+                appendFile(result, crashFiles[i].getName(), crashFiles[i], 9000);
             }
-            if (result.length() > maxChars) {
-                return "（仅显示最近内容）\n" + result.substring(result.length() - maxChars);
+        } else {
+            result.append("\\n暂无完整崩溃堆栈文件。\\n");
+        }
+
+        if (result.length() == 0) return "暂无播放诊断记录";
+        if (result.length() > maxChars) {
+            return "（仅显示最近内容；完整崩溃文件仍保存在本机）\\n"
+                    + result.substring(result.length() - maxChars);
+        }
+        return result.toString();
+    }
+
+    private static void appendFile(StringBuilder target, String title, File file, int limit) {
+        if (file == null || !file.isFile()) return;
+        target.append("\\n========== ").append(title).append(" ==========\\n");
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                new FileInputStream(file), StandardCharsets.UTF_8))) {
+            String line;
+            StringBuilder content = new StringBuilder();
+            while ((line = reader.readLine()) != null) content.append(line).append('\\n');
+            if (content.length() > limit) {
+                target.append("（该文件仅显示末尾内容）\\n")
+                        .append(content.substring(content.length() - limit));
+            } else {
+                target.append(content);
             }
-            return result.toString();
+        } catch (Throwable ignored) {
+            target.append("读取失败\\n");
         }
     }
 
