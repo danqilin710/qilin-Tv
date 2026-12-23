@@ -124,7 +124,8 @@ public final class Media3VodEngineAdapter implements PlaybackEngine {
                     androidx.media3.common.Timeline timeline, int reason) {
                 PlaybackRequest active = activeRequest;
                 if (active != null
-                        && active.format() != PlaybackRequest.Format.PROGRESSIVE_MP4
+                        && (active.format() == PlaybackRequest.Format.HLS
+                                || active.format() == PlaybackRequest.Format.DASH)
                         && player.isCurrentMediaItemLive()
                         && lastSafeError == null) {
                     rejectLiveAdaptiveMedia();
