@@ -85,6 +85,30 @@ public class DebugVodControllerEventAdapterTest {
     }
 
     @Test
+    public void newMediaItemInSameSessionAllowsOneShotEventsAgain() {
+        long id = session();
+        adapter.onSnapshotChanged(id, snapshot(PlaybackSnapshot.State.READY, false));
+        adapter.onFirstFrameRendered(id, snapshot(PlaybackSnapshot.State.READY, true));
+        adapter.onSnapshotChanged(id, snapshot(PlaybackSnapshot.State.ENDED, false));
+
+        adapter.onNewItem();
+        adapter.onSnapshotChanged(id, snapshot(PlaybackSnapshot.State.READY, false));
+        adapter.onFirstFrameRendered(id, snapshot(PlaybackSnapshot.State.READY, true));
+        adapter.onSnapshotChanged(id, snapshot(PlaybackSnapshot.State.ENDED, false));
+
+        assertEquals(2, listener.preparedCount);
+        assertEquals(2, listener.playStartedCount);
+        assertEquals(2, listener.playNextCount);
+    }
+
+    @Test
+    public void cannotBeginNewMediaItemWhileSessionIsReleasing() {
+        long id = session();
+        assertTrue(adapter.onSessionReleaseStarted(id));
+        assertThrows(IllegalStateException.class, () -> adapter.onNewItem());
+    }
+
+    @Test
     public void newSessionAllowsEachOneShotEventAgain() {
         long first = session();
         adapter.onSnapshotChanged(first, snapshot(PlaybackSnapshot.State.READY, false));
