@@ -17,6 +17,9 @@ import com.qilin.playback.engine.vod.VodRequest;
 import com.qilin.playback.engine.vod.VodUpstreamFactory;
 
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 
 import java.io.IOException;
 import java.net.URI;
@@ -29,6 +32,8 @@ import okhttp3.Call;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34)
 public class AdaptiveBufferDataSourceFactoryTest {
 
     @Test
