@@ -82,8 +82,7 @@ public final class VodPlaybackClassifier {
         int positiveFormats = (mp4Path || mp4Mime || mp4Query ? 1 : 0)
                 + (hlsPath || hlsMime || hlsQuery ? 1 : 0)
                 + (dashPath || dashMime || dashQuery ? 1 : 0)
-                + (progressivePath || progressiveMime ? 1 : 0)
-                + (transportStreamPath ? 1 : 0);
+                + (progressivePath || progressiveMime || transportStreamPath ? 1 : 0);
         if (positiveFormats > 1) return rejected(Reason.REJECTED_CONFLICTING_EVIDENCE);
         if (!genericMime && !mp4Mime && !hlsMime && !dashMime && !progressiveMime) {
             return rejected(Reason.REJECTED_CONFLICTING_EVIDENCE);
