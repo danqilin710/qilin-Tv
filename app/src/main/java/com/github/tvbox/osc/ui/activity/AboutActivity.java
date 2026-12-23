@@ -3,10 +3,12 @@ package com.github.tvbox.osc.ui.activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
+import android.graphics.Typeface;
 import android.app.AlertDialog;
 
 import com.github.tvbox.osc.BuildConfig;
@@ -82,24 +84,7 @@ public class AboutActivity extends BaseActivity {
                             clipboard.setPrimaryClip(ClipData.newPlainText("QilinTV playback diagnostics", diagnosticText));
                         }
                     })
-                    .setNeutralButton("单独显示崩溃堆栈", (d, which) -> {
-                        String crashText = PlaybackDiagnostics.readRecentCrash(this, 24000);
-                        TextView crashContent = new TextView(this);
-                        crashContent.setText(crashText);
-                        crashContent.setTextIsSelectable(false);
-                        crashContent.setTextSize(14);
-                        crashContent.setTextColor(0xFFFFFFFF);
-                        int crashPadding = (int) (16 * getResources().getDisplayMetrics().density);
-                        crashContent.setPadding(crashPadding, crashPadding, crashPadding, crashPadding);
-                        ScrollView crashScroll = new ScrollView(this);
-                        crashScroll.setFillViewport(true);
-                        crashScroll.addView(crashContent);
-                        new AlertDialog.Builder(this)
-                                .setTitle("最近一次崩溃堆栈（请拍照）")
-                                .setView(crashScroll)
-                                .setPositiveButton("关闭", null)
-                                .show();
-                    })
+                    .setNeutralButton("单独显示崩溃堆栈", (d, which) -> showCrashStackAutoPages())
                     .setNegativeButton("关闭", null)
                     .create();
             dialog.show();
@@ -138,6 +123,74 @@ public class AboutActivity extends BaseActivity {
                     });
             holder[0].show();
         });
+    }
+
+    /**
+     * TV remote controls cannot reliably scroll this diagnostic dialog.
+     * Show a fixed number of stack lines per page and advance automatically
+     * so the user only needs to photograph each screen.
+     */
+    private void showCrashStackAutoPages() {
+        String crashText = PlaybackDiagnostics.readRecentCrash(this, 60000);
+        String[] lines = crashText.split("\\r?\\n", -1);
+        final int linesPerPage = 8;
+        final long pageDurationMs = 5000L;
+        final int pageCount = Math.max(1, (lines.length + linesPerPage - 1) / linesPerPage);
+
+        TextView pageContent = new TextView(this);
+        pageContent.setTextColor(0xFFFFFFFF);
+        pageContent.setTextSize(14);
+        pageContent.setTypeface(Typeface.MONOSPACE);
+        pageContent.setTextIsSelectable(false);
+        int padding = (int) (18 * getResources().getDisplayMetrics().density);
+        pageContent.setPadding(padding, padding, padding, padding);
+
+        final int[] pageIndex = new int[]{0};
+        Runnable renderPage = () -> {
+            int start = pageIndex[0] * linesPerPage;
+            int end = Math.min(lines.length, start + linesPerPage);
+            StringBuilder page = new StringBuilder();
+            page.append("第 ").append(pageIndex[0] + 1).append(" / ")
+                    .append(pageCount).append(" 页");
+            if (pageCount > 1) {
+                page.append("    每页停留 5 秒，请连续拍照");
+            }
+            page.append("\\n\\n");
+            for (int i = start; i < end; i++) {
+                page.append(lines[i]).append('\\n');
+            }
+            pageContent.setText(page.toString());
+        };
+        renderPage.run();
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("崩溃堆栈自动翻页（请连续拍照）")
+                .setView(pageContent)
+                .setPositiveButton("关闭", null)
+                .create();
+
+        Handler handler = new Handler(Looper.getMainLooper());
+        Runnable advancePage = new Runnable() {
+            @Override
+            public void run() {
+                if (!dialog.isShowing() || pageIndex[0] >= pageCount - 1) return;
+                pageIndex[0]++;
+                renderPage.run();
+                if (pageIndex[0] < pageCount - 1) {
+                    handler.postDelayed(this, pageDurationMs);
+                }
+            }
+        };
+        dialog.setOnDismissListener(ignored -> handler.removeCallbacks(advancePage));
+        dialog.setOnShowListener(ignored -> {
+            if (dialog.getWindow() != null) {
+                int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.90f);
+                int height = (int) (getResources().getDisplayMetrics().heightPixels * 0.82f);
+                dialog.getWindow().setLayout(width, height);
+            }
+            if (pageCount > 1) handler.postDelayed(advancePage, pageDurationMs);
+        });
+        dialog.show();
     }
 
     private void updateAnalyticsText(TextView view) {
