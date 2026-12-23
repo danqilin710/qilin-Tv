@@ -26,7 +26,7 @@ public class DebugVodPlaybackRouteFactoryTest {
 
         String[] rejected = {
                 "https://cdn.example/segment.ts",
-                "https://cdn.example/movie.mkv",
+                "https://cdn.example/segment.m4s",
                 "https://cdn.example/unknown?id=1"
         };
         for (String uri : rejected) {
@@ -85,6 +85,23 @@ public class DebugVodPlaybackRouteFactoryTest {
         assertTrue(dash.isAccepted());
         assertTrue(dash.isDispatched());
         assertEquals(PlaybackRequest.Format.DASH, prepared[0].format());
+    }
+
+    @Test
+    public void progressiveContainersUseGenericProgressiveRequestFormat() {
+        final PlaybackRequest[] prepared = {null};
+        DebugVodPlaybackRouteFactory factory = new DebugVodPlaybackRouteFactory(
+                () -> request -> prepared[0] = request);
+
+        DebugVodPlaybackRouteFactory.RouteResult result = factory.route(
+                "https://cdn.example/movie.mkv", null,
+                "content", "source", "mkv", null);
+
+        assertTrue(result.isAccepted());
+        assertTrue(result.isDispatched());
+        assertEquals(VodPlaybackClassifier.Format.PROGRESSIVE,
+                VodPlaybackClassifier.classify("https://cdn.example/movie.mkv", null).format());
+        assertEquals(PlaybackRequest.Format.PROGRESSIVE, prepared[0].format());
     }
 
     @Test

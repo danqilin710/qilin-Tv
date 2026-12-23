@@ -13,6 +13,28 @@ public class VodPlaybackClassifierTest {
         assertEquals(VodPlaybackClassifier.Format.MP4, result.format());
     }
 
+    @Test public void acceptsExtractorBackedProgressiveContainers() {
+        assertFormat("https://cdn.example/movie.mkv", null,
+                VodPlaybackClassifier.Format.PROGRESSIVE);
+        assertFormat("https://cdn.example/movie.webm", null,
+                VodPlaybackClassifier.Format.PROGRESSIVE);
+        assertFormat("https://cdn.example/movie.flv", null,
+                VodPlaybackClassifier.Format.PROGRESSIVE);
+        assertFormat("https://cdn.example/movie.mpg", null,
+                VodPlaybackClassifier.Format.PROGRESSIVE);
+        assertFormat("https://cdn.example/movie.ts", "video/mp2t",
+                VodPlaybackClassifier.Format.PROGRESSIVE);
+        assertFormat("https://cdn.example/media", "video/x-matroska",
+                VodPlaybackClassifier.Format.PROGRESSIVE);
+    }
+
+    @Test public void rejectsAmbiguousTransportStreamAndConflictingContainerMime() {
+        assertRejected("https://cdn.example/segment.ts", null);
+        assertRejected("https://cdn.example/movie.mkv", "video/mp4");
+        assertRejected("https://cdn.example/movie.mkv", "text/html");
+        assertRejected("https://cdn.example/segment.m4s", "video/mp2t");
+    }
+
     @Test public void acceptsHlsPathQueryAndMime() {
         assertFormat("https://cdn.example/master.m3u8?token=x", null,
                 VodPlaybackClassifier.Format.HLS);

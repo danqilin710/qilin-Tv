@@ -60,7 +60,7 @@ public final class DebugVodPlaybackRouteFactory {
     }
 
     /**
-     * Routes only positively classified MP4, HLS VOD or DASH VOD media to the Debug engine.
+     * Routes positively classified progressive containers, HLS VOD or DASH VOD media to the Debug engine.
      * All other media remains the caller's responsibility (the legacy Doikki path).
      */
     @NonNull
@@ -87,6 +87,10 @@ public final class DebugVodPlaybackRouteFactory {
                     break;
                 case DASH:
                     builder = PlaybackRequest.dashVod(uri, contentId, sourceId, variantId);
+                    break;
+                case PROGRESSIVE:
+                    builder = PlaybackRequest.progressiveContainerVod(
+                            uri, contentId, sourceId, variantId);
                     break;
                 case MP4:
                 default:

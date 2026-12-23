@@ -14,7 +14,7 @@ import java.util.Objects;
  * stable identifiers, not raw URLs or credentials.
  */
 public final class PlaybackRequest {
-    public enum Format { PROGRESSIVE_MP4, HLS, DASH }
+    public enum Format { PROGRESSIVE_MP4, PROGRESSIVE, HLS, DASH }
 
     private final URI uri;
     private final Format format;
@@ -42,6 +42,12 @@ public final class PlaybackRequest {
     public static Builder progressiveVod(
             URI uri, String contentId, String sourceId, String variantId) {
         return new Builder(uri, contentId, sourceId, variantId);
+    }
+
+    /** Generic extractor-sniffed progressive container; not restricted to MP4. */
+    public static Builder progressiveContainerVod(
+            URI uri, String contentId, String sourceId, String variantId) {
+        return new Builder(uri, contentId, sourceId, variantId).format(Format.PROGRESSIVE);
     }
 
     public static Builder hlsVod(
