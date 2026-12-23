@@ -36,7 +36,6 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -71,13 +70,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
     private final String fallbackSessionId = UUID.randomUUID().toString();
     private final Map<TaskCallScope, String> taskSessionIds =
             new WeakHashMap<TaskCallScope, String>();
-    private final ExecutorService producerExecutor =
-            new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
-                    new ArrayBlockingQueue<Runnable>(16), r -> {
-                        Thread thread = new Thread(r, "qilin-buffer-producer");
-                        thread.setDaemon(true);
-                        return thread;
-                    }, new ThreadPoolExecutor.AbortPolicy());
+    private final ThreadPoolExecutor producerExecutor;
     private final Object producerLock = new Object();
     private final Map<String, SharedProducer> producers =
             new LinkedHashMap<String, SharedProducer>();
@@ -90,12 +83,32 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
 
     public BufferUpstreamDataSourceFactory(
             BufferRepository repository, OkHttpClient client, BufferStream.Limits limits) {
-        if (repository == null || client == null || limits == null) {
-            throw new IllegalArgumentException("repository/client/limits must not be null");
+        this(repository, client, limits, newProducerExecutor());
+    }
+
+    BufferUpstreamDataSourceFactory(
+            BufferRepository repository, OkHttpClient client, BufferStream.Limits limits,
+            ThreadPoolExecutor producerExecutor) {
+        if (repository == null || client == null || limits == null || producerExecutor == null) {
+            throw new IllegalArgumentException("repository/client/limits/executor must not be null");
         }
         this.repository = repository;
         this.client = client;
         this.limits = limits;
+        this.producerExecutor = producerExecutor;
+    }
+
+    private static ThreadPoolExecutor newProducerExecutor() {
+        return new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<Runnable>(16), r -> {
+                    Thread thread = new Thread(r, "qilin-buffer-producer");
+                    thread.setDaemon(true);
+                    return thread;
+                }, new ThreadPoolExecutor.AbortPolicy());
+    }
+
+    static boolean removeQueuedProducer(ThreadPoolExecutor executor, Runnable producer) {
+        return executor.remove(producer);
     }
 
     @Override
@@ -177,7 +190,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             }
             producers.put(logicalKey, created);
             try {
-                producerExecutor.execute(created::run);
+                producerExecutor.execute(created);
             } catch (RuntimeException rejected) {
                 created.failBeforeStart(new IOException("buffer producer executor rejected work", rejected));
             }
@@ -271,7 +284,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
         }
     }
 
-    private final class SharedProducer implements BufferRepository.ProducerHandle {
+    private final class SharedProducer implements BufferRepository.ProducerHandle, Runnable {
         private final Object lock = new Object();
         private final String logicalKey;
         private final BufferRepository.Key key;
@@ -375,6 +388,9 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             }
             writer.cancel();
             if (active != null) active.cancel();
+            // A producer cancelled before a worker picks it up must not occupy one
+            // of the bounded queue slots until unrelated network work completes.
+            if (removeQueuedProducer(producerExecutor, this)) finish(false);
         }
 
         void failBeforeStart(IOException problem) {
@@ -384,7 +400,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             finish(false);
         }
 
-        void run() {
+        @Override public void run() {
             Response response = null;
             boolean completed = false;
             long queueWaitMs = SystemClock.elapsedRealtime() - submittedAtElapsedMs;
