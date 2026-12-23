@@ -21,6 +21,7 @@ import com.github.tvbox.osc.player.MyVideoView;
 import com.github.tvbox.osc.player.controller.VodController;
 import com.github.tvbox.osc.ui.fragment.PlayFragment;
 import com.github.tvbox.osc.util.HawkConfig;
+import com.github.tvbox.osc.util.PlaybackDiagnostics;
 import com.orhanobut.hawk.Hawk;
 
 import java.util.ArrayList;
