@@ -15,10 +15,12 @@ import com.github.tvbox.osc.playback.debug.DebugVodPlaybackSessionCoordinator;
 import com.github.tvbox.osc.playback.debug.DebugVodSurfaceHost;
 import com.github.tvbox.osc.playback.routing.DebugVodPlaybackRouteFactory;
 import com.github.tvbox.osc.playback.routing.VodPlaybackClassifier;
+import com.github.tvbox.osc.server.RemoteServer;
 import com.github.tvbox.osc.util.PlaybackRequestFingerprint;
 
 import com.github.tvbox.osc.player.controller.DebugEngineVodPlaybackControl;
 
+import java.net.URI;
 import java.util.HashMap;
 
 /** Debug-only VOD bridge. Doikki remains paused and available until fallback is no longer needed. */
@@ -51,7 +53,8 @@ public final class VodPlaybackBuildIntegration {
             @NonNull String variantId,
             long startPositionMs,
             @NonNull Callback callback) {
-        VodPlaybackClassifier.Result admission = VodPlaybackClassifier.classify(url, null);
+        String contentType = resolveLocalManifestContentType(url);
+        VodPlaybackClassifier.Result admission = VodPlaybackClassifier.classify(url, contentType);
         if (!admission.isAccepted()) {
             release();
             return false;
@@ -92,7 +95,7 @@ public final class VodPlaybackBuildIntegration {
         }
         if (eventAdapter != null) eventAdapter.onNewItem();
         DebugVodPlaybackRouteFactory.RouteResult result = routeFactory.route(
-                url, null, contentId, sourceId, variantId, headers);
+                url, contentType, contentId, sourceId, variantId, headers);
         if (!result.isAccepted()) {
             release();
             return false;
@@ -103,6 +106,30 @@ public final class VodPlaybackBuildIntegration {
                             : result.failure().getClass().getSimpleName());
         }
         return true;
+    }
+
+    /**
+     * Preserve MIME evidence for Qilin's own tokenized manifest endpoints.
+     * Their URLs intentionally have no media extension, so dropping the known
+     * local response MIME would incorrectly route purified HLS back to Doikki.
+     * Only the exact loopback server/port owned by RemoteServer is trusted.
+     */
+    @Nullable
+    static String resolveLocalManifestContentType(@NonNull String url) {
+        try {
+            URI uri = URI.create(url);
+            if (!"http".equalsIgnoreCase(uri.getScheme())
+                    || !"127.0.0.1".equals(uri.getHost())
+                    || uri.getPort() != RemoteServer.serverPort) {
+                return null;
+            }
+            String path = uri.getPath();
+            if ("/m3u8".equals(path)) return "application/vnd.apple.mpegurl";
+            if (path != null && path.startsWith("/dash/")) return "application/dash+xml";
+        } catch (IllegalArgumentException malformed) {
+            return null;
+        }
+        return null;
     }
 
     private void createSession(
