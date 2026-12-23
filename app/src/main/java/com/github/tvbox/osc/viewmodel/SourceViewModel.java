@@ -1020,6 +1020,8 @@ public class SourceViewModel extends ViewModel {
     // playerContent
     //开销会不会太大了 参考 FongMi 写法优化 获取播放地址代码
     public volatile ExecutorService threadPoolGetPlay = null;
+    /** Active OkGo tag for the current player-content HTTP request. */
+    private volatile Object activePlayRequestTag;
     /** Reject late player-content results after a newer episode request has started. */
     private final AtomicLong playRequestSerial = new AtomicLong();
 
@@ -1027,6 +1029,10 @@ public class SourceViewModel extends ViewModel {
         // LiveData is shared by all episode requests. A cancelled/slow previous request
         // must never overwrite the current episode's result with stale data or null.
         final long requestSerial = playRequestSerial.incrementAndGet();
+        final Object requestTag = new Object();
+        Object previousTag = activePlayRequestTag;
+        activePlayRequestTag = requestTag;
+        if (previousTag != null) OkGo.getInstance().cancelTag(previousTag);
         ExecutorService previousExecutor = threadPoolGetPlay;
         final ExecutorService requestExecutor = Executors.newFixedThreadPool(2);
         threadPoolGetPlay = requestExecutor;
@@ -1058,7 +1064,7 @@ public class SourceViewModel extends ViewModel {
                 extend = getFixUrl(extend);
                 okhttp3.Response response = OkGo.<String>get(sourceBean.getApi())
                         .params("play", url).params("flag", playFlag).params("extend", extend)
-                        .tag("play").execute();
+                        .tag(requestTag).execute();
                 String json = response.body().string();
                 result = new JSONObject(json);
             }
@@ -1078,6 +1084,9 @@ public class SourceViewModel extends ViewModel {
                 publishPlayResult(requestSerial, jsonObject);
             } catch (Throwable e) {
                 future.cancel(true);
+                // Interrupting the worker does not guarantee cancellation of a synchronous
+                // OkGo call. Cancel this request's exact HTTP tag as well.
+                OkGo.getInstance().cancelTag(requestTag);
                 // shutdownNow() interrupts superseded requests; do not publish their
                 // null result into the shared LiveData observed by the active episode.
                 if (!Thread.currentThread().isInterrupted()) {
@@ -1089,6 +1098,9 @@ public class SourceViewModel extends ViewModel {
                 // has been published (or its timeout/cancellation has been handled).
                 if (threadPoolGetPlay == requestExecutor) {
                     threadPoolGetPlay = null;
+                }
+                if (activePlayRequestTag == requestTag) {
+                    activePlayRequestTag = null;
                 }
                 requestExecutor.shutdown();
             }
@@ -1559,6 +1571,8 @@ public class SourceViewModel extends ViewModel {
         playRequestSerial.incrementAndGet();
         listRequestSerial.incrementAndGet();
         OkGo.getInstance().cancelTag(listRequestTag);
+        Object playRequestTag = activePlayRequestTag;
+        if (playRequestTag != null) OkGo.getInstance().cancelTag(playRequestTag);
         if (activeCategoryFuture != null) activeCategoryFuture.cancel(true);
         if (activeCategoryTimeout != null) activeCategoryTimeout.cancel(false);
         if (activeCategoryExecutor != null) activeCategoryExecutor.shutdownNow();
