@@ -37,7 +37,15 @@ public final class DebugEngineVodPlaybackControl
         @Override
         public void run() {
             if (!progressStarted) return;
-            PlaybackSnapshot snapshot = port.snapshot();
+            final PlaybackSnapshot snapshot;
+            try {
+                snapshot = port.snapshot();
+            } catch (RuntimeException releasedOrUnavailable) {
+                // Port release is asynchronous. A queued progress tick may race
+                // with engine shutdown; stop polling instead of crashing the host.
+                stopProgress();
+                return;
+            }
             dispatch(snapshot, stateMapper.map(snapshot));
             if (snapshot.isPlaying()
                     || snapshot.state() == PlaybackSnapshot.State.BUFFERING) {
