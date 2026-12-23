@@ -1019,7 +1019,7 @@ public class SourceViewModel extends ViewModel {
 
     // playerContent
     //开销会不会太大了 参考 FongMi 写法优化 获取播放地址代码
-    public ExecutorService threadPoolGetPlay = null;
+    public volatile ExecutorService threadPoolGetPlay = null;
     /** Reject late player-content results after a newer episode request has started. */
     private final AtomicLong playRequestSerial = new AtomicLong();
 
@@ -1084,6 +1084,13 @@ public class SourceViewModel extends ViewModel {
                     if (playRequestSerial.get() == requestSerial) e.printStackTrace();
                     publishPlayResult(requestSerial, null);
                 }
+            } finally {
+                // The current request executor is no longer needed after its result
+                // has been published (or its timeout/cancellation has been handled).
+                if (threadPoolGetPlay == requestExecutor) {
+                    threadPoolGetPlay = null;
+                }
+                requestExecutor.shutdown();
             }
         });
     }
