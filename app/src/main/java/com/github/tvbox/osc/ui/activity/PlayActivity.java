@@ -69,7 +69,12 @@ public class PlayActivity extends BaseActivity {
 
     @Override
     public void finish() {
-        Log.w("QilinPlayLifecycle", "PlayActivity.finish requested", new Throwable("finish caller"));
+        StackTraceElement[] trace = new Throwable().getStackTrace();
+        String caller = trace.length > 1
+                ? trace[1].getClassName() + "#" + trace[1].getMethodName() + ":" + trace[1].getLineNumber()
+                : "unknown";
+        Log.w("QilinPlayLifecycle", "PlayActivity.finish requested caller=" + caller);
+        PlaybackDiagnostics.record(this, "activity_finish", "caller=" + caller);
         super.finish();
     }
 
@@ -93,12 +98,14 @@ public class PlayActivity extends BaseActivity {
     protected void onResume() {
         super.onResume();
         onStopCalled = false;
+        PlaybackDiagnostics.record(this, "activity_resume", "");
     }
 
     @Override
     protected void onStop() {
         super.onStop();
         onStopCalled = true;
+        PlaybackDiagnostics.record(this, "activity_stop", "");
     }
 
     @Override
@@ -206,6 +213,8 @@ public class PlayActivity extends BaseActivity {
     @Override
     protected void onDestroy() {
         Log.i("QilinPlayLifecycle", "PlayActivity.onDestroy finishing=" + isFinishing() + " changingConfig=" + isChangingConfigurations());
+        PlaybackDiagnostics.record(this, "activity_destroy",
+                "finishing=" + isFinishing() + " changingConfig=" + isChangingConfigurations());
         unregisterPipReceiver();
         super.onDestroy();
     }
