@@ -1026,6 +1026,7 @@ public class SourceViewModel extends ViewModel {
     private final AtomicLong playRequestSerial = new AtomicLong();
 
     public void getPlay(String sourceKey, String playFlag, String progressKey, String url, String subtitleKey) {
+        final long requestStartedAt = System.currentTimeMillis();
         // LiveData is shared by all episode requests. A cancelled/slow previous request
         // must never overwrite the current episode's result with stale data or null.
         final long requestSerial = playRequestSerial.incrementAndGet();
@@ -1044,13 +1045,17 @@ public class SourceViewModel extends ViewModel {
                     || playRequestSerial.get() != requestSerial) return null;
             SourceBean sourceBean = ApiConfig.get().getSource(sourceKey);
             if (sourceBean == null) {
+                Log.w("QilinPlayRequest", "source_missing serial=" + requestSerial);
                 return null;
             }
             int type = sourceBean.getType();
+            Log.i("QilinPlayRequest", "request_start serial=" + requestSerial + " type=" + type);
             JSONObject result = null;
             if (type == 3) {
                 Spider sp = ApiConfig.get().getCSP(sourceBean);
+                Log.i("QilinPlayRequest", "spider_enter serial=" + requestSerial);
                 String json = sp.playerContent(playFlag, url, ApiConfig.get().getVipParseFlags());
+                Log.i("QilinPlayRequest", "spider_return serial=" + requestSerial + " empty=" + TextUtils.isEmpty(json) + " length=" + (json == null ? 0 : json.length()));
                 result = new JSONObject(json);
             } else if (type == 0 || type == 1) {
                 result = new JSONObject();
@@ -1066,7 +1071,9 @@ public class SourceViewModel extends ViewModel {
                 okhttp3.Response response = OkGo.<String>get(sourceBean.getApi())
                         .params("play", url).params("flag", playFlag).params("extend", extend)
                         .tag(requestTag).execute();
+                Log.i("QilinPlayRequest", "okgo_response serial=" + requestSerial + " code=" + response.code() + " bodyPresent=" + (response.body() != null));
                 String json = response.body().string();
+                Log.i("QilinPlayRequest", "okgo_body serial=" + requestSerial + " length=" + (json == null ? 0 : json.length()));
                 result = new JSONObject(json);
             }
             if (result != null) {
@@ -1082,6 +1089,7 @@ public class SourceViewModel extends ViewModel {
             Future<JSONObject> future = requestExecutor.submit(callable);
             try {
                 JSONObject jsonObject = future.get(15, TimeUnit.SECONDS);
+                Log.i("QilinPlayRequest", "request_complete serial=" + requestSerial + " null=" + (jsonObject == null) + " elapsedMs=" + (System.currentTimeMillis() - requestStartedAt));
                 publishPlayResult(requestSerial, jsonObject);
             } catch (Throwable e) {
                 future.cancel(true);
@@ -1090,8 +1098,10 @@ public class SourceViewModel extends ViewModel {
                 OkGo.getInstance().cancelTag(requestTag);
                 // shutdownNow() interrupts superseded requests; do not publish their
                 // null result into the shared LiveData observed by the active episode.
+                Throwable cause = e instanceof ExecutionException && e.getCause() != null ? e.getCause() : e;
+                Log.w("QilinPlayRequest", "request_failed serial=" + requestSerial + " type=" + cause.getClass().getSimpleName() + " elapsedMs=" + (System.currentTimeMillis() - requestStartedAt) + " interrupted=" + Thread.currentThread().isInterrupted());
                 if (!Thread.currentThread().isInterrupted()) {
-                    if (playRequestSerial.get() == requestSerial) e.printStackTrace();
+                    if (playRequestSerial.get() == requestSerial) Log.w("QilinPlayRequest", "publishing_null serial=" + requestSerial);
                     publishPlayResult(requestSerial, null);
                 }
             } finally {
