@@ -84,6 +84,7 @@ import com.github.tvbox.osc.util.AdBlocker;
 import com.github.tvbox.osc.util.DefaultConfig;
 import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.HawkConfig;
+import com.github.tvbox.osc.util.PlaybackDiagnostics;
 import com.github.tvbox.osc.util.HawkUtils;
 import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.M3U8;
@@ -735,6 +736,8 @@ public class PlayFragment extends BaseLazyFragment {
             retryScheduled = autoRetry();
         } catch (Throwable retryError) {
             android.util.Log.e("QilinPlayLifecycle", "autoRetry_failed standalone=" + isStandalone(), retryError);
+            PlaybackDiagnostics.record(App.getInstance(), "auto_retry_failed",
+                    "standalone=" + isStandalone() + " error=" + retryError.getClass().getSimpleName());
         }
         if (!retryScheduled) {
             // This exception applies only to the current next-episode lookup chain.
@@ -743,6 +746,8 @@ public class PlayFragment extends BaseLazyFragment {
             episodeSwitchPending = false;
             if (!isAdded()) return;
             android.util.Log.w("QilinPlayLifecycle", "play_error standalone=" + isStandalone() + " finishRequested=" + finish + " message=" + err);
+            PlaybackDiagnostics.record(App.getInstance(), "play_error",
+                    "standalone=" + isStandalone() + " finishRequested=" + finish + " retryScheduled=" + retryScheduled);
             requireActivity().runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
