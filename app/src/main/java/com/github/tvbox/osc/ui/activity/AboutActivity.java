@@ -157,7 +157,7 @@ public class AboutActivity extends BaseActivity {
             }
             page.append("\\n\\n");
             for (int i = start; i < end; i++) {
-                page.append(lines[i]).append('\\n');
+                page.append(lines[i]).append('\n');
             }
             pageContent.setText(page.toString());
         };
