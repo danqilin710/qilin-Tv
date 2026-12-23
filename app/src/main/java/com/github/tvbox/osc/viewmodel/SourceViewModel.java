@@ -1020,12 +1020,21 @@ public class SourceViewModel extends ViewModel {
     // playerContent
     //开销会不会太大了 参考 FongMi 写法优化 获取播放地址代码
     public ExecutorService threadPoolGetPlay = null;
+    /** Reject late player-content results after a newer episode request has started. */
+    private final AtomicLong playRequestSerial = new AtomicLong();
 
     public void getPlay(String sourceKey, String playFlag, String progressKey, String url, String subtitleKey) {
-        if (threadPoolGetPlay != null) threadPoolGetPlay.shutdownNow();
-        threadPoolGetPlay = Executors.newFixedThreadPool(2);
+        // LiveData is shared by all episode requests. A cancelled/slow previous request
+        // must never overwrite the current episode's result with stale data or null.
+        final long requestSerial = playRequestSerial.incrementAndGet();
+        ExecutorService previousExecutor = threadPoolGetPlay;
+        final ExecutorService requestExecutor = Executors.newFixedThreadPool(2);
+        threadPoolGetPlay = requestExecutor;
+        if (previousExecutor != null) previousExecutor.shutdownNow();
+
         Callable<JSONObject> callable = () -> {
-            if (Thread.currentThread().isInterrupted()) return null;
+            if (Thread.currentThread().isInterrupted()
+                    || playRequestSerial.get() != requestSerial) return null;
             SourceBean sourceBean = ApiConfig.get().getSource(sourceKey);
             if (sourceBean == null) {
                 return null;
@@ -1045,9 +1054,11 @@ public class SourceViewModel extends ViewModel {
                 result.put("playUrl", playUrl);
                 //直接就有
             } else if (type == 4) {
-                String extend=sourceBean.getExt();
-                extend=getFixUrl(extend);
-                okhttp3.Response response = OkGo.<String>get(sourceBean.getApi()).params("play", url).params("flag", playFlag).params("extend", extend).tag("play").execute();
+                String extend = sourceBean.getExt();
+                extend = getFixUrl(extend);
+                okhttp3.Response response = OkGo.<String>get(sourceBean.getApi())
+                        .params("play", url).params("flag", playFlag).params("extend", extend)
+                        .tag("play").execute();
                 String json = response.body().string();
                 result = new JSONObject(json);
             }
@@ -1060,14 +1071,22 @@ public class SourceViewModel extends ViewModel {
             }
             return result;
         };
-        threadPoolGetPlay.execute(() -> {
-            Future<JSONObject> future = threadPoolGetPlay.submit(callable);
+        requestExecutor.execute(() -> {
+            Future<JSONObject> future = requestExecutor.submit(callable);
             try {
                 JSONObject jsonObject = future.get(15, TimeUnit.SECONDS);
-                playResult.postValue(jsonObject);
+                if (playRequestSerial.get() == requestSerial) {
+                    playResult.postValue(jsonObject);
+                }
             } catch (Throwable e) {
-                e.printStackTrace();
-                playResult.postValue(null);
+                future.cancel(true);
+                // shutdownNow() interrupts superseded requests; do not publish their
+                // null result into the shared LiveData observed by the active episode.
+                if (playRequestSerial.get() == requestSerial
+                        && !Thread.currentThread().isInterrupted()) {
+                    e.printStackTrace();
+                    playResult.postValue(null);
+                }
             }
         });
     }
@@ -1523,6 +1542,7 @@ public class SourceViewModel extends ViewModel {
     @Override
     protected void onCleared() {
         super.onCleared();
+        playRequestSerial.incrementAndGet();
         listRequestSerial.incrementAndGet();
         OkGo.getInstance().cancelTag(listRequestTag);
         if (activeCategoryFuture != null) activeCategoryFuture.cancel(true);
