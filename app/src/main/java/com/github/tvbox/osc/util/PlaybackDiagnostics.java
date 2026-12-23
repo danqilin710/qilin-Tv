@@ -46,7 +46,7 @@ public final class PlaybackDiagnostics {
                         .getBytes(StandardCharsets.UTF_8);
                 try (FileOutputStream out = new FileOutputStream(file, true)) {
                     out.write(line);
-                    out.getFD().sync();
+                    out.flush();
                 }
             } catch (Throwable ignored) {
                 // Diagnostics must never interfere with playback or app lifecycle.
