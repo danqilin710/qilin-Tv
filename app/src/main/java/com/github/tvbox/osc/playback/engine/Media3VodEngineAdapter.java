@@ -355,6 +355,6 @@ public final class Media3VodEngineAdapter implements PlaybackEngine {
 
     private static String redact(@Nullable String message) {
         if (message == null || message.trim().isEmpty()) return "Playback failed";
-        return message.replaceAll("https?://\\\\S+", "[source-url-redacted]");
+        return message.replaceAll("https?://\\S+", "[source-url-redacted]");
     }
 }
