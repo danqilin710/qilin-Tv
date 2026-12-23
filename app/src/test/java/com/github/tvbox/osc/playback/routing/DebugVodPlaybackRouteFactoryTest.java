@@ -88,6 +88,23 @@ public class DebugVodPlaybackRouteFactoryTest {
     }
 
     @Test
+    public void progressiveContainersUseGenericProgressiveRequestFormat() {
+        final PlaybackRequest[] prepared = {null};
+        DebugVodPlaybackRouteFactory factory = new DebugVodPlaybackRouteFactory(
+                () -> request -> prepared[0] = request);
+
+        DebugVodPlaybackRouteFactory.RouteResult result = factory.route(
+                "https://cdn.example/movie.mkv", null,
+                "content", "source", "mkv", null);
+
+        assertTrue(result.isAccepted());
+        assertTrue(result.isDispatched());
+        assertEquals(VodPlaybackClassifier.Format.PROGRESSIVE,
+                VodPlaybackClassifier.classify("https://cdn.example/movie.mkv", null).format());
+        assertEquals(PlaybackRequest.Format.PROGRESSIVE, prepared[0].format());
+    }
+
+    @Test
     public void repeatedAcceptedRequestsReuseTheSameSession() {
         final int[] creates = {0};
         final int[] prepares = {0};
