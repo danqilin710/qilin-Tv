@@ -203,6 +203,11 @@ public final class Media3VodEngineAdapter implements PlaybackEngine {
         }
         MediaItem item = itemBuilder.build();
         player.setMediaItem(item);
+        // PlayWhenReady belongs to the player, not the MediaItem. Explicitly
+        // stop the previous item before preparing its replacement so a prior
+        // episode's autoplay state cannot start the new item ahead of the
+        // host's restore-seek and explicit start sequence.
+        player.pause();
         player.prepare();
         dispatchSnapshot();
     }
