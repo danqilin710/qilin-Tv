@@ -19,6 +19,8 @@ import com.qilin.playback.engine.vod.VodRequest;
 import com.qilin.playback.engine.vod.TaskCallScope;
 
 import java.util.Objects;
+
+import okhttp3.Call;
 import java9.util.function.Function;
 
 /** Dispatches MP4 progressive, HLS and DASH VOD to isolated, format-appropriate Media3 sources. */
@@ -28,6 +30,7 @@ final class QilinVodMediaSourceFactory implements MediaSource.Factory {
     private final BufferUpstreamDataSourceFactory bufferUpstreamFactory;
     private final Function<MediaItem, VodRequest> requestResolver;
     private final CallScopeProvider callScopeProvider;
+    private final Call.Factory callFactory;
     @Nullable private DrmSessionManagerProvider drmProvider;
     @Nullable private LoadErrorHandlingPolicy loadErrorHandlingPolicy;
 
@@ -36,7 +39,8 @@ final class QilinVodMediaSourceFactory implements MediaSource.Factory {
             BufferUpstreamDataSourceFactory bufferUpstreamFactory,
             ExtractorsFactory extractorsFactory,
             Function<MediaItem, VodRequest> requestResolver,
-            CallScopeProvider callScopeProvider) {
+            CallScopeProvider callScopeProvider,
+            Call.Factory callFactory) {
         this.progressiveFactory = new VodMediaSourceFactory(
                 Objects.requireNonNull(readCoordinator, "readCoordinator"),
                 Objects.requireNonNull(extractorsFactory, "extractorsFactory"),
@@ -45,6 +49,7 @@ final class QilinVodMediaSourceFactory implements MediaSource.Factory {
                 bufferUpstreamFactory, "bufferUpstreamFactory");
         this.requestResolver = requestResolver;
         this.callScopeProvider = Objects.requireNonNull(callScopeProvider, "callScopeProvider");
+        this.callFactory = Objects.requireNonNull(callFactory, "callFactory");
     }
 
     interface CallScopeProvider {
@@ -55,7 +60,7 @@ final class QilinVodMediaSourceFactory implements MediaSource.Factory {
         TaskCallScope scope = callScopeProvider.current();
         if (scope == null) throw new IllegalStateException("Adaptive VOD call scope is unavailable");
         return new AdaptiveBufferDataSourceFactory(
-                bufferUpstreamFactory, requestResolver.apply(mediaItem), scope);
+                bufferUpstreamFactory, requestResolver.apply(mediaItem), scope, callFactory);
     }
 
     @Override
