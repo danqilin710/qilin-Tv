@@ -4,6 +4,7 @@ import android.content.Context;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.Surface;
 
@@ -60,6 +61,7 @@ public final class Media3VodEngineAdapter implements PlaybackEngine {
     private final ExoPlayer player;
     private final AtomicBoolean releaseStarted = new AtomicBoolean(false);
 
+    private final PlaybackBufferDiagnostics bufferDiagnostics = new PlaybackBufferDiagnostics();
     @Nullable private PlaybackListener listener;
     @Nullable private PlaybackRequest activeRequest;
     @Nullable private String lastSafeError;
@@ -102,6 +104,18 @@ public final class Media3VodEngineAdapter implements PlaybackEngine {
             @Override
             public void onPlaybackStateChanged(int state) {
                 if (state == Player.STATE_READY) clearLastError();
+                if (BuildConfig.DEBUG) {
+                    PlaybackBufferDiagnostics.Event event =
+                            bufferDiagnostics.onPlaybackStateChanged(
+                                    state,
+                                    SystemClock.elapsedRealtime(),
+                                    player.getCurrentPosition(),
+                                    player.getBufferedPosition());
+                    if (event != null) Log.i(TAG, event.toLogLine());
+                    if (state == Player.STATE_ENDED) {
+                        Log.i(TAG, bufferDiagnostics.summary().toLogLine());
+                    }
+                }
                 dispatchSnapshot();
             }
 
@@ -176,6 +190,7 @@ public final class Media3VodEngineAdapter implements PlaybackEngine {
         }
         if (adaptiveCallScope != null) adaptiveCallScope.finish();
         adaptiveCallScope = new TaskCallScope(httpClient);
+        bufferDiagnostics.reset();
         activeRequest = request;
         clearLastError();
         MediaItem.Builder itemBuilder = new MediaItem.Builder()
