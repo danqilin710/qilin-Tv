@@ -6,6 +6,7 @@ import android.content.Context;
 import android.view.View;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 import android.app.AlertDialog;
 
 import com.github.tvbox.osc.BuildConfig;
@@ -79,6 +80,14 @@ public class AboutActivity extends BaseActivity {
                         ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
                         if (clipboard != null) {
                             clipboard.setPrimaryClip(ClipData.newPlainText("QilinTV playback diagnostics", diagnosticText));
+                        }
+                    })
+                    .setNeutralButton("只复制崩溃堆栈", (d, which) -> {
+                        ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                        if (clipboard != null) {
+                            String crashText = PlaybackDiagnostics.readRecentCrash(this, 24000);
+                            clipboard.setPrimaryClip(ClipData.newPlainText("QilinTV crash stack", crashText));
+                            Toast.makeText(this, "已复制最近崩溃堆栈", Toast.LENGTH_SHORT).show();
                         }
                     })
                     .setNegativeButton("关闭", null)
