@@ -34,6 +34,7 @@ public final class VodPlaybackBuildIntegration {
     @Nullable private DebugVodPlaybackSessionCoordinator coordinator;
     @Nullable private DebugVodPlaybackRouteFactory routeFactory;
     @Nullable private DebugEngineVodPlaybackControl control;
+    @Nullable private DebugVodControllerEventAdapter eventAdapter;
     @Nullable private Callback callback;
     @Nullable private MyVideoView legacyVideoView;
     private long requestedStartPositionMs;
@@ -85,6 +86,7 @@ public final class VodPlaybackBuildIntegration {
         if (coordinator != null && control != null) {
             videoView.pauseDanmakuForEngine();
         }
+        if (eventAdapter != null) eventAdapter.onNewItem();
         DebugVodPlaybackRouteFactory.RouteResult result = routeFactory.route(
                 url, null, contentId, sourceId, variantId, headers);
         if (!result.isAccepted()) {
@@ -120,6 +122,7 @@ public final class VodPlaybackBuildIntegration {
                         deliverFallback(position, "ENGINE_ERROR");
                     }
                 });
+        this.eventAdapter = adapter;
 
         coordinator = new DebugVodPlaybackSessionCoordinator(
                 activity,
@@ -165,6 +168,7 @@ public final class VodPlaybackBuildIntegration {
         coordinator = null;
         routeFactory = null;
         control = null;
+        eventAdapter = null;
         if (oldCoordinator != null) {
             try {
                 oldCoordinator.release();
@@ -213,6 +217,7 @@ public final class VodPlaybackBuildIntegration {
         coordinator = null;
         routeFactory = null;
         control = null;
+        eventAdapter = null;
         callback = null;
         fallbackDelivered = true;
         MyVideoView legacy = legacyVideoView;
