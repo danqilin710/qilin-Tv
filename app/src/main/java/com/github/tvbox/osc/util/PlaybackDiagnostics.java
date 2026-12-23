@@ -84,6 +84,25 @@ public final class PlaybackDiagnostics {
         return result.toString();
     }
 
+    /** Read only the newest crash report so the playback journal cannot crowd out its stack trace. */
+    public static String readRecentCrash(Context context, int maxChars) {
+        if (context == null) return "崩溃堆栈不可用";
+        File crashDir = new File(context.getApplicationContext().getFilesDir(), "crash");
+        File[] crashFiles = crashDir.listFiles((dir, name) ->
+                name.startsWith("crash_") && name.endsWith(".log"));
+        if (crashFiles == null || crashFiles.length == 0) return "暂无崩溃堆栈文件";
+        java.util.Arrays.sort(crashFiles, (a, b) ->
+                Long.compare(b.lastModified(), a.lastModified()));
+        StringBuilder result = new StringBuilder();
+        appendFile(result, crashFiles[0].getName(), crashFiles[0],
+                Math.max(1024, maxChars));
+        if (result.length() == 0) return "最近崩溃文件为空或无法读取";
+        if (result.length() > maxChars) {
+            return result.substring(result.length() - maxChars);
+        }
+        return result.toString();
+    }
+
     private static void appendFile(StringBuilder target, String title, File file, int limit) {
         if (file == null || !file.isFile()) return;
         target.append("\n========== ").append(title).append(" ==========\n");
