@@ -180,7 +180,7 @@ public final class DebugVodPlaybackSessionCoordinator {
             activePort = null;
             activeSessionId = sessionId;
             Listener current = listener;
-            Log.e(TAG, "SESSION_CREATE_FAILED session_id=" + sessionId, failure);
+            logError("SESSION_CREATE_FAILED session_id=" + sessionId, failure);
             if (current != null) current.onSessionCreationFailed(sessionId, failure);
             return;
         }
@@ -196,7 +196,7 @@ public final class DebugVodPlaybackSessionCoordinator {
                 if (isCurrent(callbackSessionId, callbackPort)) {
                     if (snapshot.state() == PlaybackSnapshot.State.ERROR
                             || snapshot.state() == PlaybackSnapshot.State.READY) {
-                        Log.i(TAG, "SESSION_STATE id=" + callbackSessionId
+                        logInfo("SESSION_STATE id=" + callbackSessionId
                                 + " state=" + snapshot.state()
                                 + " position_ms=" + snapshot.positionMs()
                                 + " buffered_ms=" + snapshot.bufferedPositionMs());
@@ -208,7 +208,7 @@ public final class DebugVodPlaybackSessionCoordinator {
             @Override
             public void onFirstFrameRendered() {
                 if (isCurrent(callbackSessionId, callbackPort)) {
-                    Log.i(TAG, "FIRST_FRAME_RENDERED session_id=" + callbackSessionId);
+                    logInfo("FIRST_FRAME_RENDERED session_id=" + callbackSessionId);
                     eventAdapter.onFirstFrameRendered(
                             callbackSessionId, callbackPort.snapshot());
                 }
@@ -218,7 +218,7 @@ public final class DebugVodPlaybackSessionCoordinator {
             public void onError(int errorCode, @Nullable String errorCodeName,
                                 @Nullable String safeMessage) {
                 if (isCurrent(callbackSessionId, callbackPort)) {
-                    Log.w(TAG, "ENGINE_ERROR session_id=" + callbackSessionId
+                    logWarn("ENGINE_ERROR session_id=" + callbackSessionId
                             + " code=" + errorCode
                             + " code_name=" + (errorCodeName == null ? "unknown" : errorCodeName)
                             + " detail=" + (safeMessage == null ? "unknown" : safeMessage));
@@ -253,6 +253,30 @@ public final class DebugVodPlaybackSessionCoordinator {
 
         Listener current = listener;
         if (current != null) current.onSessionCreated(sessionId, created);
+    }
+
+    private static void logInfo(String message) {
+        try {
+            Log.i(TAG, message);
+        } catch (RuntimeException ignored) {
+            // Android Log is unavailable in the local JVM unit-test environment.
+        }
+    }
+
+    private static void logWarn(String message) {
+        try {
+            Log.w(TAG, message);
+        } catch (RuntimeException ignored) {
+            // Android Log is unavailable in the local JVM unit-test environment.
+        }
+    }
+
+    private static void logError(String message, Throwable failure) {
+        try {
+            Log.e(TAG, message, failure);
+        } catch (RuntimeException ignored) {
+            // Android Log is unavailable in the local JVM unit-test environment.
+        }
     }
 
     private boolean isCurrent(long sessionId, PlaybackControlPort port) {
