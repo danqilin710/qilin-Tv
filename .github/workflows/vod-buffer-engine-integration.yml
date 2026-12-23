@@ -29,7 +29,7 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
       - name: Make Gradle wrapper executable
-        run: sed -i 's/\r$//' ./gradlew && chmod +x ./gradlew
+        run: sed -i 's/\\r$//' ./gradlew && chmod +x ./gradlew
       - name: Run Buffer P0 tests
         run: ./gradlew -p buffer-system clean test --no-daemon --console=plain
 
@@ -49,9 +49,9 @@ jobs:
       - name: Install Android SDK 34
         run: sdkmanager --install "platforms;android-34" "build-tools;34.0.0"
       - name: Create local Android SDK configuration
-        run: printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+        run: printf 'sdk.dir=%s\\n' "$ANDROID_HOME" > local.properties
       - name: Make Gradle wrapper executable
-        run: sed -i 's/\r$//' ./gradlew && chmod +x ./gradlew
+        run: sed -i 's/\\r$//' ./gradlew && chmod +x ./gradlew
       # Package first so a transient Robolectric/Maven outage cannot hide a
       # successfully built Debug APK. Unit tests remain mandatory and run below.
       - name: Compile and package QilinTV ARM64 Debug and Release variants
@@ -72,10 +72,27 @@ jobs:
           path: app/build/outputs/apk/arm64GenericNormal/debug/*.apk
           if-no-files-found: error
           retention-days: 14
-      - name: Run Engine and QilinTV unit tests
-        run: >
-          ./gradlew
-          :qilin-playback-engine:testDebugUnitTest
-          :app:testArm64GenericNormalDebugUnitTest
-          --no-daemon
-          --console=plain
+      - name: Run Engine and QilinTV unit tests (retry transient Maven 429)
+        shell: bash
+        run: |
+          set -uo pipefail
+          log_file="$RUNNER_TEMP/qilin-unit-tests.log"
+          for attempt in 1 2 3; do
+            echo "Unit-test attempt $attempt/3"
+            ./gradlew :qilin-playback-engine:testDebugUnitTest :app:testArm64GenericNormalDebugUnitTest --no-daemon --console=plain 2>&1 | tee "$log_file"
+            gradle_status=${PIPESTATUS[0]}
+            if [ "$gradle_status" -eq 0 ]; then
+              exit 0
+            fi
+            if ! grep -Eq 'Received status code 429|HTTP 429|Too Many Requests' "$log_file"; then
+              echo "Unit tests failed for a reason other than Maven HTTP 429; not retrying."
+              exit "$gradle_status"
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              delay=$((attempt * 30))
+              echo "Maven Central rate-limited this request; waiting ${delay}s before retry."
+              sleep "$delay"
+            fi
+          done
+          echo "Unit tests still blocked by Maven HTTP 429 after 3 attempts."
+          exit 1
