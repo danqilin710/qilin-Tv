@@ -44,6 +44,14 @@ public final class DebugVodControllerEventAdapter {
         return currentSessionId;
     }
 
+    /** Reset one-shot playback events when the same engine session accepts a new media item. */
+    public void onNewItem() {
+        if (releaseStarted || releaseCompleted) {
+            throw new IllegalStateException("Cannot begin a media item while the session is releasing");
+        }
+        stateMapper.resetForNewItem();
+    }
+
     /**
      * Closes the current session to further callbacks before requesting engine release.
      * A new session cannot begin until onSessionReleased acknowledges completion.
