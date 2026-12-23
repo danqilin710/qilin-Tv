@@ -1182,6 +1182,7 @@ public class PlayFragment extends BaseLazyFragment {
                     }
                     String flag = info.optString("flag");
                     String url = info.getString("url");
+                    if (!TextUtils.isEmpty(url)) episodeSwitchPending = false;
                     String danmaku = info.optString("danmaku");
                     HashMap<String, String> headers = null;
                     webUserAgent = null;
@@ -1217,10 +1218,10 @@ public class PlayFragment extends BaseLazyFragment {
                     }
                     checkDanmu(danmaku);
                 } catch (Throwable th) {
-                    errorWithRetry("获取播放信息错误", true);
+                    errorWithRetry("获取播放信息错误", !episodeSwitchPending);
                 }
             } else {
-                errorWithRetry("获取播放信息错误", true);
+                errorWithRetry("获取播放信息错误", !episodeSwitchPending);
             }
         }        
     };
@@ -1446,6 +1447,7 @@ public class PlayFragment extends BaseLazyFragment {
             }
             return;
         }
+        episodeSwitchPending = true;
         mVodInfo.playIndex++;
         mVodInfo.playGroup += mVodInfo.playIndex / mVodInfo.playGroupCount;
         mVodInfo.playIndex = mVodInfo.playIndex %  mVodInfo.playGroupCount;
@@ -1530,6 +1532,8 @@ public class PlayFragment extends BaseLazyFragment {
     private boolean playSwitched = false;
     private volatile PlaybackCandidates.Candidate failoverCandidate = null;
     private long playRequestAt = 0;
+    /** Keep the standalone player open if the next episode's source lookup fails. */
+    private boolean episodeSwitchPending = false;
     private long playerStartAt = 0;
     private boolean firstFrameRecorded = false;
 
