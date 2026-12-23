@@ -67,18 +67,18 @@ public final class PlaybackDiagnostics {
         if (crashFiles != null && crashFiles.length > 0) {
             java.util.Arrays.sort(crashFiles, (a, b) ->
                     Long.compare(b.lastModified(), a.lastModified()));
-            result.append("\\n========== 最近崩溃堆栈（本机） ==========\\n");
+            result.append("\n========== 最近崩溃堆栈（本机） ==========\n");
             int count = Math.min(3, crashFiles.length);
             for (int i = 0; i < count; i++) {
                 appendFile(result, crashFiles[i].getName(), crashFiles[i], 9000);
             }
         } else {
-            result.append("\\n暂无完整崩溃堆栈文件。\\n");
+            result.append("\n暂无完整崩溃堆栈文件。\n");
         }
 
         if (result.length() == 0) return "暂无播放诊断记录";
         if (result.length() > maxChars) {
-            return "（仅显示最近内容；完整崩溃文件仍保存在本机）\\n"
+            return "（仅显示最近内容；完整崩溃文件仍保存在本机）\n"
                     + result.substring(result.length() - maxChars);
         }
         return result.toString();
@@ -86,20 +86,20 @@ public final class PlaybackDiagnostics {
 
     private static void appendFile(StringBuilder target, String title, File file, int limit) {
         if (file == null || !file.isFile()) return;
-        target.append("\\n========== ").append(title).append(" ==========\\n");
+        target.append("\n========== ").append(title).append(" ==========\n");
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(
                 new FileInputStream(file), StandardCharsets.UTF_8))) {
             String line;
             StringBuilder content = new StringBuilder();
-            while ((line = reader.readLine()) != null) content.append(line).append('\\n');
+            while ((line = reader.readLine()) != null) content.append(line).append('\n');
             if (content.length() > limit) {
-                target.append("（该文件仅显示末尾内容）\\n")
+                target.append("（该文件仅显示末尾内容）\n")
                         .append(content.substring(content.length() - limit));
             } else {
                 target.append(content);
             }
         } catch (Throwable ignored) {
-            target.append("读取失败\\n");
+            target.append("读取失败\n");
         }
     }
 
