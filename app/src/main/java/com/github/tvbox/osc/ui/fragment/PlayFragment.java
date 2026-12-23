@@ -729,7 +729,11 @@ public class PlayFragment extends BaseLazyFragment {
             requireActivity().runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
-                    if (finish) {
+                    if (finish && isStandalone()) {
+                        // A failed source lookup must not tear down the whole standalone
+                        // player host. Keep the error visible so the user can retry or exit.
+                        setTip(err, false, true);
+                    } else if (finish) {
                         Toast.makeText(mContext, err, Toast.LENGTH_SHORT).show();
                         finishStandaloneHost();
                     } else {
