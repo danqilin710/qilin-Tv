@@ -16,6 +16,8 @@ import com.qilin.playback.engine.vod.TaskCallScope;
 import com.qilin.playback.engine.vod.VodRequest;
 import com.qilin.playback.engine.vod.VodUpstreamFactory;
 
+import com.github.tvbox.osc.BuildConfig;
+
 import java.io.IOException;
 import java.io.EOFException;
 import java.io.InputStream;
