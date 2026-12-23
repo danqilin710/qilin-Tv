@@ -164,6 +164,11 @@ android {
 
     testOptions {
         unitTests.all {
+            // Robolectric fetches instrumented Android runtime jars itself (outside
+            // Gradle repository resolution). Use Maven Central's canonical endpoint
+            // instead of repo1.maven.org, which returned HTTP 429 in GitHub Actions.
+            systemProperty "robolectric.dependency.repo.id", "maven-central"
+            systemProperty "robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2"
             testLogging {
                 events "failed"
                 exceptionFormat "full"
