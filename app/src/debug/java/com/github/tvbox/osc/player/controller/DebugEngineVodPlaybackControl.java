@@ -40,7 +40,7 @@ public final class DebugEngineVodPlaybackControl
             final PlaybackSnapshot snapshot;
             try {
                 snapshot = port.snapshot();
-            } catch (RuntimeException releasedOrUnavailable) {
+            } catch (IllegalStateException releasedOrUnavailable) {
                 // Port release is asynchronous. A queued progress tick may race
                 // with engine shutdown; stop polling instead of crashing the host.
                 stopProgress();
