@@ -1,6 +1,8 @@
 package com.github.tvbox.osc.playback.buffer;
 
 import android.net.Uri;
+import android.os.SystemClock;
+import android.util.Log;
 
 import androidx.annotation.Nullable;
 import androidx.media3.common.C;
@@ -55,6 +57,8 @@ import okhttp3.ResponseBody;
  */
 public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory, AutoCloseable {
     private static final String POLICY_VERSION = "qilin-buffer-policy-v1";
+    private static final String TAG = "QilinBufferIO";
+    private static final long SLOW_IO_THRESHOLD_MS = 500L;
     private static final int MAX_TRACKED_PRODUCERS = 128;
     private static final Pattern CONTENT_RANGE =
             Pattern.compile("(?i)bytes (\\d+)-(\\d+)/(\\d+|\\*)");
@@ -386,7 +390,13 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                 Call nextCall = client.newCall(upstreamRequest);
                 call = nextCall;
                 if (cancelled) nextCall.cancel();
+                long upstreamRequestStartedAtMs = SystemClock.elapsedRealtime();
                 response = nextCall.execute();
+                long responseHeadersWaitMs = SystemClock.elapsedRealtime() - upstreamRequestStartedAtMs;
+                if (BuildConfig.DEBUG && responseHeadersWaitMs >= SLOW_IO_THRESHOLD_MS) {
+                    Log.i(TAG, "BUFFER_IO stage=UPSTREAM_HEADERS wait_ms=" + responseHeadersWaitMs
+                            + " uri_fp=" + sha256(dataSourceUri));
+                }
                 if (cancelled) throw new IOException("buffer producer cancelled");
                 ResponseBody body = response.body();
                 if (body == null) throw new IOException("upstream response has no body");
@@ -414,10 +424,24 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                     if (outputLength != C.LENGTH_UNSET) {
                         wanted = (int) Math.min((long) wanted, outputLength - written);
                     }
+                    long upstreamReadStartedAtMs = SystemClock.elapsedRealtime();
                     int count = input.read(buffer, 0, wanted);
+                    long upstreamReadWaitMs = SystemClock.elapsedRealtime() - upstreamReadStartedAtMs;
+                    if (BuildConfig.DEBUG && upstreamReadWaitMs >= SLOW_IO_THRESHOLD_MS) {
+                        Log.i(TAG, "BUFFER_IO stage=UPSTREAM_READ wait_ms=" + upstreamReadWaitMs
+                                + " written_bytes=" + written
+                                + " uri_fp=" + sha256(dataSourceUri));
+                    }
                     if (count < 0) break;
                     if (count == 0) continue;
+                    long bufferWriteStartedAtMs = SystemClock.elapsedRealtime();
                     writer.write(buffer, 0, count);
+                    long bufferWriteWaitMs = SystemClock.elapsedRealtime() - bufferWriteStartedAtMs;
+                    if (BuildConfig.DEBUG && bufferWriteWaitMs >= SLOW_IO_THRESHOLD_MS) {
+                        Log.i(TAG, "BUFFER_IO stage=BUFFER_WRITE_WAIT wait_ms=" + bufferWriteWaitMs
+                                + " chunk_bytes=" + count + " written_bytes=" + written
+                                + " uri_fp=" + sha256(dataSourceUri));
+                    }
                     written += count;
                 }
                 if (cancelled) throw new IOException("buffer producer cancelled");
@@ -514,6 +538,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             for (TransferListener listener : listeners) {
                 listener.onTransferInitializing(this, dataSpec, false);
             }
+            long openStartedAtMs = SystemClock.elapsedRealtime();
             ReaderBinding acquired = acquireReader(request, purpose, dataSpec, callScope);
             binding = acquired;
             try {
@@ -522,6 +547,13 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                 // so that race cannot leave an unowned ReaderLease waiting on headers.
                 if (closedSource) throw new IOException("DataSource closed while opening");
                 metadata = acquired.producer.awaitMetadata();
+                long openWaitMs = SystemClock.elapsedRealtime() - openStartedAtMs;
+                if (BuildConfig.DEBUG && openWaitMs >= SLOW_IO_THRESHOLD_MS) {
+                    Log.i(TAG, "BUFFER_IO stage=DATA_SOURCE_OPEN wait_ms=" + openWaitMs
+                            + " purpose=" + purpose
+                            + " position=" + dataSpec.position
+                            + " uri_fp=" + sha256(dataSpec.uri.toString()));
+                }
                 if (closedSource) throw new IOException("DataSource closed while opening");
                 remaining = metadata.contentLength;
                 for (TransferListener listener : listeners) {
@@ -546,7 +578,15 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             if (remaining == 0L) return -1;
             int wanted = remaining == C.LENGTH_UNSET
                     ? length : (int) Math.min((long) length, remaining);
+            long readerWaitStartedAtMs = SystemClock.elapsedRealtime();
             int count = active.lease.read(buffer, offset, wanted);
+            long readerWaitMs = SystemClock.elapsedRealtime() - readerWaitStartedAtMs;
+            if (BuildConfig.DEBUG && readerWaitMs >= SLOW_IO_THRESHOLD_MS) {
+                Log.i(TAG, "BUFFER_IO stage=READER_WAIT wait_ms=" + readerWaitMs
+                        + " purpose=" + purpose
+                        + " remaining_bytes=" + remaining
+                        + " uri_fp=" + sha256(openedSpec.uri.toString()));
+            }
             if (count > 0) {
                 if (remaining != C.LENGTH_UNSET) remaining -= count;
                 for (TransferListener listener : listeners) {
