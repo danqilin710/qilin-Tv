@@ -103,7 +103,7 @@ final class AdaptiveBufferDataSourceFactory implements DataSource.Factory {
         private void closeAfterFailure(Throwable failure) {
             try {
                 close();
-            } catch (IOException | RuntimeException closeFailure) {
+            } catch (IOException | RuntimeException | Error closeFailure) {
                 if (failure != closeFailure) failure.addSuppressed(closeFailure);
             }
         }
