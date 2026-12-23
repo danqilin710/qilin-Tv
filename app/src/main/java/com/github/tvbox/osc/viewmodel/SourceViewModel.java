@@ -1075,21 +1075,28 @@ public class SourceViewModel extends ViewModel {
             Future<JSONObject> future = requestExecutor.submit(callable);
             try {
                 JSONObject jsonObject = future.get(15, TimeUnit.SECONDS);
-                if (playRequestSerial.get() == requestSerial) {
-                    playResult.postValue(jsonObject);
-                }
+                publishPlayResult(requestSerial, jsonObject);
             } catch (Throwable e) {
                 future.cancel(true);
                 // shutdownNow() interrupts superseded requests; do not publish their
                 // null result into the shared LiveData observed by the active episode.
-                if (playRequestSerial.get() == requestSerial
-                        && !Thread.currentThread().isInterrupted()) {
-                    e.printStackTrace();
-                    playResult.postValue(null);
+                if (!Thread.currentThread().isInterrupted()) {
+                    if (playRequestSerial.get() == requestSerial) e.printStackTrace();
+                    publishPlayResult(requestSerial, null);
                 }
             }
         });
     }
+    private void publishPlayResult(long requestSerial, @Nullable JSONObject result) {
+        // Recheck on the main thread: postValue() can queue a stale result just before
+        // a newer request increments the serial, then deliver it afterwards.
+        mainHandler.post(() -> {
+            if (playRequestSerial.get() == requestSerial) {
+                playResult.setValue(result);
+            }
+        });
+    }
+
     private static final ConcurrentHashMap<String, String> extendCache = new ConcurrentHashMap<>();
     private String getFixUrl(final String extend) {
         if(!extend.startsWith("http"))return extend;
