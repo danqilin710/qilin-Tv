@@ -326,9 +326,8 @@ public class HomeActivity extends BaseActivity {
                     return false;
                 }
                 GridFragment grid = (GridFragment) baseLazyFragment;
-                if (!grid.isLoad()) {
-                    return true;
-                }
+                // Loading must not consume DPAD_DOWN: the fragment can still focus its
+                // visible sub-category rail or grid container before data arrives.
                 return grid.focusSubCategoryOrGrid();
             }
         });
@@ -1049,8 +1048,9 @@ public class HomeActivity extends BaseActivity {
             return ((UserFragment) fragment).focusHomeHeader() || mViewPager.requestFocus();
         }
         if (fragment instanceof GridFragment) {
+            // Keep DPAD navigation usable before the first page finishes loading.
             GridFragment grid = (GridFragment) fragment;
-            return !grid.isLoad() || grid.focusSubCategoryOrGrid();
+            return grid.focusSubCategoryOrGrid();
         }
         return mViewPager.requestFocus();
     }
