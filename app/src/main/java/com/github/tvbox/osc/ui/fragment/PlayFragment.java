@@ -730,12 +730,19 @@ public class PlayFragment extends BaseLazyFragment {
     }
 
     void errorWithRetry(String err, boolean finish) {
-        if (!autoRetry()) {
+        boolean retryScheduled = false;
+        try {
+            retryScheduled = autoRetry();
+        } catch (Throwable retryError) {
+            android.util.Log.e("QilinPlayLifecycle", "autoRetry_failed standalone=" + isStandalone(), retryError);
+        }
+        if (!retryScheduled) {
             // This exception applies only to the current next-episode lookup chain.
             // Clear it after retries/failover are exhausted so later manual playback
             // errors keep the normal standalone-host behavior.
             episodeSwitchPending = false;
             if (!isAdded()) return;
+            android.util.Log.w("QilinPlayLifecycle", "play_error standalone=" + isStandalone() + " finishRequested=" + finish + " message=" + err);
             requireActivity().runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
