@@ -82,13 +82,23 @@ public class AboutActivity extends BaseActivity {
                             clipboard.setPrimaryClip(ClipData.newPlainText("QilinTV playback diagnostics", diagnosticText));
                         }
                     })
-                    .setNeutralButton("只复制崩溃堆栈", (d, which) -> {
-                        ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                        if (clipboard != null) {
-                            String crashText = PlaybackDiagnostics.readRecentCrash(this, 24000);
-                            clipboard.setPrimaryClip(ClipData.newPlainText("QilinTV crash stack", crashText));
-                            Toast.makeText(this, "已复制最近崩溃堆栈", Toast.LENGTH_SHORT).show();
-                        }
+                    .setNeutralButton("单独显示崩溃堆栈", (d, which) -> {
+                        String crashText = PlaybackDiagnostics.readRecentCrash(this, 24000);
+                        TextView crashContent = new TextView(this);
+                        crashContent.setText(crashText);
+                        crashContent.setTextIsSelectable(false);
+                        crashContent.setTextSize(14);
+                        crashContent.setTextColor(0xFFFFFFFF);
+                        int crashPadding = (int) (16 * getResources().getDisplayMetrics().density);
+                        crashContent.setPadding(crashPadding, crashPadding, crashPadding, crashPadding);
+                        ScrollView crashScroll = new ScrollView(this);
+                        crashScroll.setFillViewport(true);
+                        crashScroll.addView(crashContent);
+                        new AlertDialog.Builder(this)
+                                .setTitle("最近一次崩溃堆栈（请拍照）")
+                                .setView(crashScroll)
+                                .setPositiveButton("关闭", null)
+                                .show();
                     })
                     .setNegativeButton("关闭", null)
                     .create();
