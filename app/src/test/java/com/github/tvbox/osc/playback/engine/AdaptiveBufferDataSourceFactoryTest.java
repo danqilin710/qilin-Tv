@@ -25,7 +25,9 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
+import okhttp3.Call;
 import okhttp3.OkHttpClient;
+import okhttp3.Request;
 
 public class AdaptiveBufferDataSourceFactoryTest {
 
@@ -57,7 +59,16 @@ public class AdaptiveBufferDataSourceFactoryTest {
         assertFalse(upstream.scopes.get(0).isCancelled());
         assertFalse(upstream.scopes.get(1).isCancelled());
 
+        Call videoCall = upstream.scopes.get(0).newCall(
+                new Request.Builder().url("https://cdn.example/video/seg-1.ts").build());
+        Call audioCall = upstream.scopes.get(1).newCall(
+                new Request.Builder().url("https://cdn.example/audio/seg-1.aac").build());
+        assertTrue(upstream.scopes.get(0).hasActiveCall());
+        assertTrue(upstream.scopes.get(1).hasActiveCall());
+
         parent.cancel();
+        videoCall.cancel();
+        audioCall.cancel();
 
         assertTrue(upstream.scopes.get(0).isCancelled());
         assertTrue(upstream.scopes.get(0).isFinished());
@@ -72,16 +83,16 @@ public class AdaptiveBufferDataSourceFactoryTest {
     private static final class RecordingUpstream implements VodUpstreamFactory {
         final List<TaskCallScope> scopes = new ArrayList<>();
         final List<VodRequest> requests = new ArrayList<>();
-        final List<Purpose> purposes = new ArrayList<>();
+        final List<VodUpstreamFactory.Purpose> purposes = new ArrayList<>();
 
         @Override
-        public DataSource createDataSource(VodRequest request, Purpose purpose) {
+        public DataSource createDataSource(VodRequest request, VodUpstreamFactory.Purpose purpose) {
             throw new AssertionError("Adaptive loads must supply their child CallScope");
         }
 
         @Override
         public DataSource createDataSource(
-                VodRequest request, Purpose purpose, TaskCallScope callScope) {
+                VodRequest request, VodUpstreamFactory.Purpose purpose, TaskCallScope callScope) {
             requests.add(request);
             purposes.add(purpose);
             scopes.add(callScope);
