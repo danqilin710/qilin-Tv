@@ -1253,7 +1253,7 @@ public class HomeActivity extends BaseActivity {
         if (event.getAction() == KeyEvent.ACTION_DOWN
                 && event.getKeyCode() == KeyEvent.KEYCODE_DPAD_DOWN
                 && event.getRepeatCount() == 0
-                && mGridView != null && mGridView.hasFocus()) {
+                && mGridView != null && mGridView.hasFocus() && mViewPager != null) {
             int targetPosition = sortFocused >= 0 && sortFocused < fragments.size()
                     ? sortFocused : currentSelected;
             if (targetPosition >= 0 && targetPosition < fragments.size()) {
