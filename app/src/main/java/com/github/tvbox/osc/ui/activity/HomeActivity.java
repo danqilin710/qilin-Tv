@@ -1325,15 +1325,21 @@ public class HomeActivity extends BaseActivity {
         if (position < 0 || position >= fragments.size() || mViewPager == null) {
             return false;
         }
-        // 先同步 ViewPager 的实际页面，再向该页交接焦点，避免依赖 200ms 的分类切换延迟。
-        if (currentSelected != position) {
+        // 同时校准业务索引与 ViewPager 实际页。两者可能因延迟分类任务、
+        // Activity 暂停或 Fragment 状态恢复而短暂分离；只比较 currentSelected
+        // 会漏掉“索引正确、实际页面错误”的情况，随后焦点会交给隐藏页。
+        if (currentSelected != position || mViewPager.getCurrentItem() != position
+                || sortFocused != position) {
             mHandler.removeCallbacks(mDataRunnable);
             sortChange = false;
             currentSelected = position;
+            sortFocused = position;
             if (sortAdapter != null && position < sortAdapter.getData().size()) {
                 sortAdapter.setActivePosition(mGridView, position);
             }
-            mViewPager.setCurrentItem(position, false);
+            if (mViewPager.getCurrentItem() != position) {
+                mViewPager.setCurrentItem(position, false);
+            }
             changeTop(position != 0);
             syncTopBarWithPage();
         }
