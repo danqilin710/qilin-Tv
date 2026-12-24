@@ -379,7 +379,28 @@ public class GridFragment extends BaseLazyFragment {
         });
     }
 
+    public String getNavigationDebugState() {
+        int selected = getSelectedSubCategoryPosition();
+        RecyclerView.LayoutManager lm = mSubCategoryView == null ? null : mSubCategoryView.getLayoutManager();
+        View selectedView = lm == null || selected < 0 ? null : lm.findViewByPosition(selected);
+        int itemCount = gridAdapter == null || gridAdapter.getData() == null ? -1 : gridAdapter.getData().size();
+        return "sort=" + (sortData == null ? "null" : sortData.id)
+                + " active=" + (activeSortData == null ? "null" : activeSortData.id)
+                + " grids=" + mGrids.size() + " loaded=" + isLoad + " loading=" + isLoadingMore
+                + " page=" + page + "/" + maxPage + " items=" + itemCount
+                + " grid@" + (mGridView == null ? "null" : Integer.toHexString(System.identityHashCode(mGridView)))
+                + " gridVisible=" + (mGridView != null && mGridView.getVisibility() == View.VISIBLE)
+                + " gridFocus=" + (mGridView != null && mGridView.hasFocus())
+                + " subVisible=" + (subCategoryBar != null && subCategoryBar.getVisibility() == View.VISIBLE)
+                + " subFocus=" + (mSubCategoryView != null && mSubCategoryView.hasFocus())
+                + " subItems=" + (subCategoryAdapter == null ? -1 : subCategoryAdapter.getItemCount())
+                + " selectedSub=" + selected + " selectedView=" + selectedView
+                + " selectedHasFocus=" + (selectedView != null && selectedView.hasFocus())
+                + " stateVisible=" + (categoryState != null && categoryState.getVisibility() == View.VISIBLE);
+    }
+
     public boolean focusSubCategoryOrGrid() {
+        LOG.i("HOME_NAV", "focusSubCategoryOrGrid enter " + getNavigationDebugState());
         if (subCategoryBar != null && subCategoryBar.getVisibility() == View.VISIBLE) {
             if (mSubCategoryView != null) {
                 int sel = getSelectedSubCategoryPosition();
