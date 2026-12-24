@@ -67,24 +67,27 @@ public class DebugVodPlaybackRouteFactoryTest {
     }
 
     @Test
-    public void acceptedHlsAndDashCreateTypedRequests() {
-        final PlaybackRequest[] prepared = {null};
-        DebugVodPlaybackRouteFactory factory = new DebugVodPlaybackRouteFactory(
-                () -> request -> prepared[0] = request);
+    public void hlsAndDashRemainOnLegacyPathUntilAdaptivePlaybackIsValidated() {
+        final int[] creates = {0};
+        final int[] prepares = {0};
+        DebugVodPlaybackRouteFactory factory = new DebugVodPlaybackRouteFactory(() -> {
+            creates[0]++;
+            return request -> prepares[0]++;
+        });
 
         DebugVodPlaybackRouteFactory.RouteResult hls = factory.route(
                 "https://cdn.example/master.m3u8?token=abc", null,
                 "content", "source", "hls", null);
-        assertTrue(hls.isAccepted());
-        assertTrue(hls.isDispatched());
-        assertEquals(PlaybackRequest.Format.HLS, prepared[0].format());
-
         DebugVodPlaybackRouteFactory.RouteResult dash = factory.route(
                 "https://cdn.example/manifest.mpd", null,
                 "content", "source", "dash", null);
-        assertTrue(dash.isAccepted());
-        assertTrue(dash.isDispatched());
-        assertEquals(PlaybackRequest.Format.DASH, prepared[0].format());
+
+        assertFalse(hls.isAccepted());
+        assertFalse(dash.isAccepted());
+        assertFalse(hls.isDispatched());
+        assertFalse(dash.isDispatched());
+        assertEquals(0, creates[0]);
+        assertEquals(0, prepares[0]);
     }
 
     @Test
