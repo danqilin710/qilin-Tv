@@ -165,7 +165,7 @@ public class AboutActivity extends BaseActivity {
             public void run() {
                 int index = pageIndex[0];
                 String payload = "QilinTV 崩溃堆栈 第" + (index + 1) + "/" + pages.size()
-                        + "页\\n" + pages.get(index);
+                        + "页\n" + pages.get(index);
                 try {
                     Map<EncodeHintType, Object> hints = new EnumMap<>(EncodeHintType.class);
                     hints.put(EncodeHintType.CHARACTER_SET, "UTF-8");
