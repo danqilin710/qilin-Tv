@@ -847,27 +847,27 @@ public class HomeActivity extends BaseActivity {
     protected void onResume() {
         super.onResume();
 
-        // takagen99 : Switch to show / hide source title
-        // 搜索/历史等子页面返回时，onPause 可能已清除待执行的分类切换任务。
-        // 恢复前台时以分类栏当前焦点为准，同步 ViewPager，避免分类页与焦点索引错位。
-        if (sortFocused >= 0 && sortFocused < fragments.size()
-                && sortFocused < sortAdapter.getData().size()
-                && mViewPager != null) {
-            mHandler.removeCallbacks(mDataRunnable);
-            sortChange = false;
-            currentSelected = sortFocused;
-            sortAdapter.setActivePosition(mGridView, sortFocused);
-            mViewPager.setCurrentItem(sortFocused, false);
-            changeTop(sortFocused != 0);
-            syncTopBarWithPage();
-        }
+        
 
-        // 播放器等全屏 Activity 返回时，恢复原分类内的焦点。
-        // onPause 会清空 Handler 队列，因此不能依赖离开前尚未执行的焦点任务。
+        // 恢复时以 onPause 捕获的实际离开页面为准。
+        // sortFocused 只代表分类栏焦点，海报/子分类区域可能使它落后于 currentSelected。
         final View restoreFocus = focusBeforePause;
         final int restorePage = focusPageBeforePause;
         focusBeforePause = null;
         focusPageBeforePause = -1;
+
+        if (restorePage >= 0 && restorePage < fragments.size()
+                && restorePage < sortAdapter.getData().size()
+                && mViewPager != null) {
+            mHandler.removeCallbacks(mDataRunnable);
+            sortChange = false;
+            currentSelected = restorePage;
+            sortAdapter.setActivePosition(mGridView, restorePage);
+            mViewPager.setCurrentItem(restorePage, false);
+            changeTop(restorePage != 0);
+            syncTopBarWithPage();
+        }
+
         if (restoreFocus != null && restorePage == currentSelected) {
             mGridView.post(() -> {
                 if (isFinishing() || isDestroyed() || currentSelected != restorePage) {
