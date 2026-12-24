@@ -58,29 +58,25 @@ public final class PlaybackDiagnostics {
         if (context == null) return "诊断记录不可用";
         StringBuilder result = new StringBuilder();
         File filesDir = context.getApplicationContext().getFilesDir();
-        File playbackFile = new File(new File(filesDir, DIR_NAME), FILE_NAME);
-        appendFile(result, "播放事件记录", playbackFile, 12000);
 
+        // Put the newest crash report first so a single copy includes the exception
+        // message and its first stack frames without requiring a separate TV dialog.
         File crashDir = new File(filesDir, "crash");
         File[] crashFiles = crashDir.listFiles((dir, name) ->
                 name.startsWith("crash_") && name.endsWith(".log"));
         if (crashFiles != null && crashFiles.length > 0) {
             java.util.Arrays.sort(crashFiles, (a, b) ->
                     Long.compare(b.lastModified(), a.lastModified()));
-            result.append("\n========== 最近崩溃堆栈（本机） ==========\n");
-            int count = Math.min(3, crashFiles.length);
-            for (int i = 0; i < count; i++) {
-                appendFile(result, crashFiles[i].getName(), crashFiles[i], 9000);
-            }
+            appendFile(result, "最近崩溃堆栈（本机）", crashFiles[0], 12000);
         } else {
-            result.append("\n暂无完整崩溃堆栈文件。\n");
+            result.append("暂无完整崩溃堆栈文件。\n");
         }
 
+        // Include a shorter event window after the stack trace.
+        File playbackFile = new File(new File(filesDir, DIR_NAME), FILE_NAME);
+        appendFile(result, "最近播放事件记录", playbackFile, 4000);
         if (result.length() == 0) return "暂无播放诊断记录";
-        if (result.length() > maxChars) {
-            return "（仅显示最近内容；完整崩溃文件仍保存在本机）\n"
-                    + result.substring(result.length() - maxChars);
-        }
+        if (result.length() > maxChars) return result.substring(0, maxChars);
         return result.toString();
     }
 
@@ -112,8 +108,8 @@ public final class PlaybackDiagnostics {
             StringBuilder content = new StringBuilder();
             while ((line = reader.readLine()) != null) content.append(line).append('\n');
             if (content.length() > limit) {
-                target.append("（该文件仅显示末尾内容）\n")
-                        .append(content.substring(content.length() - limit));
+                target.append("（内容较长，以下保留文件开头的异常信息和首段调用栈）\n")
+                        .append(content.substring(0, limit));
             } else {
                 target.append(content);
             }
