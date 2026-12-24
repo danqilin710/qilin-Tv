@@ -288,12 +288,7 @@ public class HomeActivity extends BaseActivity {
                 if (sortFocused < 0 || sortFocused >= fragments.size()) {
                     return false;
                 }
-                if (direction == View.FOCUS_UP) {
-                    BaseLazyFragment baseLazyFragment = fragments.get(sortFocused);
-                    if ((baseLazyFragment instanceof GridFragment)) {
-                        ((GridFragment) baseLazyFragment).forceRefresh();
-                    }
-                }
+                // 分类栏的 UP 只负责焦点导航，不应刷新当前分类数据。
                 if (direction == View.FOCUS_RIGHT) {
                     // 最后一个分类再往右没有可聚焦元素，停在原处
                     return true;
@@ -310,9 +305,6 @@ public class HomeActivity extends BaseActivity {
                     return false;
                 }
                 GridFragment grid = (GridFragment) baseLazyFragment;
-                if (!grid.isLoad()) {
-                    return true;
-                }
                 return grid.focusSubCategoryOrGrid();
             }
         });
@@ -463,7 +455,21 @@ public class HomeActivity extends BaseActivity {
                 }
                 initViewPager(absXml);
                 // takagen99 : Switch to show / hide source title
-                SourceBean home = ApiConfig.get().getHomeSourceBean();
+                // 搜索/历史等子页面返回时，onPause 可能已清除待执行的分类切换任务。
+        // 恢复前台时以分类栏当前焦点为准，同步 ViewPager，避免分类页与焦点索引错位。
+        if (sortFocused >= 0 && sortFocused < fragments.size()
+                && sortFocused < sortAdapter.getData().size()
+                && mViewPager != null) {
+            mHandler.removeCallbacks(mDataRunnable);
+            sortChange = false;
+            currentSelected = sortFocused;
+            sortAdapter.setActivePosition(mGridView, sortFocused);
+            mViewPager.setCurrentItem(sortFocused, false);
+            changeTop(sortFocused != 0);
+            syncTopBarWithPage();
+        }
+
+        SourceBean home = ApiConfig.get().getHomeSourceBean();
                 tvName.clearAnimation();
                 if (HomeShow && home != null && home.getName() != null && !home.getName().isEmpty()) {
                     tvName.setText(home.getName());
