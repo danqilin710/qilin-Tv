@@ -165,6 +165,7 @@ public class HomeActivity extends BaseActivity {
         new Thread(() -> ControlManager.get().startServer()).start();
 
         initView();
+        installHomeFocusTracker();
         initViewModel();
         useCacheConfig = false;
         Intent intent = getIntent();
@@ -908,13 +909,40 @@ public class HomeActivity extends BaseActivity {
         UpdateManager.checkOnHome(this);
     }
 
+    private void installHomeFocusTracker() {
+        homeDecorView = getWindow() == null ? null : getWindow().getDecorView();
+        if (homeDecorView == null) return;
+        homeFocusListener = (oldFocus, newFocus) -> {
+            // 只记录 Home 自身窗口中的有效焦点；独立弹窗不会覆盖它。
+            if (newFocus != null && newFocus.isAttachedToWindow()
+                    && newFocus.getRootView() == homeDecorView) {
+                lastHomeWindowFocus = newFocus;
+                lastHomeFocusPage = mGridView != null && mGridView.hasFocus()
+                        ? sortFocused : currentSelected;
+            }
+        };
+        homeDecorView.getViewTreeObserver().addOnGlobalFocusChangeListener(homeFocusListener);
+        View focused = getCurrentFocus();
+        if (focused != null && focused.isAttachedToWindow()
+                && focused.getRootView() == homeDecorView) {
+            lastHomeWindowFocus = focused;
+            lastHomeFocusPage = mGridView != null && mGridView.hasFocus()
+                    ? sortFocused : currentSelected;
+        }
+    }
+
     @Override
     protected void onPause() {
-        // 必须在播放器覆盖本窗口前记录焦点；返回时恢复同一分类中的操作位置。
+        // 优选弹窗持有独立 Window 时 getCurrentFocus() 可能为空，回退到此前记录的 Home 焦点。
         View focused = getCurrentFocus();
-        if (focused != null && focused.isAttachedToWindow()) {
+        if (focused != null && focused.isAttachedToWindow()
+                && focused.getRootView() == homeDecorView) {
             focusBeforePause = focused;
-            focusPageBeforePause = currentSelected;
+            focusPageBeforePause = mGridView != null && mGridView.hasFocus()
+                    ? sortFocused : currentSelected;
+        } else if (lastHomeWindowFocus != null && lastHomeWindowFocus.isAttachedToWindow()) {
+            focusBeforePause = lastHomeWindowFocus;
+            focusPageBeforePause = lastHomeFocusPage;
         } else {
             focusBeforePause = null;
             focusPageBeforePause = -1;
@@ -1352,6 +1380,11 @@ public class HomeActivity extends BaseActivity {
 
     @Override
     protected void onDestroy() {
+        if (homeDecorView != null && homeFocusListener != null) {
+            android.view.ViewTreeObserver observer = homeDecorView.getViewTreeObserver();
+            if (observer.isAlive()) observer.removeOnGlobalFocusChangeListener(homeFocusListener);
+            homeFocusListener = null;
+        }
         // 视图树仍挂在窗口上时移除全局焦点监听
         if (ambientBackdrop != null) {
             ambientBackdrop.release();
