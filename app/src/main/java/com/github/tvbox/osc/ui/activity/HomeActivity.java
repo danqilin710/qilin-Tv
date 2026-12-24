@@ -891,15 +891,20 @@ public class HomeActivity extends BaseActivity {
             });
         }
 
+        // 品牌文字不应在 Activity 恢复后继续执行初始化阶段的淡入动画。
+        if (tvName != null) tvName.clearAnimation();
         SourceBean home = ApiConfig.get().getHomeSourceBean();
         if (Hawk.get(HawkConfig.HOME_SHOW_SOURCE, false)) {
             if (home != null && home.getName() != null && !home.getName().isEmpty()) {
                 tvName.setText(home.getName());
-                tvName.clearAnimation();
+            } else {
+                tvName.setText(R.string.app_name);
             }
         } else {
             tvName.setText(R.string.app_name);
         }
+        // Fragment 视图可能在 Home 暂停期间重建；即使模式值没变化，也要重新下发状态。
+        setPosterBrowseMode(posterBrowseMode);
 
         // 顶部控制与时间元素按用户需求移除，始终保持隐藏
         if (tvFind != null) tvFind.setVisibility(View.GONE);
@@ -1117,8 +1122,9 @@ public class HomeActivity extends BaseActivity {
      * 首页顶栏的显隐由 {@link #setTopBarProgress(float)} 跟随列表滚动平滑过渡。
      */
     public void setPosterBrowseMode(boolean immersive) {
-        if (posterBrowseMode == immersive) return;
         posterBrowseMode = immersive;
+        // 不以标志值是否变化决定是否刷新：ViewPager/Fragment 可能在后台期间重建，
+        // 新视图仍需要接收当前浏览状态。
         updateFragmentPosterBrowseMode(currentSelected, immersive);
         if (sortFocused != currentSelected) {
             updateFragmentPosterBrowseMode(sortFocused, immersive);
@@ -1493,12 +1499,13 @@ public class HomeActivity extends BaseActivity {
 
     private void tvNameAnimation()
     {
-        AlphaAnimation blinkAnimation = new AlphaAnimation(0.0f, 1.0f);
-        blinkAnimation.setDuration(500);
-        blinkAnimation.setStartOffset(20);
-        blinkAnimation.setRepeatMode(Animation.REVERSE);
-        blinkAnimation.setRepeatCount(Animation.INFINITE);
-        tvName.startAnimation(blinkAnimation);
+        if (tvName == null) return;
+        tvName.clearAnimation();
+        AlphaAnimation entranceAnimation = new AlphaAnimation(0.0f, 1.0f);
+        entranceAnimation.setDuration(420);
+        entranceAnimation.setStartOffset(20);
+        entranceAnimation.setRepeatCount(0);
+        tvName.startAnimation(entranceAnimation);
     }
 //    public void onClick(View v) {
 //        FastClickCheckUtil.check(v);
