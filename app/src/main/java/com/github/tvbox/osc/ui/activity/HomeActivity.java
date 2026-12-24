@@ -455,21 +455,7 @@ public class HomeActivity extends BaseActivity {
                 }
                 initViewPager(absXml);
                 // takagen99 : Switch to show / hide source title
-                // 搜索/历史等子页面返回时，onPause 可能已清除待执行的分类切换任务。
-        // 恢复前台时以分类栏当前焦点为准，同步 ViewPager，避免分类页与焦点索引错位。
-        if (sortFocused >= 0 && sortFocused < fragments.size()
-                && sortFocused < sortAdapter.getData().size()
-                && mViewPager != null) {
-            mHandler.removeCallbacks(mDataRunnable);
-            sortChange = false;
-            currentSelected = sortFocused;
-            sortAdapter.setActivePosition(mGridView, sortFocused);
-            mViewPager.setCurrentItem(sortFocused, false);
-            changeTop(sortFocused != 0);
-            syncTopBarWithPage();
-        }
-
-        SourceBean home = ApiConfig.get().getHomeSourceBean();
+                SourceBean home = ApiConfig.get().getHomeSourceBean();
                 tvName.clearAnimation();
                 if (HomeShow && home != null && home.getName() != null && !home.getName().isEmpty()) {
                     tvName.setText(home.getName());
@@ -853,6 +839,20 @@ public class HomeActivity extends BaseActivity {
         super.onResume();
 
         // takagen99 : Switch to show / hide source title
+        // 搜索/历史等子页面返回时，onPause 可能已清除待执行的分类切换任务。
+        // 恢复前台时以分类栏当前焦点为准，同步 ViewPager，避免分类页与焦点索引错位。
+        if (sortFocused >= 0 && sortFocused < fragments.size()
+                && sortFocused < sortAdapter.getData().size()
+                && mViewPager != null) {
+            mHandler.removeCallbacks(mDataRunnable);
+            sortChange = false;
+            currentSelected = sortFocused;
+            sortAdapter.setActivePosition(mGridView, sortFocused);
+            mViewPager.setCurrentItem(sortFocused, false);
+            changeTop(sortFocused != 0);
+            syncTopBarWithPage();
+        }
+
         SourceBean home = ApiConfig.get().getHomeSourceBean();
         if (Hawk.get(HawkConfig.HOME_SHOW_SOURCE, false)) {
             if (home != null && home.getName() != null && !home.getName().isEmpty()) {
