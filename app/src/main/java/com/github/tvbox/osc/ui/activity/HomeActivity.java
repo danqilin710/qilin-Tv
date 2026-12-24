@@ -1248,7 +1248,8 @@ public class HomeActivity extends BaseActivity {
         }
         if (fragment instanceof GridFragment) {
             GridFragment grid = (GridFragment) fragment;
-            return !grid.isLoad() || grid.focusSubCategoryOrGrid();
+            // 未加载完成不等于焦点交接成功；返回 false 让下一帧继续重试。
+            return grid.isLoad() && grid.focusSubCategoryOrGrid();
         }
         return mViewPager.requestFocus();
     }
