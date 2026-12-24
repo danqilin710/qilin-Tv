@@ -284,6 +284,10 @@ public class HomeActivity extends BaseActivity {
         });
         this.mGridView.setOnInBorderKeyEventListener(new TvRecyclerView.OnInBorderKeyEventListener() {
             public boolean onInBorderKeyEvent(int direction, View view) {
+                // 分类数据刷新或页面重建期间，焦点索引可能短暂失效；边界回调必须先校验。
+                if (sortFocused < 0 || sortFocused >= fragments.size()) {
+                    return false;
+                }
                 if (direction == View.FOCUS_UP) {
                     BaseLazyFragment baseLazyFragment = fragments.get(sortFocused);
                     if ((baseLazyFragment instanceof GridFragment)) {
@@ -1187,7 +1191,9 @@ public class HomeActivity extends BaseActivity {
         public void run() {
             if (sortChange) {
                 sortChange = false;
-                if (sortFocused != currentSelected) {
+                if (sortFocused >= 0 && sortFocused < fragments.size()
+                        && sortFocused < sortAdapter.getData().size()
+                        && sortFocused != currentSelected && mViewPager != null) {
                     currentSelected = sortFocused;
                     sortAdapter.setActivePosition(mGridView, currentSelected);
                     mViewPager.setCurrentItem(sortFocused, false);
@@ -1220,22 +1226,41 @@ public class HomeActivity extends BaseActivity {
      * 某些电视遥控器上，TvRecyclerView 的边界焦点回调可能先于 ViewPager
      * 完成页面切换；因此等页面切换完成后重试，避免按键被旧页面吞掉。
      */
-    private void retryFocusCategoryContent(int position, int attemptsRemaining) {
-        if (position != sortFocused || position < 0 || position >= fragments.size()) {
-            return;
+    private boolean focusCategoryContent(int position) {
+        if (position < 0 || position >= fragments.size() || mViewPager == null) {
+            return false;
+        }
+        // 先同步 ViewPager 的实际页面，再向该页交接焦点，避免依赖 200ms 的分类切换延迟。
+        if (currentSelected != position) {
+            mHandler.removeCallbacks(mDataRunnable);
+            sortChange = false;
+            currentSelected = position;
+            if (sortAdapter != null && position < sortAdapter.getData().size()) {
+                sortAdapter.setActivePosition(mGridView, position);
+            }
+            mViewPager.setCurrentItem(position, false);
+            changeTop(position != 0);
+            syncTopBarWithPage();
         }
         BaseLazyFragment fragment = fragments.get(position);
-        boolean focused = false;
         if (fragment instanceof UserFragment) {
-            focused = ((UserFragment) fragment).focusHomeHeader();
-        } else if (fragment instanceof GridFragment) {
-            focused = ((GridFragment) fragment).focusSubCategoryOrGrid();
-        } else if (mViewPager != null) {
-            focused = mViewPager.requestFocus();
+            return ((UserFragment) fragment).focusHomeHeader();
         }
-        if (!focused && attemptsRemaining > 0 && mViewPager != null) {
+        if (fragment instanceof GridFragment) {
+            GridFragment grid = (GridFragment) fragment;
+            return !grid.isLoad() || grid.focusSubCategoryOrGrid();
+        }
+        return mViewPager.requestFocus();
+    }
+
+    private void retryFocusCategoryContent(int position, int attemptsRemaining) {
+        if (position != sortFocused || position < 0 || position >= fragments.size()
+                || mViewPager == null) {
+            return;
+        }
+        if (!focusCategoryContent(position) && attemptsRemaining > 0) {
             mViewPager.postDelayed(
-                    () -> retryFocusCategoryContent(position, attemptsRemaining - 1), 160L);
+                    () -> retryFocusCategoryContent(position, attemptsRemaining - 1), 120L);
         }
     }
 
@@ -1248,8 +1273,8 @@ public class HomeActivity extends BaseActivity {
         if (topHide < 0)
             return false;
 
-        // 直接从分类栏处理首次向下键，不依赖不同电视盒子对 RecyclerView
-        // 边界焦点搜索的实现差异。延迟到分类页切换后再定位子分类/内容。
+        // 分类栏首次向下：先同步当前分类页，再在下一帧请求内容焦点。
+        // 不再先吞键、等待 240ms 后才切页，避免焦点请求落在未显示的旧页面上。
         if (event.getAction() == KeyEvent.ACTION_DOWN
                 && event.getKeyCode() == KeyEvent.KEYCODE_DPAD_DOWN
                 && event.getRepeatCount() == 0
@@ -1258,8 +1283,8 @@ public class HomeActivity extends BaseActivity {
                     ? sortFocused : currentSelected;
             if (targetPosition >= 0 && targetPosition < fragments.size()) {
                 final int expectedPosition = targetPosition;
-                mViewPager.postDelayed(
-                        () -> retryFocusCategoryContent(expectedPosition, 5), 240L);
+                focusCategoryContent(expectedPosition);
+                mViewPager.post(() -> retryFocusCategoryContent(expectedPosition, 5));
                 return true;
             }
         }
