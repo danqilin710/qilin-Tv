@@ -41,6 +41,7 @@ import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.MD5;
 import com.github.tvbox.osc.util.CategoryOrganizer;
+import com.github.tvbox.osc.util.DoubanCatalog;
 import com.github.tvbox.osc.viewmodel.SourceViewModel;
 import com.orhanobut.hawk.Hawk;
 import com.owen.tvrecyclerview.widget.TvRecyclerView;
