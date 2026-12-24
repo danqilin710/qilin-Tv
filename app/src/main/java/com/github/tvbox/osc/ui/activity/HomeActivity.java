@@ -128,6 +128,11 @@ public class HomeActivity extends BaseActivity {
     // 独立播放页覆盖 HomeActivity 时保存离开前的焦点；返回后在布局完成时恢复。
     private View focusBeforePause;
     private int focusPageBeforePause = -1;
+    // 智能优选弹窗使用独立 Window，onPause 时 Activity 当前焦点可能为空。
+    private View homeDecorView;
+    private View lastHomeWindowFocus;
+    private int lastHomeFocusPage = -1;
+    private android.view.ViewTreeObserver.OnGlobalFocusChangeListener homeFocusListener;
     private boolean posterBrowseMode = false;
     private AmbientBackdrop ambientBackdrop;
     private PosterFocusController posterFocus;
