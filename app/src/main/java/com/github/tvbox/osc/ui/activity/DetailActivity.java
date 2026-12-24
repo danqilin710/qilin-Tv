@@ -1509,8 +1509,13 @@ public class DetailActivity extends BaseActivity {
                 return;
             }
         } else if (showPreview && playFragment != null) {
-            playFragment.setPlayTitle(false);
-            playFragment.mVideoView.release();
+            // The preview Fragment may not have finished creating its controller/player
+            // when the detail request returns no data and the user immediately goes back.
+            // Let Fragment.onDestroyView() own player teardown so Engine and legacy
+            // render resources are released once, in their normal lifecycle order.
+            if (playFragment.getVodController() != null) {
+                playFragment.setPlayTitle(false);
+            }
         }
         super.onBackPressed();
     }
