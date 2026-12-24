@@ -1023,7 +1023,7 @@ public class HomeActivity extends BaseActivity {
         }
         if (fragment instanceof GridFragment) {
             GridFragment grid = (GridFragment) fragment;
-            return !grid.isLoad() || grid.focusSubCategoryOrGrid();
+            return grid.isLoad() && grid.focusSubCategoryOrGrid();
         }
         return mViewPager.requestFocus();
     }
