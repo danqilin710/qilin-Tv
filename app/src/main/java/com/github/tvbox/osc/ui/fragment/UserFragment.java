@@ -574,6 +574,11 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
                     return;
                 }
                 rv.removeOnScrollListener(this);
+                // 首页焦点交接可能跨越分类切换；旧页面的滚动回调不得抢走新页面焦点。
+                if (getActivity() instanceof HomeActivity
+                        && !((HomeActivity) getActivity()).isCurrentPage(UserFragment.this)) {
+                    return;
+                }
                 RecyclerView.LayoutManager lm = rv.getLayoutManager();
                 View target = position == 0 ? firstHeaderEntry() : (lm == null ? null : lm.findViewByPosition(position));
                 if (target != null && target.isAttachedToWindow()) {
@@ -599,8 +604,8 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
             setPosterBrowseMode(false);
         }
         if (entry.isAttachedToWindow() && entry.isShown()) {
-            entry.requestFocus();
-            return true;
+            // 只有真正取得焦点才算交接成功；失败时由 HomeActivity 的有限重试继续处理。
+            return entry.requestFocus();
         }
         list.stopScroll();
         focusAfterScroll(list, 0);
