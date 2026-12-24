@@ -870,24 +870,25 @@ public class HomeActivity extends BaseActivity {
             syncTopBarWithPage();
         }
 
-        if (restoreFocus != null && restorePage == currentSelected) {
+        if (restorePage >= 0 && restorePage == currentSelected && mGridView != null) {
             mGridView.post(() -> {
                 if (isFinishing() || isDestroyed() || currentSelected != restorePage) {
                     return;
                 }
-                if (restoreFocus.isAttachedToWindow() && restoreFocus.isShown()
-                        && restoreFocus.requestFocus()) {
+                if (restoreFocus != null && restoreFocus.isAttachedToWindow() && restoreFocus.isShown()
+                        && restoreFocus.requestFocus() && restoreFocus.hasFocus()) {
                     return;
                 }
-                // 原内容项已被回收时，至少恢复到当前分类标签，确保 DPAD_DOWN 有明确入口。
+                // 原焦点丢失、View 被回收或 Home 窗口切换时未捕获到焦点，
+                // 统一回退到当前分类标签，避免返回后遥控器没有有效焦点入口。
                 RecyclerView.LayoutManager lm = mGridView.getLayoutManager();
                 View category = lm == null ? null : lm.findViewByPosition(currentSelected);
-                if (category != null && category.isAttachedToWindow()) {
+                if (category != null && category.isAttachedToWindow()
+                        && category.requestFocus() && category.hasFocus()) {
                     sortFocusView = category;
-                    category.requestFocus();
-                } else {
-                    mGridView.requestFocus();
+                    return;
                 }
+                mGridView.requestFocus();
             });
         }
 
@@ -956,8 +957,10 @@ public class HomeActivity extends BaseActivity {
             focusBeforePause = lastHomeWindowFocus;
             focusPageBeforePause = lastHomeFocusPage;
         } else {
+            // 即使系统切换窗口时暂时拿不到 View 焦点，也保留当前页面索引；
+            // onResume 会将焦点安全回退到该页的分类标签。
             focusBeforePause = null;
-            focusPageBeforePause = -1;
+            focusPageBeforePause = currentSelected;
         }
         super.onPause();
         mHandler.removeCallbacksAndMessages(null);
