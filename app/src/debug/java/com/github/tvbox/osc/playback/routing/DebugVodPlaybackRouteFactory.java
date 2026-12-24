@@ -60,8 +60,8 @@ public final class DebugVodPlaybackRouteFactory {
     }
 
     /**
-     * Routes only positively classified MP4, HLS VOD or DASH VOD media to the Debug engine.
-     * All other media remains the caller's responsibility (the legacy Doikki path).
+     * The current integrated playback gate admits progressive MP4 only.
+     * HLS/DASH remain on the legacy path until adaptive playback is validated end-to-end.
      */
     @NonNull
     public RouteResult route(
@@ -73,7 +73,8 @@ public final class DebugVodPlaybackRouteFactory {
             @Nullable Map<String, String> headers) {
         VodPlaybackClassifier.Result classification =
                 VodPlaybackClassifier.classify(uriText, contentType);
-        if (!classification.isAccepted()) {
+        if (!classification.isAccepted()
+                || classification.format() != VodPlaybackClassifier.Format.MP4) {
             return new RouteResult(false, classification.reason(), null, false, null);
         }
 
@@ -81,18 +82,7 @@ public final class DebugVodPlaybackRouteFactory {
         try {
             URI uri = URI.create(uriText.trim());
             PlaybackRequest.Builder builder;
-            switch (classification.format()) {
-                case HLS:
-                    builder = PlaybackRequest.hlsVod(uri, contentId, sourceId, variantId);
-                    break;
-                case DASH:
-                    builder = PlaybackRequest.dashVod(uri, contentId, sourceId, variantId);
-                    break;
-                case MP4:
-                default:
-                    builder = PlaybackRequest.progressiveVod(uri, contentId, sourceId, variantId);
-                    break;
-            }
+            builder = PlaybackRequest.progressiveVod(uri, contentId, sourceId, variantId);
             if (headers != null) builder.headers(headers);
             request = builder.build();
         } catch (RuntimeException invalidRequest) {
