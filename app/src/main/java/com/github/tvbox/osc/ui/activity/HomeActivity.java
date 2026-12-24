@@ -314,7 +314,10 @@ public class HomeActivity extends BaseActivity {
                     return false;
                 }
                 GridFragment grid = (GridFragment) baseLazyFragment;
-                return grid.focusSubCategoryOrGrid();
+                boolean focused = grid.focusSubCategoryOrGrid();
+            LOG.i("HOME_NAV", "focusCategoryContent result=" + focused
+                    + " target=" + position + " " + grid.getNavigationDebugState());
+            return focused;
             }
         });
         // 点 Summer TV 品牌胶囊：打开关于页（第三轮：右上角关于角标移除后的入口）
@@ -846,6 +849,8 @@ public class HomeActivity extends BaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        LOG.i("HOME_NAV", "onResume beforeRestore " + homeNavigationDebugState()
+                + " savedPage=" + focusPageBeforePause + " savedFocus=" + focusBeforePause);
 
         
 
@@ -946,6 +951,7 @@ public class HomeActivity extends BaseActivity {
 
     @Override
     protected void onPause() {
+        LOG.i("HOME_NAV", "onPause beforeCapture " + homeNavigationDebugState());
         // 优选弹窗持有独立 Window 时 getCurrentFocus() 可能为空，回退到此前记录的 Home 焦点。
         View focused = getCurrentFocus();
         if (focused != null && focused.isAttachedToWindow()
@@ -962,6 +968,8 @@ public class HomeActivity extends BaseActivity {
             focusBeforePause = null;
             focusPageBeforePause = currentSelected;
         }
+        LOG.i("HOME_NAV", "onPause savedPage=" + focusPageBeforePause
+                + " savedFocus=" + focusBeforePause + " " + homeNavigationDebugState());
         super.onPause();
         mHandler.removeCallbacksAndMessages(null);
     }
@@ -1299,6 +1307,24 @@ public class HomeActivity extends BaseActivity {
         }
     };
 
+    private String homeNavigationDebugState() {
+        String fragment = "none";
+        if (currentSelected >= 0 && currentSelected < fragments.size()) {
+            BaseLazyFragment current = fragments.get(currentSelected);
+            fragment = current.getClass().getSimpleName() + "@"
+                    + Integer.toHexString(System.identityHashCode(current));
+            if (current instanceof GridFragment) {
+                fragment += " " + ((GridFragment) current).getNavigationDebugState();
+            }
+        }
+        return "activity@" + Integer.toHexString(System.identityHashCode(this))
+                + " current=" + currentSelected + " sort=" + sortFocused
+                + " pager=" + (mViewPager == null ? -1 : mViewPager.getCurrentItem())
+                + " pageCount=" + fragments.size()
+                + " categoryFocus=" + (mGridView != null && mGridView.hasFocus())
+                + " focus=" + getCurrentFocus() + " fragment={" + fragment + "}";
+    }
+
     public boolean isCurrentPage(BaseLazyFragment fragment) {
         return currentSelected >= 0 && currentSelected < fragments.size() && fragments.get(currentSelected) == fragment;
     }
@@ -1344,6 +1370,7 @@ public class HomeActivity extends BaseActivity {
             syncTopBarWithPage();
         }
         BaseLazyFragment fragment = fragments.get(position);
+        LOG.i("HOME_NAV", "focusCategoryContent target=" + position + " " + homeNavigationDebugState());
         if (fragment instanceof UserFragment) {
             return ((UserFragment) fragment).focusHomeHeader();
         }
