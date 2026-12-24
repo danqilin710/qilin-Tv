@@ -388,7 +388,7 @@ public class GridFragment extends BaseLazyFragment {
                     mSubCategoryView.setSelection(sel);
                     RecyclerView.LayoutManager lm = mSubCategoryView.getLayoutManager();
                     View target = lm != null ? lm.findViewByPosition(sel) : null;
-                    if (target != null && target.requestFocus()) {
+                    if (target != null && target.requestFocus() && target.hasFocus()) {
                         return true;
                     }
                     // 目标尚未完成布局时不能把“已排队”当作“已获得焦点”。
