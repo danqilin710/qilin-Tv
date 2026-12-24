@@ -154,9 +154,9 @@ public class AboutActivity extends BaseActivity {
             if (pageCount > 1) {
                 page.append("    可用遥控器选择上一页/下一页；也会每 10 秒自动翻页");
             }
-            page.append("\\n\\n");
+            page.append("\n\n");
             for (int i = startLine; i < endLine; i++) {
-                page.append(lines[i]).append('\\n');
+                page.append(lines[i]).append('\n');
             }
             pageContent.setText(page.toString());
         };
