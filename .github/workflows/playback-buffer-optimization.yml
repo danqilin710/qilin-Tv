@@ -1,6 +1,7 @@
 name: QilinTV Playback Buffer Test Build
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - test/playback-buffer-optimization
