@@ -15,6 +15,7 @@ import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.VideoSize;
+import androidx.media3.common.Tracks;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.database.StandaloneDatabaseProvider;
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor;
@@ -133,13 +134,30 @@ public final class Media3VodEngineAdapter implements PlaybackEngine {
             }
 
             @Override
+            public void onTracksChanged(Tracks tracks) {
+                if (BuildConfig.DEBUG) logTrackSelection(tracks);
+                dispatchSnapshot();
+            }
+
+            @Override
             public void onRenderedFirstFrame() {
+                if (BuildConfig.DEBUG) {
+                    Log.i(TAG, "VIDEO_FIRST_FRAME_RENDERED"
+                            + " position_ms=" + player.getCurrentPosition());
+                }
                 PlaybackListener current = listener;
                 if (current != null && !releaseStarted.get()) current.onFirstFrameRendered();
             }
 
             @Override
             public void onVideoSizeChanged(VideoSize videoSize) {
+                if (BuildConfig.DEBUG) {
+                    Log.i(TAG, "VIDEO_SIZE"
+                            + " width=" + videoSize.width
+                            + " height=" + videoSize.height
+                            + " unapplied_rotation=" + videoSize.unappliedRotationDegrees
+                            + " pixel_ratio=" + videoSize.pixelWidthHeightRatio);
+                }
                 dispatchSnapshot();
             }
 
@@ -168,6 +186,27 @@ public final class Media3VodEngineAdapter implements PlaybackEngine {
                 dispatchSnapshot();
             }
         });
+    }
+
+    private void logTrackSelection(Tracks tracks) {
+        for (int groupIndex = 0; groupIndex < tracks.getGroups().size(); groupIndex++) {
+            Tracks.Group group = tracks.getGroups().get(groupIndex);
+            int trackType = group.getType();
+            String typeName = trackType == C.TRACK_TYPE_VIDEO ? "video"
+                    : trackType == C.TRACK_TYPE_AUDIO ? "audio" : "other";
+            for (int trackIndex = 0; trackIndex < group.length; trackIndex++) {
+                androidx.media3.common.Format format = group.getTrackFormat(trackIndex);
+                Log.i(TAG, "TRACK_SELECTION"
+                        + " type=" + typeName
+                        + " selected=" + group.isTrackSelected(trackIndex)
+                        + " supported=" + group.isTrackSupported(trackIndex)
+                        + " mime=" + format.sampleMimeType
+                        + " codecs=" + format.codecs
+                        + " size=" + format.width + "x" + format.height
+                        + " bitrate=" + format.bitrate
+                        + " frame_rate=" + format.frameRate);
+            }
+        }
     }
 
     @Override
