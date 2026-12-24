@@ -593,23 +593,33 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
      * 已被回收则先平滑回顶再聚焦。
      */
     public boolean focusHomeHeader() {
-        View entry = firstHeaderEntry();
-        RecyclerView list = currentHotList();
-        if (entry == null || list == null || userHomeHeader == null) {
-            return false;
-        }
+        // 先恢复 Hero 状态，再读取入口；setPosterBrowseMode(false) 内部会刷新 Hero。
         if (getActivity() instanceof HomeActivity) {
             ((HomeActivity) getActivity()).setPosterBrowseMode(false);
         } else {
             setPosterBrowseMode(false);
         }
-        if (entry.isAttachedToWindow() && entry.isShown()) {
-            // 只有真正取得焦点才算交接成功；失败时由 HomeActivity 的有限重试继续处理。
-            return entry.requestFocus();
+        View entry = firstHeaderEntry();
+        RecyclerView list = currentHotList();
+        if (list == null || userHomeHeader == null) {
+            return false;
+        }
+        if (entry != null && entry.isAttachedToWindow() && entry.isShown()) {
+            return entry.requestFocus() && entry.hasFocus();
+        }
+        // Hero 暂无内容时，退回首页海报墙第一项，避免首页没有可交接的焦点目标。
+        int firstPosterPosition = homeHotVodAdapter == null
+                ? -1 : homeHotVodAdapter.getHeaderLayoutCount();
+        RecyclerView.LayoutManager lm = list.getLayoutManager();
+        View firstPoster = lm != null && firstPosterPosition >= 0
+                ? lm.findViewByPosition(firstPosterPosition) : null;
+        if (firstPoster != null && firstPoster.isAttachedToWindow() && firstPoster.isShown()) {
+            return firstPoster.requestFocus() && firstPoster.hasFocus();
         }
         list.stopScroll();
-        focusAfterScroll(list, 0);
-        return true;
+        focusAfterScroll(list, entry != null ? 0 : Math.max(0, firstPosterPosition));
+        // 滚动/布局仍在进行时返回 false，让 HomeActivity 在后续帧验证并重试。
+        return entry != null && entry.hasFocus();
     }
 
     /**
