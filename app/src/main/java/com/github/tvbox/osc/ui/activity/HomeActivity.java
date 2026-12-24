@@ -1215,6 +1215,30 @@ public class HomeActivity extends BaseActivity {
         }
     }
 
+    /**
+     * 分类栏向下时显式把焦点交给当前选中页。
+     * 某些电视遥控器上，TvRecyclerView 的边界焦点回调可能先于 ViewPager
+     * 完成页面切换；因此等页面切换完成后重试，避免按键被旧页面吞掉。
+     */
+    private void retryFocusCategoryContent(int position, int attemptsRemaining) {
+        if (position != sortFocused || position < 0 || position >= fragments.size()) {
+            return;
+        }
+        BaseLazyFragment fragment = fragments.get(position);
+        boolean focused = false;
+        if (fragment instanceof UserFragment) {
+            focused = ((UserFragment) fragment).focusHomeHeader();
+        } else if (fragment instanceof GridFragment) {
+            focused = ((GridFragment) fragment).focusSubCategoryOrGrid();
+        } else if (mViewPager != null) {
+            focused = mViewPager.requestFocus();
+        }
+        if (!focused && attemptsRemaining > 0 && mViewPager != null) {
+            mViewPager.postDelayed(
+                    () -> retryFocusCategoryContent(position, attemptsRemaining - 1), 160L);
+        }
+    }
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         // 开屏动画期间吞掉按键，避免焦点在看不见的首页上乱跑
@@ -1223,6 +1247,23 @@ public class HomeActivity extends BaseActivity {
         }
         if (topHide < 0)
             return false;
+
+        // 直接从分类栏处理首次向下键，不依赖不同电视盒子对 RecyclerView
+        // 边界焦点搜索的实现差异。延迟到分类页切换后再定位子分类/内容。
+        if (event.getAction() == KeyEvent.ACTION_DOWN
+                && event.getKeyCode() == KeyEvent.KEYCODE_DPAD_DOWN
+                && event.getRepeatCount() == 0
+                && mGridView != null && mGridView.hasFocus()) {
+            int targetPosition = sortFocused >= 0 && sortFocused < fragments.size()
+                    ? sortFocused : currentSelected;
+            if (targetPosition >= 0 && targetPosition < fragments.size()) {
+                final int expectedPosition = targetPosition;
+                mViewPager.postDelayed(
+                        () -> retryFocusCategoryContent(expectedPosition, 5), 240L);
+                return true;
+            }
+        }
+
         if (event.getAction() == KeyEvent.ACTION_DOWN) {
             // 启动已自动优选列表源且播放全站智能优选，不再通过菜单键弹出手动切源弹窗
         } else if (event.getAction() == KeyEvent.ACTION_UP) {
