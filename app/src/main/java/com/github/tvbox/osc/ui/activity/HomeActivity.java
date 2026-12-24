@@ -125,6 +125,9 @@ public class HomeActivity extends BaseActivity {
     private int currentSelected = 0;
     private int sortFocused = 0;
     public View sortFocusView = null;
+    // 独立播放页覆盖 HomeActivity 时保存离开前的焦点；返回后在布局完成时恢复。
+    private View focusBeforePause;
+    private int focusPageBeforePause = -1;
     private boolean posterBrowseMode = false;
     private AmbientBackdrop ambientBackdrop;
     private PosterFocusController posterFocus;
@@ -853,6 +856,33 @@ public class HomeActivity extends BaseActivity {
             syncTopBarWithPage();
         }
 
+        // 播放器等全屏 Activity 返回时，恢复原分类内的焦点。
+        // onPause 会清空 Handler 队列，因此不能依赖离开前尚未执行的焦点任务。
+        final View restoreFocus = focusBeforePause;
+        final int restorePage = focusPageBeforePause;
+        focusBeforePause = null;
+        focusPageBeforePause = -1;
+        if (restoreFocus != null && restorePage == currentSelected) {
+            mGridView.post(() -> {
+                if (isFinishing() || isDestroyed() || currentSelected != restorePage) {
+                    return;
+                }
+                if (restoreFocus.isAttachedToWindow() && restoreFocus.isShown()
+                        && restoreFocus.requestFocus()) {
+                    return;
+                }
+                // 原内容项已被回收时，至少恢复到当前分类标签，确保 DPAD_DOWN 有明确入口。
+                RecyclerView.LayoutManager lm = mGridView.getLayoutManager();
+                View category = lm == null ? null : lm.findViewByPosition(currentSelected);
+                if (category != null && category.isAttachedToWindow()) {
+                    sortFocusView = category;
+                    category.requestFocus();
+                } else {
+                    mGridView.requestFocus();
+                }
+            });
+        }
+
         SourceBean home = ApiConfig.get().getHomeSourceBean();
         if (Hawk.get(HawkConfig.HOME_SHOW_SOURCE, false)) {
             if (home != null && home.getName() != null && !home.getName().isEmpty()) {
@@ -880,6 +910,15 @@ public class HomeActivity extends BaseActivity {
 
     @Override
     protected void onPause() {
+        // 必须在播放器覆盖本窗口前记录焦点；返回时恢复同一分类中的操作位置。
+        View focused = getCurrentFocus();
+        if (focused != null && focused.isAttachedToWindow()) {
+            focusBeforePause = focused;
+            focusPageBeforePause = currentSelected;
+        } else {
+            focusBeforePause = null;
+            focusPageBeforePause = -1;
+        }
         super.onPause();
         mHandler.removeCallbacksAndMessages(null);
     }
