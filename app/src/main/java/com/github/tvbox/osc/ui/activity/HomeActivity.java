@@ -314,10 +314,7 @@ public class HomeActivity extends BaseActivity {
                     return false;
                 }
                 GridFragment grid = (GridFragment) baseLazyFragment;
-                boolean focused = grid.focusSubCategoryOrGrid();
-            LOG.i("HOME_NAV", "focusCategoryContent result=" + focused
-                    + " target=" + position + " " + grid.getNavigationDebugState());
-            return focused;
+                return grid.focusSubCategoryOrGrid();
             }
         });
         // 点 Summer TV 品牌胶囊：打开关于页（第三轮：右上角关于角标移除后的入口）
@@ -1378,7 +1375,10 @@ public class HomeActivity extends BaseActivity {
             GridFragment grid = (GridFragment) fragment;
             // 列表数据未加载时也应先把焦点交给分类页的网格/空态区域，
             // 不应等待网络请求完成，否则遥控器向下会被拦截且无焦点目标。
-            return grid.focusSubCategoryOrGrid();
+            boolean focused = grid.focusSubCategoryOrGrid();
+            LOG.i("HOME_NAV", "focusCategoryContent result=" + focused
+                    + " target=" + position + " " + grid.getNavigationDebugState());
+            return focused;
         }
         return mViewPager.requestFocus();
     }
