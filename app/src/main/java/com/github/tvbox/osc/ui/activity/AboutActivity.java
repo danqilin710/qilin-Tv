@@ -126,15 +126,14 @@ public class AboutActivity extends BaseActivity {
     }
 
     /**
-     * TV remote controls cannot reliably scroll this diagnostic dialog.
-     * Show a fixed number of stack lines per page and advance automatically
-     * so the user only needs to photograph each screen.
+     * Show crash stack pages with both remote-operable buttons and a slow automatic
+     * advance. This avoids depending on ScrollView/DPAD scrolling on older TV firmware.
      */
     private void showCrashStackAutoPages() {
         String crashText = PlaybackDiagnostics.readRecentCrash(this, 60000);
         String[] lines = crashText.split("\\r?\\n", -1);
         final int linesPerPage = 8;
-        final long pageDurationMs = 5000L;
+        final long pageDurationMs = 10000L;
         final int pageCount = Math.max(1, (lines.length + linesPerPage - 1) / linesPerPage);
 
         TextView pageContent = new TextView(this);
@@ -147,26 +146,28 @@ public class AboutActivity extends BaseActivity {
 
         final int[] pageIndex = new int[]{0};
         Runnable renderPage = () -> {
-            int start = pageIndex[0] * linesPerPage;
-            int end = Math.min(lines.length, start + linesPerPage);
+            int startLine = pageIndex[0] * linesPerPage;
+            int endLine = Math.min(lines.length, startLine + linesPerPage);
             StringBuilder page = new StringBuilder();
             page.append("第 ").append(pageIndex[0] + 1).append(" / ")
                     .append(pageCount).append(" 页");
             if (pageCount > 1) {
-                page.append("    每页停留 5 秒，请连续拍照");
+                page.append("    可用遥控器选择上一页/下一页；也会每 10 秒自动翻页");
             }
             page.append("\\n\\n");
-            for (int i = start; i < end; i++) {
-                page.append(lines[i]).append('\n');
+            for (int i = startLine; i < endLine; i++) {
+                page.append(lines[i]).append('\\n');
             }
             pageContent.setText(page.toString());
         };
         renderPage.run();
 
         AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("崩溃堆栈自动翻页（请连续拍照）")
+                .setTitle("崩溃堆栈分页查看")
                 .setView(pageContent)
-                .setPositiveButton("关闭", null)
+                .setNegativeButton("关闭", null)
+                .setNeutralButton("上一页", null)
+                .setPositiveButton("下一页", null)
                 .create();
 
         Handler handler = new Handler(Looper.getMainLooper());
@@ -181,6 +182,13 @@ public class AboutActivity extends BaseActivity {
                 }
             }
         };
+        Runnable scheduleAutoAdvance = () -> {
+            handler.removeCallbacks(advancePage);
+            if (dialog.isShowing() && pageIndex[0] < pageCount - 1) {
+                handler.postDelayed(advancePage, pageDurationMs);
+            }
+        };
+
         dialog.setOnDismissListener(ignored -> handler.removeCallbacks(advancePage));
         dialog.setOnShowListener(ignored -> {
             if (dialog.getWindow() != null) {
@@ -188,7 +196,22 @@ public class AboutActivity extends BaseActivity {
                 int height = (int) (getResources().getDisplayMetrics().heightPixels * 0.82f);
                 dialog.getWindow().setLayout(width, height);
             }
-            if (pageCount > 1) handler.postDelayed(advancePage, pageDurationMs);
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+                if (pageIndex[0] > 0) {
+                    pageIndex[0]--;
+                    renderPage.run();
+                    scheduleAutoAdvance.run();
+                }
+            });
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                if (pageIndex[0] < pageCount - 1) {
+                    pageIndex[0]++;
+                    renderPage.run();
+                    scheduleAutoAdvance.run();
+                }
+            });
+            if (pageCount > 1) scheduleAutoAdvance.run();
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).requestFocus();
         });
         dialog.show();
     }
