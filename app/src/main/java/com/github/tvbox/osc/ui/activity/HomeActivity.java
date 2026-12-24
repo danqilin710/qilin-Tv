@@ -732,6 +732,16 @@ public class HomeActivity extends BaseActivity {
 
     private void initViewPager(AbsSortXml absXml) {
         setPosterBrowseMode(false);
+        // Tear down the previous pager adapter before mutating its shared Fragment list.
+        // Flush FragmentManager transactions so the next adapter cannot reattach stale pages
+        // by the same ViewPager item tags (android:switcher:<viewId>:<position>).
+        if (mViewPager.getAdapter() != null) {
+            mViewPager.setAdapter(null);
+            try {
+                getSupportFragmentManager().executePendingTransactions();
+            } catch (Throwable ignored) {
+            }
+        }
         if (sortAdapter.getData().size() > 0) {
             fragments.clear();
             currentSelected = Math.min(currentSelected, sortAdapter.getData().size() - 1);
