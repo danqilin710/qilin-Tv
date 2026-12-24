@@ -391,32 +391,21 @@ public class GridFragment extends BaseLazyFragment {
                     if (target != null && target.requestFocus()) {
                         return true;
                     }
-                    // 首次进入分类页时子项可能尚未完成布局；在布局队列中再次聚焦选中项。
-                    mSubCategoryView.post(() -> {
-                        if (!isAdded() || mSubCategoryView == null || subCategoryBar == null
-                                || subCategoryBar.getVisibility() != View.VISIBLE) {
-                            return;
-                        }
-                        int currentPosition = getSelectedSubCategoryPosition();
-                        RecyclerView.LayoutManager currentLm = mSubCategoryView.getLayoutManager();
-                        View currentTarget = currentLm != null && currentPosition >= 0
-                                ? currentLm.findViewByPosition(currentPosition) : null;
-                        if (currentTarget != null) {
-                            currentTarget.requestFocus();
-                        } else {
-                            mSubCategoryView.requestFocus();
-                        }
-                    });
-                    return true;
+                    // 目标尚未完成布局时不能把“已排队”当作“已获得焦点”。
+                    // HomeActivity 会在布局后的有限重试中再次请求，直到真实焦点落入子分类栏。
+                    if (mSubCategoryView.requestFocus() && mSubCategoryView.hasFocus()) {
+                        return true;
+                    }
+                    return false;
                 }
-                return mSubCategoryView.requestFocus();
+                return mSubCategoryView.requestFocus() && mSubCategoryView.hasFocus();
             }
         }
         if (categoryState != null && categoryState.getVisibility() == View.VISIBLE) {
-            return categoryState.requestFocus();
+            return categoryState.requestFocus() && categoryState.hasFocus();
         }
         if (mGridView != null) {
-            return mGridView.requestFocus();
+            return mGridView.requestFocus() && mGridView.hasFocus();
         }
         return false;
     }
