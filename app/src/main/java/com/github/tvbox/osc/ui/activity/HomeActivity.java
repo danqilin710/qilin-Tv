@@ -862,6 +862,8 @@ public class HomeActivity extends BaseActivity {
             mHandler.removeCallbacks(mDataRunnable);
             sortChange = false;
             currentSelected = restorePage;
+            // 恢复页面时同步分类焦点索引；DPAD_DOWN 的入口优先读取 sortFocused。
+            sortFocused = restorePage;
             sortAdapter.setActivePosition(mGridView, restorePage);
             mViewPager.setCurrentItem(restorePage, false);
             changeTop(restorePage != 0);
