@@ -1239,6 +1239,12 @@ public class HomeActivity extends BaseActivity {
     public void exitPosterBrowseAndFocusCategory() {
         setPosterBrowseMode(false);
         setTopBarProgress(0f);
+        // 从左侧导航栏返回分类栏时，以实际显示页同步焦点索引；
+        // 分类栏向下的焦点交接会优先读取 sortFocused。
+        if (currentSelected >= 0 && currentSelected < fragments.size()
+                && currentSelected < sortAdapter.getData().size()) {
+            sortFocused = currentSelected;
+        }
         // 首页回到分类 Tab 时列表一并回顶，Hero 重新可见
         if (currentSelected >= 0 && currentSelected < fragments.size()
                 && fragments.get(currentSelected) instanceof UserFragment) {
