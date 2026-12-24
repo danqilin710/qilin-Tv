@@ -152,6 +152,20 @@ public class GridFragment extends BaseLazyFragment {
     @Override
     protected void onFragmentViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onFragmentViewCreated(view, savedInstanceState);
+
+        // ViewPager keeps adjacent pages attached before they become the selected page.
+        // BaseLazyFragment defers init() until a page is visible, so give the poster RecyclerView
+        // a valid LayoutManager before the first layout pass can reach this offscreen page.
+        // initView() replaces this placeholder with the style-specific manager when the page activates.
+        TvRecyclerView initialGrid = view.findViewById(R.id.mGridView);
+        if (initialGrid != null && initialGrid.getLayoutManager() == null) {
+            if (isFolederMode()) {
+                initialGrid.setLayoutManager(new V7LinearLayoutManager(view.getContext(), 1, false));
+            } else {
+                initialGrid.setLayoutManager(new V7GridLayoutManager(view.getContext(), 5));
+            }
+        }
+
         view.getViewTreeObserver().addOnGlobalFocusChangeListener(topBarFocusSync);
         initViewModel();
     }
