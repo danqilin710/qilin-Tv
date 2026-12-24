@@ -1248,8 +1248,9 @@ public class HomeActivity extends BaseActivity {
         }
         if (fragment instanceof GridFragment) {
             GridFragment grid = (GridFragment) fragment;
-            // 未加载完成不等于焦点交接成功；返回 false 让下一帧继续重试。
-            return grid.isLoad() && grid.focusSubCategoryOrGrid();
+            // 列表数据未加载时也应先把焦点交给分类页的网格/空态区域，
+            // 不应等待网络请求完成，否则遥控器向下会被拦截且无焦点目标。
+            return grid.focusSubCategoryOrGrid();
         }
         return mViewPager.requestFocus();
     }
