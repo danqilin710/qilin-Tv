@@ -94,7 +94,9 @@ public final class PlaybackDiagnostics {
                 Math.max(1024, maxChars));
         if (result.length() == 0) return "最近崩溃文件为空或无法读取";
         if (result.length() > maxChars) {
-            return result.substring(result.length() - maxChars);
+            // Preserve the exception header and first stack frames; the tail is
+            // usually less useful for identifying the original failure.
+            return result.substring(0, maxChars);
         }
         return result.toString();
     }
