@@ -50,6 +50,8 @@ public final class CrashHandler implements Thread.UncaughtExceptionHandler {
 
     @Override
     public void uncaughtException(Thread thread, Throwable throwable) {
+        PlaybackDiagnostics.record(context, "uncaught_exception",
+                "thread=" + thread.getName() + " type=" + throwable.getClass().getSimpleName());
         try {
             writeLog(thread, throwable);
         } catch (Throwable ignored) {

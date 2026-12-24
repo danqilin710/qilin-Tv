@@ -31,6 +31,7 @@ import com.github.tvbox.osc.util.MD5;
 import com.github.tvbox.osc.util.thunder.Thunder;
 import com.github.tvbox.osc.util.urlhttp.OkHttpUtil;
 import com.github.tvbox.osc.util.FileUtils;
+import com.github.tvbox.osc.util.PlaybackDiagnostics;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -1019,22 +1020,47 @@ public class SourceViewModel extends ViewModel {
 
     // playerContent
     //开销会不会太大了 参考 FongMi 写法优化 获取播放地址代码
-    public ExecutorService threadPoolGetPlay = null;
+    public volatile ExecutorService threadPoolGetPlay = null;
+    /** Active OkGo tag for the current player-content HTTP request. */
+    private volatile Object activePlayRequestTag;
+    /** Reject late player-content results after a newer episode request has started. */
+    private final AtomicLong playRequestSerial = new AtomicLong();
 
     public void getPlay(String sourceKey, String playFlag, String progressKey, String url, String subtitleKey) {
-        if (threadPoolGetPlay != null) threadPoolGetPlay.shutdownNow();
-        threadPoolGetPlay = Executors.newFixedThreadPool(2);
+        final long requestStartedAt = System.currentTimeMillis();
+        // LiveData is shared by all episode requests. A cancelled/slow previous request
+        // must never overwrite the current episode's result with stale data or null.
+        final long requestSerial = playRequestSerial.incrementAndGet();
+        final Object requestTag = new Object();
+        Object previousTag = activePlayRequestTag;
+        activePlayRequestTag = requestTag;
+        ExecutorService previousExecutor = threadPoolGetPlay;
+        if (previousExecutor != null) previousExecutor.shutdownNow();
+        // Stop the old worker first, then cancel any OkGo Call it had already created.
+        if (previousTag != null) OkGo.getInstance().cancelTag(previousTag);
+        final ExecutorService requestExecutor = Executors.newFixedThreadPool(2);
+        threadPoolGetPlay = requestExecutor;
+
         Callable<JSONObject> callable = () -> {
-            if (Thread.currentThread().isInterrupted()) return null;
+            if (Thread.currentThread().isInterrupted()
+                    || playRequestSerial.get() != requestSerial) return null;
             SourceBean sourceBean = ApiConfig.get().getSource(sourceKey);
             if (sourceBean == null) {
+                Log.w("QilinPlayRequest", "source_missing serial=" + requestSerial);
+                PlaybackDiagnostics.record(App.getInstance(), "source_missing", "serial=" + requestSerial);
                 return null;
             }
             int type = sourceBean.getType();
+            Log.i("QilinPlayRequest", "request_start serial=" + requestSerial + " type=" + type);
+            PlaybackDiagnostics.record(App.getInstance(), "request_start", "serial=" + requestSerial + " sourceType=" + type);
             JSONObject result = null;
             if (type == 3) {
                 Spider sp = ApiConfig.get().getCSP(sourceBean);
+                Log.i("QilinPlayRequest", "spider_enter serial=" + requestSerial);
+                PlaybackDiagnostics.record(App.getInstance(), "spider_enter", "serial=" + requestSerial);
                 String json = sp.playerContent(playFlag, url, ApiConfig.get().getVipParseFlags());
+                Log.i("QilinPlayRequest", "spider_return serial=" + requestSerial + " empty=" + TextUtils.isEmpty(json) + " length=" + (json == null ? 0 : json.length()));
+                PlaybackDiagnostics.record(App.getInstance(), "spider_return", "serial=" + requestSerial + " empty=" + TextUtils.isEmpty(json) + " length=" + (json == null ? 0 : json.length()));
                 result = new JSONObject(json);
             } else if (type == 0 || type == 1) {
                 result = new JSONObject();
@@ -1045,10 +1071,16 @@ public class SourceViewModel extends ViewModel {
                 result.put("playUrl", playUrl);
                 //直接就有
             } else if (type == 4) {
-                String extend=sourceBean.getExt();
-                extend=getFixUrl(extend);
-                okhttp3.Response response = OkGo.<String>get(sourceBean.getApi()).params("play", url).params("flag", playFlag).params("extend", extend).tag("play").execute();
+                String extend = sourceBean.getExt();
+                extend = getFixUrl(extend);
+                okhttp3.Response response = OkGo.<String>get(sourceBean.getApi())
+                        .params("play", url).params("flag", playFlag).params("extend", extend)
+                        .tag(requestTag).execute();
+                Log.i("QilinPlayRequest", "okgo_response serial=" + requestSerial + " code=" + response.code() + " bodyPresent=" + (response.body() != null));
+                PlaybackDiagnostics.record(App.getInstance(), "okgo_response", "serial=" + requestSerial + " code=" + response.code() + " bodyPresent=" + (response.body() != null));
                 String json = response.body().string();
+                Log.i("QilinPlayRequest", "okgo_body serial=" + requestSerial + " length=" + (json == null ? 0 : json.length()));
+                PlaybackDiagnostics.record(App.getInstance(), "okgo_body", "serial=" + requestSerial + " length=" + (json == null ? 0 : json.length()));
                 result = new JSONObject(json);
             }
             if (result != null) {
@@ -1060,17 +1092,53 @@ public class SourceViewModel extends ViewModel {
             }
             return result;
         };
-        threadPoolGetPlay.execute(() -> {
-            Future<JSONObject> future = threadPoolGetPlay.submit(callable);
+        requestExecutor.execute(() -> {
+            Future<JSONObject> future = requestExecutor.submit(callable);
             try {
                 JSONObject jsonObject = future.get(15, TimeUnit.SECONDS);
-                playResult.postValue(jsonObject);
+                Log.i("QilinPlayRequest", "request_complete serial=" + requestSerial + " null=" + (jsonObject == null) + " elapsedMs=" + (System.currentTimeMillis() - requestStartedAt));
+                PlaybackDiagnostics.record(App.getInstance(), "request_complete", "serial=" + requestSerial + " null=" + (jsonObject == null) + " elapsedMs=" + (System.currentTimeMillis() - requestStartedAt));
+                publishPlayResult(requestSerial, jsonObject);
             } catch (Throwable e) {
-                e.printStackTrace();
-                playResult.postValue(null);
+                future.cancel(true);
+                // Interrupting the worker does not guarantee cancellation of a synchronous
+                // OkGo call. Cancel this request's exact HTTP tag as well.
+                OkGo.getInstance().cancelTag(requestTag);
+                // shutdownNow() interrupts superseded requests; do not publish their
+                // null result into the shared LiveData observed by the active episode.
+                Throwable cause = e instanceof ExecutionException && e.getCause() != null ? e.getCause() : e;
+                Log.w("QilinPlayRequest", "request_failed serial=" + requestSerial + " type=" + cause.getClass().getSimpleName() + " elapsedMs=" + (System.currentTimeMillis() - requestStartedAt) + " interrupted=" + Thread.currentThread().isInterrupted());
+                PlaybackDiagnostics.record(App.getInstance(), "request_failed", "serial=" + requestSerial + " error=" + cause.getClass().getSimpleName() + " elapsedMs=" + (System.currentTimeMillis() - requestStartedAt) + " interrupted=" + Thread.currentThread().isInterrupted());
+                if (!Thread.currentThread().isInterrupted()) {
+                    if (playRequestSerial.get() == requestSerial) {
+                        Log.w("QilinPlayRequest", "publishing_null serial=" + requestSerial);
+                        PlaybackDiagnostics.record(App.getInstance(), "publishing_null", "serial=" + requestSerial);
+                    }
+                    publishPlayResult(requestSerial, null);
+                }
+            } finally {
+                // The current request executor is no longer needed after its result
+                // has been published (or its timeout/cancellation has been handled).
+                if (threadPoolGetPlay == requestExecutor) {
+                    threadPoolGetPlay = null;
+                }
+                if (activePlayRequestTag == requestTag) {
+                    activePlayRequestTag = null;
+                }
+                requestExecutor.shutdown();
             }
         });
     }
+    private void publishPlayResult(long requestSerial, JSONObject result) {
+        // Recheck on the main thread: postValue() can queue a stale result just before
+        // a newer request increments the serial, then deliver it afterwards.
+        mainHandler.post(() -> {
+            if (playRequestSerial.get() == requestSerial) {
+                playResult.setValue(result);
+            }
+        });
+    }
+
     private static final ConcurrentHashMap<String, String> extendCache = new ConcurrentHashMap<>();
     private String getFixUrl(final String extend) {
         if(!extend.startsWith("http"))return extend;
@@ -1523,8 +1591,11 @@ public class SourceViewModel extends ViewModel {
     @Override
     protected void onCleared() {
         super.onCleared();
+        playRequestSerial.incrementAndGet();
         listRequestSerial.incrementAndGet();
         OkGo.getInstance().cancelTag(listRequestTag);
+        Object playRequestTag = activePlayRequestTag;
+        if (playRequestTag != null) OkGo.getInstance().cancelTag(playRequestTag);
         if (activeCategoryFuture != null) activeCategoryFuture.cancel(true);
         if (activeCategoryTimeout != null) activeCategoryTimeout.cancel(false);
         if (activeCategoryExecutor != null) activeCategoryExecutor.shutdownNow();

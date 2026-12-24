@@ -84,6 +84,7 @@ import com.github.tvbox.osc.util.AdBlocker;
 import com.github.tvbox.osc.util.DefaultConfig;
 import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.HawkConfig;
+import com.github.tvbox.osc.util.PlaybackDiagnostics;
 import com.github.tvbox.osc.util.HawkUtils;
 import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.M3U8;
@@ -298,6 +299,15 @@ public class PlayFragment extends BaseLazyFragment {
         mPlayLoadTip = findViewById(R.id.play_load_tip);
         mPlayLoading = findViewById(R.id.play_loading);
         mPlayLoadErr = findViewById(R.id.play_load_error);
+        mPlayLoadErr.setFocusable(true);
+        mPlayLoadErr.setClickable(true);
+        mPlayLoadErr.setContentDescription("重试获取播放地址");
+        mPlayLoadErr.setOnClickListener(v -> {
+            if (mVodInfo == null || !isAdded()) return;
+            autoRetryCount = 0;
+            episodeSwitchPending = false;
+            play(false);
+        });
         mController = new VodController(requireContext());
         mController.setCanChangePosition(true);
         mController.setEnableInNormal(true);
@@ -709,6 +719,7 @@ public class PlayFragment extends BaseLazyFragment {
                 mPlayLoadTip.setVisibility(View.VISIBLE);
                 mPlayLoading.setVisibility(loading ? View.VISIBLE : View.GONE);
                 mPlayLoadErr.setVisibility(err ? View.VISIBLE : View.GONE);
+                if (err) mPlayLoadErr.requestFocus();
             }
         });
     }
@@ -720,12 +731,31 @@ public class PlayFragment extends BaseLazyFragment {
     }
 
     void errorWithRetry(String err, boolean finish) {
-        if (!autoRetry()) {
+        boolean retryScheduled = false;
+        try {
+            retryScheduled = autoRetry();
+        } catch (Throwable retryError) {
+            android.util.Log.e("QilinPlayLifecycle", "autoRetry_failed standalone=" + isStandalone(), retryError);
+            PlaybackDiagnostics.record(App.getInstance(), "auto_retry_failed",
+                    "standalone=" + isStandalone() + " error=" + retryError.getClass().getSimpleName());
+        }
+        if (!retryScheduled) {
+            // This exception applies only to the current next-episode lookup chain.
+            // Clear it after retries/failover are exhausted so later manual playback
+            // errors keep the normal standalone-host behavior.
+            episodeSwitchPending = false;
             if (!isAdded()) return;
+            android.util.Log.w("QilinPlayLifecycle", "play_error standalone=" + isStandalone() + " finishRequested=" + finish + " message=" + err);
+            PlaybackDiagnostics.record(App.getInstance(), "play_error",
+                    "standalone=" + isStandalone() + " finishRequested=" + finish + " retryScheduled=" + retryScheduled);
             requireActivity().runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
-                    if (finish) {
+                    if (finish && isStandalone()) {
+                        // A failed source lookup must not tear down the whole standalone
+                        // player host. Keep the error visible so the user can retry or exit.
+                        setTip(err, false, true);
+                    } else if (finish) {
                         Toast.makeText(mContext, err, Toast.LENGTH_SHORT).show();
                         finishStandaloneHost();
                     } else {
@@ -1182,6 +1212,7 @@ public class PlayFragment extends BaseLazyFragment {
                     }
                     String flag = info.optString("flag");
                     String url = info.getString("url");
+                    if (!TextUtils.isEmpty(url)) episodeSwitchPending = false;
                     String danmaku = info.optString("danmaku");
                     HashMap<String, String> headers = null;
                     webUserAgent = null;
@@ -1217,10 +1248,10 @@ public class PlayFragment extends BaseLazyFragment {
                     }
                     checkDanmu(danmaku);
                 } catch (Throwable th) {
-                    errorWithRetry("获取播放信息错误", true);
+                    errorWithRetry("获取播放信息错误", !episodeSwitchPending);
                 }
             } else {
-                errorWithRetry("获取播放信息错误", true);
+                errorWithRetry("获取播放信息错误", !episodeSwitchPending);
             }
         }        
     };
@@ -1446,6 +1477,7 @@ public class PlayFragment extends BaseLazyFragment {
             }
             return;
         }
+        episodeSwitchPending = true;
         mVodInfo.playIndex++;
         mVodInfo.playGroup += mVodInfo.playIndex / mVodInfo.playGroupCount;
         mVodInfo.playIndex = mVodInfo.playIndex %  mVodInfo.playGroupCount;
@@ -1530,6 +1562,8 @@ public class PlayFragment extends BaseLazyFragment {
     private boolean playSwitched = false;
     private volatile PlaybackCandidates.Candidate failoverCandidate = null;
     private long playRequestAt = 0;
+    /** Keep the standalone player open if the next episode's source lookup fails. */
+    private boolean episodeSwitchPending = false;
     private long playerStartAt = 0;
     private boolean firstFrameRecorded = false;
 
@@ -1884,7 +1918,13 @@ public class PlayFragment extends BaseLazyFragment {
 
         stopParse();
         initParseLoadFound();
-        if (mVideoView != null) mVideoView.release();
+        // The Debug Media3 integration deliberately keeps the paused Doikki player and
+        // its hidden render target alive for fallback. Releasing MyVideoView here would
+        // restore the legacy render layer and release danmaku while the Engine session
+        // is being reused for the next episode.
+        if (mVideoView != null && !vodPlaybackIntegration.isEngineActive()) {
+            mVideoView.release();
+        }
         subtitleCacheKey = mVodInfo.sourceKey + "-" + mVodInfo.id + "-" + mVodInfo.playFlag + "-" + mVodInfo.getplayIndex() + "-" + vs.name + "-subt";
         progressKey = mVodInfo.sourceKey + mVodInfo.id + mVodInfo.playFlag + mVodInfo.getplayIndex();
         //重新播放清除现有进度
