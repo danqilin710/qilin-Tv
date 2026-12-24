@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - fix/home-fragment-manager-reset-2026-12-24
     paths:
       - '.github/workflows/test.yml'
       - 'app/**'
