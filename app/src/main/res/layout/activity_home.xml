@@ -220,7 +220,7 @@
             android:focusable="true"
             android:focusableInTouchMode="false"
             android:gravity="center_vertical"
-            android:nextFocusDown="@id/mViewPager"
+            android:nextFocusDown="@id/navSearch"
             android:nextFocusRight="@id/mGridViewCategory"
             android:orientation="horizontal"
             android:paddingLeft="@dimen/vs_10"
