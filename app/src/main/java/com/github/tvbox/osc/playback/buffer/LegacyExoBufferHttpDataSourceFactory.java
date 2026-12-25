@@ -13,6 +13,7 @@ import com.github.tvbox.osc.util.PlaybackPerfLog;
 import com.qilin.playback.engine.vod.VodRequest;
 import com.qilin.playback.engine.vod.VodUpstreamFactory;
 
+import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
