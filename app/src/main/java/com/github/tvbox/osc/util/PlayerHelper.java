@@ -33,6 +33,12 @@ public class PlayerHelper {
 
     /** @param vodFastStart 点播传 true：Exo 缓冲 1 秒即开播；直播走上面的重载，保持默认缓冲 */
     public static void updateCfg(VideoView videoView, JSONObject playerCfg, int forcePlayerType, boolean vodFastStart) {
+        updateCfg(videoView, playerCfg, forcePlayerType, vodFastStart, true);
+    }
+
+    /** One-shot host compatibility fallback may explicitly bypass Engine ownership. */
+    public static void updateCfg(VideoView videoView, JSONObject playerCfg, int forcePlayerType,
+                                 boolean vodFastStart, boolean allowEngine) {
         int playerType = Hawk.get(HawkConfig.PLAY_TYPE, PlaybackCompatProfile.PLAYER_EXO_HW);
         int renderType = Hawk.get(HawkConfig.PLAY_RENDER, PlaybackCompatProfile.RENDER_SURFACE);
         String ijkCode = Hawk.get(HawkConfig.IJK_CODEC, "软解码");
@@ -77,12 +83,12 @@ public class PlayerHelper {
             final boolean preferSoftwareDecoder = playerType == PlaybackCompatProfile.PLAYER_EXO_SW;
             // Engine owns every format it supports. Only an explicit host compatibility
             // downgrade to the system player bypasses Engine.
-            final boolean allowEngine = forcePlayerType != PlaybackCompatProfile.PLAYER_SYSTEM;
+            final boolean engineAllowed = allowEngine && forcePlayerType != PlaybackCompatProfile.PLAYER_SYSTEM;
             playerFactory = new PlayerFactory<UnifiedVodPlayer>() {
                 @Override
                 public UnifiedVodPlayer createPlayer(Context context) {
                     return new UnifiedVodPlayer(
-                            context, legacyFactory, preferSoftwareDecoder, allowEngine);
+                            context, legacyFactory, preferSoftwareDecoder, engineAllowed);
                 }
             };
             // The adapter accepts generic Surface/Texture targets; PlayerViewRenderView
