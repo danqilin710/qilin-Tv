@@ -77,7 +77,8 @@ public class PlayerHelper {
             playerFactory = new PlayerFactory<UnifiedVodPlayer>() {
                 @Override
                 public UnifiedVodPlayer createPlayer(Context context) {
-                    return new UnifiedVodPlayer(context, legacyFactory);
+                    boolean preferSoftwareDecoder = playerType == PlaybackCompatProfile.PLAYER_EXO_SW;
+                    return new UnifiedVodPlayer(context, legacyFactory, preferSoftwareDecoder);
                 }
             };
             // The adapter accepts generic Surface/Texture targets; PlayerViewRenderView
