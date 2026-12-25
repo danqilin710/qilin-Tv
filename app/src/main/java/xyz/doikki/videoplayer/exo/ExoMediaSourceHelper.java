@@ -231,6 +231,12 @@ public final class ExoMediaSourceHelper {
         return factory;
     }
 
+    /** Public adapter entry point for non-Exo legacy readers that must use the shared buffer. */
+    public HttpDataSource.Factory createSharedBufferHttpDataSourceFactory(
+            String rootUrl, Map<String, String> headers) {
+        return createHttpDataSourceFactory(rootUrl, headers);
+    }
+
     /**
      * Build the same semantic request identity used by the legacy Exo buffer adapter.
      * This keeps both playback owners on the same host request/buffer identity contract.
