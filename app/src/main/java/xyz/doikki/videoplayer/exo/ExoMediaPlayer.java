@@ -17,6 +17,7 @@ import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.datasource.HttpDataSource;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -24,6 +25,9 @@ import java.util.List;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
+import androidx.media3.exoplayer.source.LoadEventInfo;
+import androidx.media3.exoplayer.source.MediaLoadData;
 import androidx.media3.exoplayer.LoadControl;
 import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
@@ -77,6 +81,31 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     private boolean fastStart = false;
     /** 兼容软解模式：优先使用内置 FFmpeg 扩展解码器，规避老芯片硬解花屏或黑屏 */
     private boolean preferSoftwareDecoder = false;
+
+    /** Captures the exact Media3 load request that failed, before the player-level error is wrapped. */
+    private final AnalyticsListener loadDiagnosticsListener = new AnalyticsListener() {
+        @Override
+        public void onLoadError(EventTime eventTime, LoadEventInfo loadEventInfo,
+                                MediaLoadData mediaLoadData, IOException error,
+                                boolean wasCanceled) {
+            androidx.media3.datasource.DataSpec spec = loadEventInfo.dataSpec;
+            StringBuilder detail = new StringBuilder()
+                    .append("cancelled=").append(wasCanceled)
+                    .append(" dataType=").append(mediaLoadData == null ? -1 : mediaLoadData.dataType)
+                    .append(" bytesLoaded=").append(loadEventInfo.bytesLoaded)
+                    .append(" loadDurationMs=").append(loadEventInfo.loadDurationMs);
+            if (spec != null) {
+                detail.append(" method=").append(spec.httpMethod)
+                        .append(" position=").append(spec.position)
+                        .append(" length=").append(spec.length)
+                        .append(" uri_fp=").append(uriFingerprint(
+                                spec.uri == null ? "" : spec.uri.toString()));
+            }
+            detail.append(" causeTypes=").append(causeTypeChain(error))
+                    .append(" httpFailure=").append(httpFailureSummary(error));
+            PlaybackPerfLog.event("exo_load_error", detail.toString());
+        }
+    };
 
     public void setFastStart(boolean fastStart) {
         this.fastStart = fastStart;
@@ -161,6 +190,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         setOptions();
 
         mMediaPlayer.addListener(this);
+        mMediaPlayer.addAnalyticsListener(loadDiagnosticsListener);
         mMediaSourceHelper.clearSocksProxy();
     }
 
@@ -259,6 +289,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     public void release() {
         if (mMediaPlayer != null) {
             mMediaPlayer.removeListener(this);
+            mMediaPlayer.removeAnalyticsListener(loadDiagnosticsListener);
             mMediaPlayer.release();
             mMediaPlayer = null;
         }
