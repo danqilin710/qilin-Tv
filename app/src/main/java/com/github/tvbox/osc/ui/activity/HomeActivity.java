@@ -1398,7 +1398,10 @@ public class HomeActivity extends BaseActivity {
                 || mViewPager == null) {
             return;
         }
-        if (!focusCategoryContent(position) && attemptsRemaining > 0) {
+        boolean focused = focusCategoryContent(position);
+        LOG.i("HOME_NAV", "retryFocus position=" + position + " focused=" + focused
+                + " remaining=" + attemptsRemaining + " " + homeNavigationDebugState());
+        if (!focused && attemptsRemaining > 0) {
             mViewPager.postDelayed(
                     () -> retryFocusCategoryContent(position, attemptsRemaining - 1), 120L);
         }
@@ -1423,7 +1426,11 @@ public class HomeActivity extends BaseActivity {
                     ? sortFocused : currentSelected;
             if (targetPosition >= 0 && targetPosition < fragments.size()) {
                 final int expectedPosition = targetPosition;
-                focusCategoryContent(expectedPosition);
+                LOG.i("HOME_NAV", "dpadDown target=" + expectedPosition + " "
+                        + homeNavigationDebugState());
+                boolean immediateFocus = focusCategoryContent(expectedPosition);
+                LOG.i("HOME_NAV", "dpadDown immediateResult=" + immediateFocus
+                        + " target=" + expectedPosition + " " + homeNavigationDebugState());
                 mViewPager.post(() -> retryFocusCategoryContent(expectedPosition, 5));
                 return true;
             }
