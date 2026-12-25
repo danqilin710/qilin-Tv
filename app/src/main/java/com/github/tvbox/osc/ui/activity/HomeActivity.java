@@ -134,6 +134,10 @@ public class HomeActivity extends BaseActivity {
     private int lastHomeFocusPage = -1;
     private android.view.ViewTreeObserver.OnGlobalFocusChangeListener homeFocusListener;
     private boolean posterBrowseMode = false;
+    // 首次进入时等待推荐 Fragment 与 Hero 完成挂载后再交接焦点。
+    private boolean initialHomeFocusPending = true;
+    private boolean initialHomeFocusScheduled = false;
+    private int initialHomeFocusAttempts = 0;
     private AmbientBackdrop ambientBackdrop;
     private PosterFocusController posterFocus;
     private final Handler mHandler = new Handler();
@@ -476,25 +480,14 @@ public class HomeActivity extends BaseActivity {
     }
 
     private List<MovieSort.SortData> buildHomeCategories(List<MovieSort.SortData> rawCategories) {
-        // 顶栏核心分类（电影 / 剧集 / 综艺 / 动漫 / 纪录片）默认走豆瓣高质量解耦片库，支持全子分类无限翻页
-        List<MovieSort.SortData> categories = new ArrayList<>(
-                com.github.tvbox.osc.util.DoubanCatalog.buildCategories(getString(R.string.app_home)));
-        SourceBean homeSource = ApiConfig.get().getHomeSourceBean();
-        if (homeSource != null && rawCategories != null && !rawCategories.isEmpty()) {
-            List<MovieSort.SortData> filtered = new ArrayList<>();
-            List<String> configuredNames = homeSource.getCategories();
-            for (MovieSort.SortData category : rawCategories) {
-                if (category == null || (configuredNames != null && !configuredNames.isEmpty()
-                        && !configuredNames.contains(category.name))) continue;
-                if (category.filters == null) category.filters = new ArrayList<>();
-                filtered.add(category);
-            }
-            List<MovieSort.SortData> grouped = CategoryOrganizer.organize(filtered);
-            for (MovieSort.SortData g : grouped) {
-                if (g != null && "短剧".equals(g.name)) {
-                    categories.add(g);
-                    break;
-                }
+        // 稳定优先：首页只展示推荐页。电影、剧集、综艺、动漫、纪录片等底层分类数据
+        // 与解析能力保留，但不再创建对应的首页 GridFragment，也不参与首页焦点导航。
+        List<MovieSort.SortData> categories = new ArrayList<>();
+        for (MovieSort.SortData category :
+                com.github.tvbox.osc.util.DoubanCatalog.buildCategories(getString(R.string.app_home))) {
+            if (category != null && "my0".equals(category.id)) {
+                categories.add(category);
+                break;
             }
         }
         return categories;
@@ -539,7 +532,7 @@ public class HomeActivity extends BaseActivity {
             tvStyle.setImageResource(R.drawable.hm_left_right);
         }
 
-        mGridView.requestFocus();
+        // 顶部分类栏已由左侧导航替代，不再抢占首次进入的遥控器焦点。
 
         if (dataInitOk) {
             // Show the locally-defined home navigation immediately; source categories are optional.
@@ -844,6 +837,21 @@ public class HomeActivity extends BaseActivity {
     }
 
     @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // 首次启动时可能先由 Android 默认聚焦左侧导航；等窗口真正取得焦点后，
+        // 再把焦点交给推荐页的 Hero 播放入口，避免过早 requestFocus 被系统覆盖。
+        if (hasFocus && initialHomeFocusPending && mViewPager != null) {
+            mViewPager.post(() -> {
+                if (initialHomeFocusPending && !isFinishing() && !isDestroyed()) {
+                    initialHomeFocusAttempts = 0;
+                    scheduleInitialHomeFocus();
+                }
+            });
+        }
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         LOG.i("HOME_NAV", "onResume beforeRestore " + homeNavigationDebugState()
@@ -881,16 +889,8 @@ public class HomeActivity extends BaseActivity {
                         && restoreFocus.requestFocus() && restoreFocus.hasFocus()) {
                     return;
                 }
-                // 原焦点丢失、View 被回收或 Home 窗口切换时未捕获到焦点，
-                // 统一回退到当前分类标签，避免返回后遥控器没有有效焦点入口。
-                RecyclerView.LayoutManager lm = mGridView.getLayoutManager();
-                View category = lm == null ? null : lm.findViewByPosition(currentSelected);
-                if (category != null && category.isAttachedToWindow()
-                        && category.requestFocus() && category.hasFocus()) {
-                    sortFocusView = category;
-                    return;
-                }
-                mGridView.requestFocus();
+                // 顶部分类标签已隐藏；播放页返回时若原焦点失效，回到当前推荐内容入口。
+                focusContent();
             });
         }
 
@@ -1007,14 +1007,16 @@ public class HomeActivity extends BaseActivity {
     }
 
     private void initNavRail() {
-        // 顺序与布局一致：搜索、历史、收藏、直播
-        navRailItems = new View[]{findViewById(R.id.navSearch), findViewById(R.id.navHistory),
+        // 顺序与布局一致：首页、搜索、历史、收藏、直播
+        navRailItems = new View[]{findViewById(R.id.navHome), findViewById(R.id.navSearch), findViewById(R.id.navHistory),
                 findViewById(R.id.navCollect), findViewById(R.id.navLive)};
         View.OnClickListener click = v -> {
             HawkConfig.hotVodDelete = false;
             FastClickCheckUtil.check(v);
             int id = v.getId();
-            if (id == R.id.navHistory) {
+            if (id == R.id.navHome) {
+                focusContent();
+            } else if (id == R.id.navHistory) {
                 jumpActivity(HistoryActivity.class);
             } else if (id == R.id.navLive) {
                 jumpActivity(LivePlayActivity.class);
@@ -1171,7 +1173,10 @@ public class HomeActivity extends BaseActivity {
         if (splashOverlay == null) return;
         if (splashPlayed) {
             splashOverlay.setVisibility(View.GONE);
-            splashOverlay.post(this::showDisclaimerIfNeeded);
+            splashOverlay.post(() -> {
+                showDisclaimerIfNeeded();
+                scheduleInitialHomeFocus();
+            });
             return;
         }
         splashPlayed = true;
@@ -1193,11 +1198,48 @@ public class HomeActivity extends BaseActivity {
 
     /** 首页今日精选已有内容时由 UserFragment 调用：动画放满最短时长后立即淡出 */
     public void onHomeContentReady() {
-        if (splashContentReady || splashOverlay == null || splashOverlay.getVisibility() != View.VISIBLE) return;
+        if (splashOverlay == null) return;
+        if (splashOverlay.getVisibility() != View.VISIBLE) {
+            // 开屏兜底时间已到但推荐数据稍后才到：内容就绪后补做首次焦点交接。
+            initialHomeFocusAttempts = 0;
+            scheduleInitialHomeFocus();
+            return;
+        }
+        if (splashContentReady) return;
         splashContentReady = true;
         long wait = SPLASH_MIN_MS - (android.os.SystemClock.elapsedRealtime() - splashStartAt);
         splashOverlay.removeCallbacks(splashDismiss);
         splashOverlay.postDelayed(splashDismiss, Math.max(0, wait));
+    }
+
+    /** 等待 ViewPager、推荐列表和 Hero 真正挂载后再请求焦点。 */
+    private void scheduleInitialHomeFocus() {
+        if (!initialHomeFocusPending || initialHomeFocusScheduled || mViewPager == null) return;
+        initialHomeFocusScheduled = true;
+        mViewPager.postDelayed(() -> {
+            initialHomeFocusScheduled = false;
+            if (!initialHomeFocusPending || isFinishing() || isDestroyed()) return;
+            if (currentSelected >= 0 && currentSelected < fragments.size()
+                    && fragments.get(currentSelected) instanceof UserFragment) {
+                UserFragment home = (UserFragment) fragments.get(currentSelected);
+                // 只有窗口真正获得焦点后，才确认首次焦点交接完成；
+                // 否则 Android 可能在窗口激活时又把焦点分配回左侧导航。
+                if (hasWindowFocus() && home.isHomeContentViewReadyForFocus()
+                        && home.focusHomeHeader()) {
+                    initialHomeFocusPending = false;
+                    initialHomeFocusAttempts = 0;
+                    LOG.i("HOME_NAV", "initial recommended content focus ready");
+                    return;
+                }
+            }
+            if (initialHomeFocusAttempts < 30) {
+                initialHomeFocusAttempts++;
+                scheduleInitialHomeFocus();
+            } else {
+                // 保留 pending：若推荐数据更晚到达，onHomeContentReady 会重新启动交接。
+                initialHomeFocusAttempts = 0;
+            }
+        }, 120L);
     }
 
     private void dismissSplash() {
@@ -1205,8 +1247,9 @@ public class HomeActivity extends BaseActivity {
         splashOverlay.removeCallbacks(splashDismiss);
         splashOverlay.animate().alpha(0f).setDuration(440).withEndAction(() -> {
             splashOverlay.setVisibility(View.GONE);
-            // 遥控器设备：开屏结束后把焦点交给今日精选
-            if (getCurrentFocus() == null) focusContent();
+            // 首次进入首页：等推荐列表与 Hero 完成挂载后再聚焦，避免焦点早于 Fragment 初始化。
+            // 播放页返回不经过首次开屏，仍由 onResume 按离开前的位置恢复焦点。
+            scheduleInitialHomeFocus();
             showDisclaimerIfNeeded();
         }).start();
     }
@@ -1253,37 +1296,16 @@ public class HomeActivity extends BaseActivity {
     public void exitPosterBrowseAndFocusCategory() {
         setPosterBrowseMode(false);
         setTopBarProgress(0f);
-        // 从左侧导航栏返回分类栏时，以实际显示页同步焦点索引；
-        // 分类栏向下的焦点交接会优先读取 sortFocused。
+        // 顶部分类标签已收起到左侧导航：首页从内容区退出时统一回到左侧首页入口。
         if (currentSelected >= 0 && currentSelected < fragments.size()
                 && currentSelected < sortAdapter.getData().size()) {
             sortFocused = currentSelected;
         }
-        // 首页回到分类 Tab 时列表一并回顶，Hero 重新可见
         if (currentSelected >= 0 && currentSelected < fragments.size()
                 && fragments.get(currentSelected) instanceof UserFragment) {
             ((UserFragment) fragments.get(currentSelected)).scrollToTop();
         }
-        mGridView.post(() -> {
-            setTopBarProgress(0f);
-            if (currentSelected >= 0 && currentSelected < sortAdapter.getData().size()) {
-                mGridView.setSelectedPosition(currentSelected);
-                mGridView.setSelection(currentSelected);
-                RecyclerView.LayoutManager lm = mGridView.getLayoutManager();
-                View target = lm != null ? lm.findViewByPosition(currentSelected) : null;
-                if (target != null && target.isAttachedToWindow()) {
-                    sortFocusView = target;
-                    target.requestFocus();
-                    return;
-                }
-                mGridView.scrollToPosition(currentSelected);
-            }
-            if (sortFocusView != null && sortFocusView.isAttachedToWindow()) {
-                sortFocusView.requestFocus();
-            } else {
-                mGridView.requestFocus();
-            }
-        });
+        focusNavRail();
     }
 
     private final Runnable mDataRunnable = new Runnable() {
