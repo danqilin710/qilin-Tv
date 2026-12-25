@@ -1,0 +1,377 @@
+package com.github.tvbox.osc.playback.adapter;
+
+import android.content.Context;
+import android.content.res.AssetFileDescriptor;
+import android.net.Uri;
+import android.view.Surface;
+import android.view.SurfaceHolder;
+
+import androidx.annotation.NonNull;
+import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.PlaybackParameters;
+import androidx.media3.common.Player;
+import androidx.media3.common.VideoSize;
+import androidx.media3.common.util.Util;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.MediaSource;
+
+import com.github.tvbox.osc.base.App;
+import com.github.tvbox.osc.util.PlaybackPerfLog;
+import com.qilin.playback.engine.vod.VodRequest;
+
+import java.util.Map;
+
+import xyz.doikki.videoplayer.player.AbstractPlayer;
+import xyz.doikki.videoplayer.player.PlayerFactory;
+import xyz.doikki.videoplayer.util.PlayerUtils;
+
+/**
+ * VOD playback boundary.
+ *
+ * The Qilin Engine owns supported progressive sessions. The configured legacy
+ * player is created only for formats outside the Engine's current capability,
+ * or when the Engine's extractor explicitly rejects an unknown progressive URL.
+ */
+public final class UnifiedVodPlayer extends AbstractPlayer implements Player.Listener {
+    private final Context appContext;
+    private final PlayerFactory<? extends AbstractPlayer> legacyFactory;
+
+    private ExoPlayer enginePlayer;
+    private AbstractPlayer legacyPlayer;
+    private String path;
+    private Map<String, String> headers;
+    private Surface surface;
+    private SurfaceHolder surfaceHolder;
+    private float volume = 1.0f;
+    private float speed = 1.0f;
+    private boolean looping;
+    private boolean playWhenReady = true;
+    private boolean prepared;
+    private long handoffPositionMs;
+
+    public UnifiedVodPlayer(
+            Context context,
+            PlayerFactory<? extends AbstractPlayer> legacyFactory) {
+        this.appContext = context.getApplicationContext();
+        this.legacyFactory = legacyFactory;
+    }
+
+    @Override public void initPlayer() {
+        // The final URL is supplied after AbstractPlayer initialization by BaseVideoView.
+        // Defer choosing Engine vs legacy until setDataSource(), while retaining the
+        // Surface/SurfaceHolder that the RenderView attaches before that call.
+    }
+
+    @Override
+    public void setDataSource(String path, Map<String, String> headers) {
+        this.path = path;
+        this.headers = headers;
+        prepared = false;
+        handoffPositionMs = 0L;
+
+        if (isEngineCandidate(path)) {
+            try {
+                VodRequest request = com.github.tvbox.osc.playback.adapter.VodEngineRuntime
+                        .createRequest(appContext, path, headers);
+                MediaSource.Factory mediaSourceFactory =
+                        com.github.tvbox.osc.playback.adapter.VodEngineRuntime
+                                .createMediaSourceFactory(appContext, request);
+                if (request != null && mediaSourceFactory != null) {
+                    createEnginePlayer(mediaSourceFactory);
+                    enginePlayer.setMediaItem(MediaItem.fromUri(Uri.parse(path)));
+                    PlaybackPerfLog.event("vod_owner", "owner=qilin_engine capability=progressive");
+                    return;
+                }
+            } catch (RuntimeException | LinkageError unavailable) {
+                PlaybackPerfLog.event("vod_engine_unavailable",
+                        "reason=" + unavailable.getClass().getSimpleName());
+            }
+        }
+
+        createLegacyPlayer();
+        legacyPlayer.setDataSource(path, headers);
+        PlaybackPerfLog.event("vod_owner", "owner=legacy reason=capability_or_engine_unavailable");
+    }
+
+    @Override
+    public void setDataSource(AssetFileDescriptor fd) {
+        createLegacyPlayer();
+        legacyPlayer.setDataSource(fd);
+    }
+
+    private boolean isEngineCandidate(String value) {
+        if (value == null || value.trim().isEmpty()) return false;
+        Uri uri = Uri.parse(value);
+        String scheme = uri.getScheme();
+        if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+            return false;
+        }
+        // Engine's current MediaSource.Factory advertises progressive (OTHER) only.
+        // HLS, DASH, RTSP and RTMP remain on the configured compatibility player.
+        return Util.inferContentType(uri) == C.CONTENT_TYPE_OTHER;
+    }
+
+    private void createEnginePlayer(MediaSource.Factory sourceFactory) {
+        enginePlayer = new ExoPlayer.Builder(appContext)
+                .setMediaSourceFactory(sourceFactory)
+                .build();
+        enginePlayer.addListener(this);
+        enginePlayer.setVolume(volume);
+        enginePlayer.setRepeatMode(looping ? Player.REPEAT_MODE_ALL : Player.REPEAT_MODE_OFF);
+        enginePlayer.setPlaybackParameters(new PlaybackParameters(speed));
+        enginePlayer.setPlayWhenReady(playWhenReady);
+        attachEngineSurface();
+    }
+
+    private void createLegacyPlayer() {
+        if (legacyPlayer != null) return;
+        legacyPlayer = legacyFactory.createPlayer(appContext);
+        legacyPlayer.setPlayerEventListener(this);
+        legacyPlayer.initPlayer();
+        legacyPlayer.setLooping(looping);
+        legacyPlayer.setVolume(volume, volume);
+        legacyPlayer.setSpeed(speed);
+        legacyPlayer.setOptions();
+        if (surfaceHolder != null) legacyPlayer.setDisplay(surfaceHolder);
+        else if (surface != null) legacyPlayer.setSurface(surface);
+    }
+
+    private void attachEngineSurface() {
+        if (enginePlayer == null) return;
+        if (surfaceHolder != null) enginePlayer.setVideoSurfaceHolder(surfaceHolder);
+        else enginePlayer.setVideoSurface(surface);
+    }
+
+    @Override public void start() {
+        if (enginePlayer != null) enginePlayer.setPlayWhenReady(true);
+        else if (legacyPlayer != null) legacyPlayer.start();
+    }
+
+    @Override public void pause() {
+        if (enginePlayer != null) enginePlayer.setPlayWhenReady(false);
+        else if (legacyPlayer != null) legacyPlayer.pause();
+    }
+
+    @Override public void stop() {
+        if (enginePlayer != null) enginePlayer.stop();
+        else if (legacyPlayer != null) legacyPlayer.stop();
+    }
+
+    @Override public void prepareAsync() {
+        if (enginePlayer != null) enginePlayer.prepare();
+        else if (legacyPlayer != null) legacyPlayer.prepareAsync();
+    }
+
+    @Override public void reset() {
+        prepared = false;
+        if (enginePlayer != null) {
+            enginePlayer.stop();
+            enginePlayer.clearMediaItems();
+        } else if (legacyPlayer != null) {
+            legacyPlayer.reset();
+        }
+    }
+
+    @Override public boolean isPlaying() {
+        return enginePlayer != null ? enginePlayer.isPlaying()
+                : legacyPlayer != null && legacyPlayer.isPlaying();
+    }
+
+    @Override public void seekTo(long time) {
+        if (enginePlayer != null) enginePlayer.seekTo(Math.max(0L, time));
+        else if (legacyPlayer != null) legacyPlayer.seekTo(time);
+    }
+
+    @Override public void release() {
+        if (enginePlayer != null) {
+            enginePlayer.removeListener(this);
+            enginePlayer.release();
+            enginePlayer = null;
+        }
+        if (legacyPlayer != null) {
+            legacyPlayer.setPlayerEventListener(null);
+            legacyPlayer.release();
+            legacyPlayer = null;
+        }
+        prepared = false;
+        handoffPositionMs = 0L;
+        surface = null;
+        surfaceHolder = null;
+    }
+
+    @Override public long getCurrentPosition() {
+        if (enginePlayer != null) return Math.max(0L, enginePlayer.getCurrentPosition());
+        return legacyPlayer == null ? 0L : Math.max(0L, legacyPlayer.getCurrentPosition());
+    }
+
+    @Override public long getDuration() {
+        long duration = enginePlayer != null ? enginePlayer.getDuration()
+                : legacyPlayer == null ? 0L : legacyPlayer.getDuration();
+        return duration == C.TIME_UNSET ? 0L : Math.max(0L, duration);
+    }
+
+    @Override public int getBufferedPercentage() {
+        return enginePlayer != null ? enginePlayer.getBufferedPercentage()
+                : legacyPlayer == null ? 0 : legacyPlayer.getBufferedPercentage();
+    }
+
+    @Override public void setSurface(Surface surface) {
+        this.surface = surface;
+        this.surfaceHolder = null;
+        if (enginePlayer != null) enginePlayer.setVideoSurface(surface);
+        else if (legacyPlayer != null) legacyPlayer.setSurface(surface);
+    }
+
+    @Override public void setDisplay(SurfaceHolder holder) {
+        this.surfaceHolder = holder;
+        this.surface = holder == null ? null : holder.getSurface();
+        if (enginePlayer != null) enginePlayer.setVideoSurfaceHolder(holder);
+        else if (legacyPlayer != null) legacyPlayer.setDisplay(holder);
+    }
+
+    @Override public void setVolume(float left, float right) {
+        volume = (left + right) / 2.0f;
+        if (enginePlayer != null) enginePlayer.setVolume(volume);
+        else if (legacyPlayer != null) legacyPlayer.setVolume(left, right);
+    }
+
+    @Override public void setLooping(boolean looping) {
+        this.looping = looping;
+        if (enginePlayer != null) {
+            enginePlayer.setRepeatMode(looping ? Player.REPEAT_MODE_ALL : Player.REPEAT_MODE_OFF);
+        } else if (legacyPlayer != null) {
+            legacyPlayer.setLooping(looping);
+        }
+    }
+
+    @Override public void setOptions() {
+        playWhenReady = true;
+        if (enginePlayer != null) enginePlayer.setPlayWhenReady(true);
+        else if (legacyPlayer != null) legacyPlayer.setOptions();
+    }
+
+    @Override public void setSpeed(float speed) {
+        this.speed = speed > 0.0f ? speed : 1.0f;
+        if (enginePlayer != null) enginePlayer.setPlaybackParameters(new PlaybackParameters(this.speed));
+        else if (legacyPlayer != null) legacyPlayer.setSpeed(this.speed);
+    }
+
+    @Override public float getSpeed() {
+        return enginePlayer != null ? enginePlayer.getPlaybackParameters().speed
+                : legacyPlayer == null ? speed : legacyPlayer.getSpeed();
+    }
+
+    @Override public long getTcpSpeed() {
+        return legacyPlayer != null ? legacyPlayer.getTcpSpeed() : PlayerUtils.getNetSpeed(appContext);
+    }
+
+    @Override
+    public void onPlaybackStateChanged(int state) {
+        if (enginePlayer == null || mPlayerEventListener == null) return;
+        switch (state) {
+            case Player.STATE_BUFFERING:
+                mPlayerEventListener.onInfo(MEDIA_INFO_BUFFERING_START, getBufferedPercentage());
+                break;
+            case Player.STATE_READY:
+                if (!prepared) {
+                    prepared = true;
+                    mPlayerEventListener.onPrepared();
+                    mPlayerEventListener.onInfo(MEDIA_INFO_RENDERING_START, 0);
+                } else {
+                    mPlayerEventListener.onInfo(MEDIA_INFO_BUFFERING_END, getBufferedPercentage());
+                }
+                break;
+            case Player.STATE_ENDED:
+                mPlayerEventListener.onCompletion();
+                break;
+            default:
+                break;
+        }
+    }
+
+    @Override
+    public void onPlayerError(@NonNull PlaybackException error) {
+        if (enginePlayer != null && isUnsupportedProgressive(error)) {
+            handoffToLegacy();
+            return;
+        }
+        if (mPlayerEventListener != null) {
+            mPlayerEventListener.onError(error.errorCode, safeErrorMessage(error));
+        }
+    }
+
+    private boolean isUnsupportedProgressive(PlaybackException error) {
+        if (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
+                || error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED
+                || error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED) {
+            return true;
+        }
+        // VodMedia3Loadable reports an unrecognized progressive payload as this IOException.
+        String message = error.getMessage();
+        return message != null && message.contains("No Media3 Extractor recognized");
+    }
+
+    private String safeErrorMessage(PlaybackException error) {
+        // Do not expose signed URLs or request headers through playback diagnostics.
+        return "Qilin Engine playback failed (code=" + error.errorCode + ", type="
+                + error.getClass().getSimpleName() + ")";
+    }
+
+    private void handoffToLegacy() {
+        if (enginePlayer == null || legacyPlayer != null) return;
+        handoffPositionMs = Math.max(0L, enginePlayer.getCurrentPosition());
+        enginePlayer.removeListener(this);
+        enginePlayer.release();
+        enginePlayer = null;
+
+        try {
+            createLegacyPlayer();
+            legacyPlayer.setDataSource(path, headers);
+            PlaybackPerfLog.event("vod_handoff",
+                    "from=qilin_engine to=legacy positionMs=" + handoffPositionMs);
+            legacyPlayer.prepareAsync();
+        } catch (RuntimeException | LinkageError failure) {
+            if (mPlayerEventListener != null) {
+                mPlayerEventListener.onError(
+                        PlaybackException.ERROR_CODE_UNSPECIFIED,
+                        "Legacy compatibility handoff failed (" + failure.getClass().getSimpleName() + ")");
+            }
+        }
+    }
+
+    @Override public void onPrepared() {
+        if (mPlayerEventListener != null) {
+            mPlayerEventListener.onPrepared();
+            // BaseVideoView applies its saved position in onPrepared(); for a runtime
+            // handoff, the exact Engine position must win after that callback returns.
+            if (handoffPositionMs > 0L && legacyPlayer != null) {
+                long resume = handoffPositionMs;
+                handoffPositionMs = 0L;
+                legacyPlayer.seekTo(resume);
+            }
+        }
+    }
+
+    @Override public void onCompletion() {
+        if (mPlayerEventListener != null) mPlayerEventListener.onCompletion();
+    }
+
+    @Override public void onInfo(int what, int extra) {
+        if (mPlayerEventListener != null) mPlayerEventListener.onInfo(what, extra);
+    }
+
+    @Override public void onVideoSizeChanged(int width, int height) {
+        if (mPlayerEventListener != null) mPlayerEventListener.onVideoSizeChanged(width, height);
+    }
+
+    @Override public void onVideoSizeChanged(@NonNull VideoSize size) {
+        if (mPlayerEventListener != null) {
+            mPlayerEventListener.onVideoSizeChanged(size.width, size.height);
+            if (size.unappliedRotationDegrees > 0) {
+                mPlayerEventListener.onInfo(MEDIA_INFO_VIDEO_ROTATION_CHANGED, size.unappliedRotationDegrees);
+            }
+        }
+    }
+}
