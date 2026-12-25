@@ -110,6 +110,7 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
                     && dataSpec.httpMethod == DataSpec.HTTP_METHOD_GET
                     && isHttp(dataSpec.uri);
             HttpDataSource selected;
+            Map<String, String> directFallbackHeaders = null;
             if (bufferable) {
                 Map<String, String> headers = mergedHeaders(defaults, requestProperties,
                         dataSpec.httpRequestHeaders);
