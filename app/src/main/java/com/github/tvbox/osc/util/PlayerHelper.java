@@ -74,10 +74,10 @@ public class PlayerHelper {
             // VOD uses one adapter as the playback owner. The configured player factory
             // remains the compatibility delegate for formats outside Engine capability.
             final PlayerFactory legacyFactory = playerFactory;
+            final boolean preferSoftwareDecoder = playerType == PlaybackCompatProfile.PLAYER_EXO_SW;
             playerFactory = new PlayerFactory<UnifiedVodPlayer>() {
                 @Override
                 public UnifiedVodPlayer createPlayer(Context context) {
-                    boolean preferSoftwareDecoder = playerType == PlaybackCompatProfile.PLAYER_EXO_SW;
                     return new UnifiedVodPlayer(context, legacyFactory, preferSoftwareDecoder);
                 }
             };
