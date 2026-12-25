@@ -57,10 +57,17 @@ jobs:
       - name: Build pinned API 21 playback engine AAR
         env:
           ENGINE_SOURCE_SHA: ee04918102e723cfba2952e891768ebc76c4aa9e3fcb0db0d64648978b95f84d
+          ENGINE_REPO_READ_TOKEN: ${{ secrets.QILIN_ENGINE_READ_TOKEN }}
         run: |
           set -euo pipefail
+          test -n "$ENGINE_REPO_READ_TOKEN" || {
+            echo "Missing QILIN_ENGINE_READ_TOKEN: add a read-only Contents token for danqilin710/qilin-playback-engine." >&2
+            exit 1
+          }
           mkdir -p engine-source
           curl --fail --location \
+            --header "Authorization: Bearer ${ENGINE_REPO_READ_TOKEN}" \
+            --header "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/danqilin710/qilin-playback-engine/tarball/${ENGINE_SOURCE_SHA}" \
             --output engine-source.tar.gz
           tar -xzf engine-source.tar.gz --strip-components=1 -C engine-source
