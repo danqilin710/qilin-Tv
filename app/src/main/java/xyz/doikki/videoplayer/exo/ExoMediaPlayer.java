@@ -347,10 +347,32 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     @Override
     public void onRenderedFirstFrame() {
         videoFrameRendered = true;
+        PlaybackPerfLog.event("exo_first_frame", "positionMs=" + getCurrentPosition()
+                + " durationMs=" + getDuration());
     }
 
     @Override
     public void onPlaybackStateChanged(int playbackState) {
+        // Record before checking the listener: a detached listener must not hide
+        // an early ENDED/IDLE transition that can close the standalone host.
+        String stateName;
+        switch (playbackState) {
+            case Player.STATE_IDLE: stateName = "IDLE"; break;
+            case Player.STATE_BUFFERING: stateName = "BUFFERING"; break;
+            case Player.STATE_READY: stateName = "READY"; break;
+            case Player.STATE_ENDED: stateName = "ENDED"; break;
+            default: stateName = "UNKNOWN"; break;
+        }
+        PlaybackPerfLog.event("exo_state",
+                "state=" + stateName
+                        + " positionMs=" + getCurrentPosition()
+                        + " durationMs=" + getDuration()
+                        + " bufferedPercent=" + getBufferedPercentage()
+                        + " preparing=" + mIsPreparing
+                        + " playWhenReady=" + (mMediaPlayer != null && mMediaPlayer.getPlayWhenReady())
+                        + " listenerPresent=" + (mPlayerEventListener != null)
+                        + " videoTrack=" + hasVideoTrack
+                        + " firstFrame=" + videoFrameRendered);
         if (mPlayerEventListener == null) return;
         if (mIsPreparing) {
             if (playbackState == Player.STATE_READY) {
@@ -368,6 +390,11 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
                 mPlayerEventListener.onInfo(MEDIA_INFO_BUFFERING_END, getBufferedPercentage());
                 break;
             case Player.STATE_ENDED:
+                PlaybackPerfLog.event("exo_completion_callback",
+                        "positionMs=" + getCurrentPosition()
+                                + " durationMs=" + getDuration()
+                                + " playWhenReady=" + mMediaPlayer.getPlayWhenReady()
+                                + " mediaItemCount=" + mMediaPlayer.getMediaItemCount());
                 mPlayerEventListener.onCompletion();
                 break;
             case Player.STATE_IDLE:
