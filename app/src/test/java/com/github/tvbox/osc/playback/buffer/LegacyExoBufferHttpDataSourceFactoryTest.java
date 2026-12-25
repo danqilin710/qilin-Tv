@@ -125,6 +125,51 @@ public class LegacyExoBufferHttpDataSourceFactoryTest {
         }
     }
 
+    @Test
+    public void bypassesBufferWhenProducerCapacityIsRejected() throws Exception {
+        MockWebServer server = new MockWebServer();
+        server.start();
+        server.enqueue(new MockResponse().setResponseCode(200)
+                .setBodyDelay(5, TimeUnit.SECONDS)
+                .setBody("slow-first-response"));
+        server.enqueue(new MockResponse().setResponseCode(200).setBody("fallback-ok"));
+
+        OkHttpClient client = new OkHttpClient();
+        BufferUpstreamDataSourceFactory upstream = new BufferUpstreamDataSourceFactory(
+                new BufferRepository(BufferRepository.Policy.defaults(), System::currentTimeMillis),
+                () -> client,
+                BufferStream.Limits.defaults(),
+                new java.util.concurrent.ThreadPoolExecutor(
+                        1, 1, 0L, TimeUnit.MILLISECONDS,
+                        new java.util.concurrent.SynchronousQueue<Runnable>(),
+                        new java.util.concurrent.ThreadPoolExecutor.AbortPolicy()));
+        LegacyExoBufferHttpDataSourceFactory firstFactory =
+                new LegacyExoBufferHttpDataSourceFactory(
+                        upstream, new OkHttpDataSource.Factory(client),
+                        server.url("/master.m3u8").toString(), "source-a", "session-a");
+        LegacyExoBufferHttpDataSourceFactory secondFactory =
+                new LegacyExoBufferHttpDataSourceFactory(
+                        upstream, new OkHttpDataSource.Factory(client),
+                        server.url("/master.m3u8").toString(), "source-a", "session-b");
+        HttpDataSource first = firstFactory.createDataSource();
+        HttpDataSource second = secondFactory.createDataSource();
+        DataSpec spec = new DataSpec.Builder()
+                .setUri(Uri.parse(server.url("/segments/001.ts").toString()))
+                .build();
+        try {
+            first.open(spec);
+            assertEquals("fallback-ok".length(), second.open(spec));
+            assertArrayEquals("fallback-ok".getBytes(StandardCharsets.US_ASCII), readAll(second));
+            assertNotNull(server.takeRequest(5, TimeUnit.SECONDS));
+            assertNotNull(server.takeRequest(5, TimeUnit.SECONDS));
+        } finally {
+            first.close();
+            second.close();
+            upstream.close();
+            server.shutdown();
+        }
+    }
+
     private static byte[] readAll(HttpDataSource source) throws Exception {
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         byte[] buffer = new byte[19];
