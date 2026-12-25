@@ -2,6 +2,7 @@ package com.github.tvbox.osc.util;
 
 import android.os.SystemClock;
 import android.util.Log;
+import com.github.tvbox.osc.base.App;
 
 /**
  * Diagnostic-only playback timing log.
@@ -10,6 +11,9 @@ import android.util.Log;
  */
 public final class PlaybackPerfLog {
     private static final String TAG = "QILIN_PLAYBACK_PERF";
+    private static final String PREFS = "qilin_playback_runtime_diagnostics";
+    private static final String KEY_EVENTS = "events";
+    private static final int MAX_EVENTS_CHARS = 12000;
     private static final boolean ANDROID_RUNTIME = isAndroidRuntime();
 
     private PlaybackPerfLog() {
@@ -40,10 +44,20 @@ public final class PlaybackPerfLog {
     }
 
     private static void writeLog(String message) {
-        // Playback diagnostics are intentionally silent in host-side unit
-        // tests; on-device builds retain the existing Logcat output.
-        if (ANDROID_RUNTIME) {
-            Log.d(TAG, message);
+        if (!ANDROID_RUNTIME) return;
+        Log.d(TAG, message);
+        try {
+            android.content.SharedPreferences prefs = App.getInstance()
+                    .getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE);
+            String next = prefs.getString(KEY_EVENTS, "") + System.currentTimeMillis() + " " + message + "\n";
+            if (next.length() > MAX_EVENTS_CHARS) {
+                next = next.substring(next.length() - MAX_EVENTS_CHARS);
+                int firstBreak = next.indexOf('\n');
+                if (firstBreak >= 0 && firstBreak + 1 < next.length()) next = next.substring(firstBreak + 1);
+            }
+            prefs.edit().putString(KEY_EVENTS, next).apply();
+        } catch (Throwable ignored) {
+            // Diagnostics must never interfere with playback.
         }
     }
 
