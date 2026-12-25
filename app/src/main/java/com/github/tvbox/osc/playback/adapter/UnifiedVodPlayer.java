@@ -75,6 +75,7 @@ public final class UnifiedVodPlayer extends EXOmPlayer
     private boolean looping;
     private boolean playWhenReady = true;
     private boolean prepared;
+    private boolean renderingStarted;
     private long handoffPositionMs;
     private Object androidMediaDataSource;
     private final Handler mainHandler;
@@ -108,6 +109,7 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         this.path = path;
         this.headers = headers;
         prepared = false;
+        renderingStarted = false;
         handoffPositionMs = 0L;
         released = false;
         playbackGeneration++;
@@ -563,7 +565,21 @@ public final class UnifiedVodPlayer extends EXOmPlayer
 
     @Override
     public void onRenderedFirstFrame() {
-        if (enginePlayer != null) super.onRenderedFirstFrame();
+        if (enginePlayer != null) {
+            super.onRenderedFirstFrame();
+            notifyEngineRenderingStarted();
+            PlaybackPerfLog.event("vod_real_first_frame",
+                    "positionMs=" + getCurrentPosition()
+                            + " videoTrack=" + hasVideoTrack());
+        }
+    }
+
+    private void notifyEngineRenderingStarted() {
+        if (renderingStarted || enginePlayer == null) return;
+        renderingStarted = true;
+        if (mPlayerEventListener != null) {
+            mPlayerEventListener.onInfo(MEDIA_INFO_RENDERING_START, 0);
+        }
     }
 
     @Override
@@ -595,7 +611,10 @@ public final class UnifiedVodPlayer extends EXOmPlayer
                 if (!prepared) {
                     prepared = true;
                     mPlayerEventListener.onPrepared();
-                    mPlayerEventListener.onInfo(MEDIA_INFO_RENDERING_START, 0);
+                    // READY means the media is prepared, not that a video frame reached
+                    // the output surface. Wait for onRenderedFirstFrame() for video.
+                    // Audio-only sources have no video-frame callback, so READY is enough.
+                    if (!hasVideoTrack()) notifyEngineRenderingStarted();
                 } else {
                     mPlayerEventListener.onInfo(MEDIA_INFO_BUFFERING_END, getBufferedPercentage());
                 }
