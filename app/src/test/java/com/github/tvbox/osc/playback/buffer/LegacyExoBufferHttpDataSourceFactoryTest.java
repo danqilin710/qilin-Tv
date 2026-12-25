@@ -154,15 +154,20 @@ public class LegacyExoBufferHttpDataSourceFactoryTest {
                         server.url("/master.m3u8").toString(), "source-a", "session-b");
         HttpDataSource first = firstFactory.createDataSource();
         HttpDataSource second = secondFactory.createDataSource();
+        Map<String, String> dataSpecHeaders = Collections.singletonMap("X-Handoff-Test", "preserved");
         DataSpec spec = new DataSpec.Builder()
                 .setUri(Uri.parse(server.url("/segments/001.ts").toString()))
+                .setHttpRequestHeaders(dataSpecHeaders)
                 .build();
         try {
             first.open(spec);
             assertEquals("fallback-ok".length(), second.open(spec));
             assertArrayEquals("fallback-ok".getBytes(StandardCharsets.US_ASCII), readAll(second));
-            assertNotNull(server.takeRequest(5, TimeUnit.SECONDS));
-            assertNotNull(server.takeRequest(5, TimeUnit.SECONDS));
+            RecordedRequest firstRequest = server.takeRequest(5, TimeUnit.SECONDS);
+            RecordedRequest fallbackRequest = server.takeRequest(5, TimeUnit.SECONDS);
+            assertNotNull(firstRequest);
+            assertNotNull(fallbackRequest);
+            assertEquals("preserved", fallbackRequest.getHeader("X-Handoff-Test"));
         } finally {
             first.close();
             second.close();
