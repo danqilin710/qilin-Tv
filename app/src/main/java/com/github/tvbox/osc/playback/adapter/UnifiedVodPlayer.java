@@ -80,6 +80,9 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         this.legacyFactory = legacyFactory;
         this.preferSoftwareDecoder = preferSoftwareDecoder;
         this.allowEngine = allowEngine;
+        // Engine errors are handed to PlayFragment; do not run the old Exo direct/proxy
+        // retry loop around the new Engine session.
+        setInternalRetryEnabled(false);
     }
 
     @Override public void initPlayer() {
@@ -207,6 +210,10 @@ public final class UnifiedVodPlayer extends EXOmPlayer
             PlaybackPerfLog.event("vod_legacy_route", "owner=exo reason=shared_buffer_required");
         }
         legacyPlayer = candidate;
+        if (legacyPlayer instanceof EXOmPlayer) {
+            // Keep the configured proxy fallback, but let the host own same-URL retries.
+            ((EXOmPlayer) legacyPlayer).setInternalDirectRetryEnabled(false);
+        }
         configureLegacyPlayer();
     }
 
@@ -230,6 +237,7 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         EXOmPlayer exo = new EXOmPlayer(mAppContext);
         exo.setFastStart(true);
         exo.setPreferSoftwareDecoder(preferSoftwareDecoder);
+        exo.setInternalDirectRetryEnabled(false);
         legacyPlayer = exo;
         configureLegacyPlayer();
     }
