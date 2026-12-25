@@ -311,6 +311,7 @@ public final class UnifiedVodPlayer extends EXOmPlayer
             enginePlayer.clearMediaItems();
         } else if (legacyPlayer != null) {
             legacyPlayer.reset();
+            closeAndroidMediaDataSource();
         }
     }
 
@@ -421,7 +422,15 @@ public final class UnifiedVodPlayer extends EXOmPlayer
     @Override public TrackInfo getTrackInfo() {
         if (enginePlayer != null) return super.getTrackInfo();
         if (legacyPlayer instanceof EXOmPlayer) return ((EXOmPlayer) legacyPlayer).getTrackInfo();
-        if (legacyPlayer instanceof AndroidMediaPlayer) return ((AndroidMediaPlayer) legacyPlayer).getTrackInfo();
+        if (legacyPlayer instanceof AndroidMediaPlayer) {
+            TrackInfo sourceInfo = ((AndroidMediaPlayer) legacyPlayer).getTrackInfo();
+            if (sourceInfo == null) return null;
+            // Android's timed-text callback is not wired to the Exo subtitle view.
+            // Expose audio tracks only; external subtitle rendering remains unchanged.
+            TrackInfo audioOnly = new TrackInfo();
+            for (TrackInfoBean track : sourceInfo.getAudio()) audioOnly.addAudio(track);
+            return audioOnly;
+        }
         return null;
     }
 
@@ -442,12 +451,18 @@ public final class UnifiedVodPlayer extends EXOmPlayer
 
     @Override public boolean hasVideoTrack() {
         if (enginePlayer != null) return super.hasVideoTrack();
-        return legacyPlayer instanceof EXOmPlayer && ((EXOmPlayer) legacyPlayer).hasVideoTrack();
+        if (legacyPlayer instanceof EXOmPlayer) return ((EXOmPlayer) legacyPlayer).hasVideoTrack();
+        // Android MediaPlayer does not expose a video-track query through this adapter.
+        return legacyPlayer instanceof AndroidMediaPlayer || legacyPlayer instanceof IjkmPlayer;
     }
 
     @Override public boolean isVideoFrameRendered() {
         if (enginePlayer != null) return super.isVideoFrameRendered();
-        return legacyPlayer instanceof EXOmPlayer && ((EXOmPlayer) legacyPlayer).isVideoFrameRendered();
+        if (legacyPlayer instanceof EXOmPlayer) return ((EXOmPlayer) legacyPlayer).isVideoFrameRendered();
+        // The system player has no Exo first-frame callback; advancing playback is
+        // the available signal and prevents the host's black-screen watchdog misfiring.
+        return (legacyPlayer instanceof AndroidMediaPlayer || legacyPlayer instanceof IjkmPlayer)
+                && legacyPlayer.isPlaying() && legacyPlayer.getCurrentPosition() > 0L;
     }
 
     @Override public int getLastErrorCode() {
@@ -472,7 +487,25 @@ public final class UnifiedVodPlayer extends EXOmPlayer
 
     @Override
     public void onPlaybackStateChanged(int state) {
-        if (enginePlayer == null || mPlayerEventListener == null) return;
+        if (enginePlayer == null) return;
+        String stateName;
+        switch (state) {
+            case Player.STATE_IDLE: stateName = "IDLE"; break;
+            case Player.STATE_BUFFERING: stateName = "BUFFERING"; break;
+            case Player.STATE_READY: stateName = "READY"; break;
+            case Player.STATE_ENDED: stateName = "ENDED"; break;
+            default: stateName = "UNKNOWN"; break;
+        }
+        PlaybackPerfLog.event("exo_state",
+                "state=" + stateName
+                        + " positionMs=" + getCurrentPosition()
+                        + " durationMs=" + getDuration()
+                        + " bufferedPercent=" + getBufferedPercentage()
+                        + " playWhenReady=" + enginePlayer.getPlayWhenReady()
+                        + " listenerPresent=" + (mPlayerEventListener != null)
+                        + " videoTrack=" + hasVideoTrack()
+                        + " firstFrame=" + isVideoFrameRendered());
+        if (mPlayerEventListener == null) return;
         switch (state) {
             case Player.STATE_BUFFERING:
                 mPlayerEventListener.onInfo(MEDIA_INFO_BUFFERING_START, getBufferedPercentage());
