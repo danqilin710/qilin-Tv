@@ -447,38 +447,47 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         return chain.toString();
     }
     private static String httpFailureSummary(Throwable error) {
+        HttpDataSource.HttpDataSourceException firstHttpFailure = null;
+        HttpDataSource.InvalidResponseCodeException responseFailure = null;
         Throwable current = error;
         int depth = 0;
         while (current != null && depth < 8) {
-            if (current instanceof HttpDataSource.HttpDataSourceException) {
-                HttpDataSource.HttpDataSourceException failure =
-                        (HttpDataSource.HttpDataSourceException) current;
-                StringBuilder summary = new StringBuilder()
-                        .append("type=").append(failure.type);
-                if (failure.dataSpec != null) {
-                    summary.append(",method=").append(failure.dataSpec.httpMethod)
-                            .append(",position=").append(failure.dataSpec.position)
-                            .append(",length=").append(failure.dataSpec.length)
-                            .append(",uri_fp=").append(uriFingerprint(
-                                    failure.dataSpec.uri == null ? "" : failure.dataSpec.uri.toString()));
-                }
-                if (failure instanceof HttpDataSource.InvalidResponseCodeException) {
-                    HttpDataSource.InvalidResponseCodeException response =
-                            (HttpDataSource.InvalidResponseCodeException) failure;
-                    summary.append(",responseCode=").append(response.responseCode)
-                            .append(",contentType=").append(safeHeader(response.headerFields, "Content-Type"))
-                            .append(",contentLength=").append(safeHeader(response.headerFields, "Content-Length"))
-                            .append(",contentRange=").append(safeHeader(response.headerFields, "Content-Range"))
-                            .append(",acceptRanges=").append(safeHeader(response.headerFields, "Accept-Ranges"));
-                }
-                return summary.toString();
+            if (current instanceof HttpDataSource.HttpDataSourceException
+                    && firstHttpFailure == null) {
+                firstHttpFailure = (HttpDataSource.HttpDataSourceException) current;
+            }
+            if (current instanceof HttpDataSource.InvalidResponseCodeException) {
+                responseFailure = (HttpDataSource.InvalidResponseCodeException) current;
             }
             Throwable next = current.getCause();
             if (next == current) break;
             current = next;
             depth++;
         }
-        return "httpStatus=unavailable";
+        if (firstHttpFailure == null) return "httpStatus=unavailable";
+
+        HttpDataSource.HttpDataSourceException requestFailure =
+                responseFailure != null ? responseFailure : firstHttpFailure;
+        StringBuilder summary = new StringBuilder()
+                .append("type=").append(firstHttpFailure.type);
+        if (requestFailure.dataSpec != null) {
+            summary.append(",method=").append(requestFailure.dataSpec.httpMethod)
+                    .append(",position=").append(requestFailure.dataSpec.position)
+                    .append(",length=").append(requestFailure.dataSpec.length)
+                    .append(",uri_fp=").append(uriFingerprint(
+                            requestFailure.dataSpec.uri == null
+                                    ? "" : requestFailure.dataSpec.uri.toString()));
+        }
+        if (responseFailure != null) {
+            summary.append(",responseCode=").append(responseFailure.responseCode)
+                    .append(",contentType=").append(safeHeader(responseFailure.headerFields, "Content-Type"))
+                    .append(",contentLength=").append(safeHeader(responseFailure.headerFields, "Content-Length"))
+                    .append(",contentRange=").append(safeHeader(responseFailure.headerFields, "Content-Range"))
+                    .append(",acceptRanges=").append(safeHeader(responseFailure.headerFields, "Accept-Ranges"));
+        } else {
+            summary.append(",responseCode=unavailable");
+        }
+        return summary.toString();
     }
 
     /** Hashes the complete URI so signed query parameters and credentials never enter diagnostics. */
