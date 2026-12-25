@@ -704,6 +704,9 @@ public final class UnifiedVodPlayer extends EXOmPlayer
                 if (source == null) {
                     throw new IllegalStateException("Legacy shared-buffer MediaSource unavailable");
                 }
+                // Keep the legacy player's URL/header state for its existing error
+                // mapping and retry diagnostics, then replace only the MediaSource.
+                legacyPlayer.setDataSource(path, headers);
                 ((EXOmPlayer) legacyPlayer).setMediaSource(source);
             } else {
                 setLegacyDataSource(path, headers);
