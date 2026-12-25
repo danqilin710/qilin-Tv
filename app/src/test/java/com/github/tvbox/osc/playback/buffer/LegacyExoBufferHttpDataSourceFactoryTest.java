@@ -29,6 +29,7 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
@@ -66,7 +67,7 @@ public class LegacyExoBufferHttpDataSourceFactoryTest {
                     .build();
             assertEquals(body.length, source.open(spec));
             assertEquals(200, source.getResponseCode());
-            assertEquals("video/mp2t", source.getResponseHeaders().get("Content-Type").get(0));
+            assertEquals("video/mp2t", headerValue(source.getResponseHeaders(), "Content-Type"));
             assertArrayEquals(body, readAll(source));
 
             RecordedRequest request = server.takeRequest(5, TimeUnit.SECONDS);
@@ -116,7 +117,7 @@ public class LegacyExoBufferHttpDataSourceFactoryTest {
             RecordedRequest request = server.takeRequest(5, TimeUnit.SECONDS);
             assertNotNull(request);
             assertEquals("/segments/001.ts", request.getPath());
-            assertEquals(null, server.takeRequest(150, TimeUnit.MILLISECONDS));
+            assertNull(server.takeRequest(150, TimeUnit.MILLISECONDS));
         } finally {
             first.close();
             second.close();
@@ -168,6 +169,15 @@ public class LegacyExoBufferHttpDataSourceFactoryTest {
             upstream.close();
             server.shutdown();
         }
+    }
+
+    private static String headerValue(Map<String, java.util.List<String>> headers, String name) {
+        for (Map.Entry<String, java.util.List<String>> entry : headers.entrySet()) {
+            if (name.equalsIgnoreCase(entry.getKey()) && !entry.getValue().isEmpty()) {
+                return entry.getValue().get(0);
+            }
+        }
+        return null;
     }
 
     private static byte[] readAll(HttpDataSource source) throws Exception {
