@@ -610,8 +610,9 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
         }
 
         @Override
-        public long open(DataSpec dataSpec) throws IOException {
-            if (opened || closedSource) throw new IOException("DataSource cannot be reopened");
+        public long open(DataSpec dataSpec) throws HttpDataSourceException {
+            if (opened || closedSource) throw new HttpDataSourceException(
+                    "DataSource cannot be reopened", dataSpec, HttpDataSourceException.TYPE_OPEN);
             opened = true;
             openedSpec = dataSpec;
             for (TransferListener listener : listeners) {
@@ -643,22 +644,34 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             } catch (IOException failure) {
                 if (binding == acquired) binding = null;
                 acquired.release();
-                throw failure;
+                HttpDataSourceException wrapped = new HttpDataSourceException(
+                        failure.getMessage(), dataSpec, HttpDataSourceException.TYPE_OPEN);
+                wrapped.initCause(failure);
+                throw wrapped;
             }
         }
 
         @Override
-        public int read(byte[] buffer, int offset, int length) throws IOException {
+        public int read(byte[] buffer, int offset, int length) throws HttpDataSourceException {
             ReaderBinding active = binding;
             if (!opened || closedSource || active == null) {
-                throw new IOException("DataSource is not open");
+                throw new HttpDataSourceException(
+                        "DataSource is not open", openedSpec, HttpDataSourceException.TYPE_READ);
             }
             if (length == 0) return 0;
             if (remaining == 0L) return -1;
             int wanted = remaining == C.LENGTH_UNSET
                     ? length : (int) Math.min((long) length, remaining);
             long readerWaitStartedAtMs = SystemClock.elapsedRealtime();
-            int count = active.lease.read(buffer, offset, wanted);
+            final int count;
+            try {
+                count = active.lease.read(buffer, offset, wanted);
+            } catch (IOException failure) {
+                HttpDataSourceException wrapped = new HttpDataSourceException(
+                        failure.getMessage(), openedSpec, HttpDataSourceException.TYPE_READ);
+                wrapped.initCause(failure);
+                throw wrapped;
+            }
             long readerWaitMs = SystemClock.elapsedRealtime() - readerWaitStartedAtMs;
             if (BuildConfig.DEBUG && readerWaitMs >= SLOW_IO_THRESHOLD_MS) {
                 logBufferIo("stage=READER_WAIT wait_ms=" + readerWaitMs
