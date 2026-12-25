@@ -266,7 +266,8 @@ public final class ExoMediaSourceHelper {
         String sourceKey = context == null || context.sourceKey == null
                 || context.sourceKey.trim().isEmpty() ? "unknown" : context.sourceKey.trim();
         String contentId = sha256(rootUrl);
-        String variantId = sha256(rootUrl + "|" + sourceKey);
+        String variantId = sha256(rootUrl + "|" + sourceKey + "|"
+                + LegacyExoBufferHttpDataSourceFactory.headerFingerprint(requestHeaders));
         return VodRequest.builder(
                         "qilintv-legacy-exo-v1", contentId, sourceKey, variantId, sourceUri)
                 .headers(requestHeaders)
