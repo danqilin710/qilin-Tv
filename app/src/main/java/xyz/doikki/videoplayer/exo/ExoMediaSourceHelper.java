@@ -36,9 +36,17 @@ import com.github.tvbox.osc.playback.buffer.BufferUpstreamDataSourceFactory;
 import com.github.tvbox.osc.playback.buffer.LegacyExoBufferHttpDataSourceFactory;
 import com.qilin.buffer.core.BufferStream;
 import com.qilin.buffer.repository.BufferRepository;
+import com.qilin.playback.engine.media3.VodMediaSourceFactory;
+import com.qilin.playback.engine.vod.VodPlaybackReadCoordinator;
+import com.qilin.playback.engine.vod.VodRequest;
 import com.google.androidx.media3.exoplayer.ext.okhttp.OkHttpDataSource;
 
 import java.io.File;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.LinkedHashMap;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.util.UUID;
@@ -57,6 +65,7 @@ public final class ExoMediaSourceHelper {
     private volatile OkHttpClient mCurrentOkClient = null;
     private Cache mCache;
     private volatile BufferUpstreamDataSourceFactory mSharedBufferFactory;
+    private volatile VodPlaybackReadCoordinator mVodPlaybackReadCoordinator;
 
     @SuppressLint("UnsafeOptInUsageError")
     private ExoMediaSourceHelper(Context context) {
@@ -220,6 +229,86 @@ public final class ExoMediaSourceHelper {
             factory.setDefaultRequestProperties(cleaned);
         }
         return factory;
+    }
+
+    /**
+     * Build the same semantic request identity used by the legacy Exo buffer adapter.
+     * This keeps both playback owners on the same host request/buffer identity contract.
+     */
+    public VodRequest createVodRequest(String rootUrl, Map<String, String> headers) {
+        if (rootUrl == null || rootUrl.trim().isEmpty()) return null;
+        URI sourceUri;
+        try {
+            sourceUri = URI.create(rootUrl.trim());
+        } catch (RuntimeException invalidUri) {
+            return null;
+        }
+        String scheme = sourceUri.getScheme();
+        if (!("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) {
+            return null;
+        }
+
+        String userAgent = mUserAgent;
+        Map<String, String> requestHeaders = new LinkedHashMap<>();
+        if (headers != null) {
+            for (Map.Entry<String, String> entry : headers.entrySet()) {
+                if (entry.getKey() == null || entry.getValue() == null) continue;
+                if ("User-Agent".equalsIgnoreCase(entry.getKey())) {
+                    if (!entry.getValue().trim().isEmpty()) userAgent = entry.getValue().trim();
+                } else {
+                    requestHeaders.put(entry.getKey(), entry.getValue().trim());
+                }
+            }
+        }
+        requestHeaders.put("User-Agent", userAgent);
+
+        WarmMediaCache.UrlContext context = WarmMediaCache.get().getContext(rootUrl);
+        String sourceKey = context == null || context.sourceKey == null
+                || context.sourceKey.trim().isEmpty() ? "unknown" : context.sourceKey.trim();
+        String contentId = sha256(rootUrl);
+        String variantId = sha256(rootUrl + "|" + sourceKey);
+        return VodRequest.builder(
+                        "qilintv-legacy-exo-v1", contentId, sourceKey, variantId, sourceUri)
+                .headers(requestHeaders)
+                .build();
+    }
+
+    /** Creates the Engine's progressive MediaSource.Factory over the existing shared cache/buffer. */
+    public synchronized MediaSource.Factory createVodMediaSourceFactory(VodRequest request) {
+        if (request == null) return null;
+        VodPlaybackReadCoordinator coordinator = getVodPlaybackReadCoordinator();
+        if (coordinator == null) return null;
+        return new VodMediaSourceFactory(
+                coordinator, getExtractorsFactory(), mediaItem -> request);
+    }
+
+    private synchronized VodPlaybackReadCoordinator getVodPlaybackReadCoordinator() {
+        if (mVodPlaybackReadCoordinator != null) return mVodPlaybackReadCoordinator;
+        if (mCache == null) mCache = newCache();
+        if (!(mCache instanceof SimpleCache)) {
+            // A caller-installed non-SimpleCache cannot be shared with the Engine API.
+            return null;
+        }
+        OkHttpClient client = mCurrentOkClient != null ? mCurrentOkClient : mOkClient;
+        if (client == null) client = new OkHttpClient();
+        mVodPlaybackReadCoordinator = new VodPlaybackReadCoordinator(
+                (SimpleCache) mCache, client, 5000L, getSharedBufferFactory());
+        return mVodPlaybackReadCoordinator;
+    }
+
+    private static String sha256(String value) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8));
+            StringBuilder result = new StringBuilder(digest.length * 2);
+            for (byte item : digest) {
+                result.append(Character.forDigit((item >>> 4) & 0x0f, 16));
+                result.append(Character.forDigit(item & 0x0f, 16));
+            }
+            return result.toString();
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new AssertionError("SHA-256 is required by Android", impossible);
+        }
     }
 
     private BufferUpstreamDataSourceFactory getSharedBufferFactory() {
