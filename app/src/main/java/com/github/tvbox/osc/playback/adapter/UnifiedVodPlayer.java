@@ -226,6 +226,10 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         legacyPlayer.setVolume(volume, volume);
         legacyPlayer.setSpeed(speed);
         legacyPlayer.setOptions();
+        if (!playWhenReady && legacyPlayer instanceof EXOmPlayer) {
+            // Exo can safely retain the paused state before prepare completes.
+            legacyPlayer.pause();
+        }
         if (surfaceHolder != null) legacyPlayer.setDisplay(surfaceHolder);
         else if (surface != null) legacyPlayer.setSurface(surface);
     }
@@ -287,11 +291,13 @@ public final class UnifiedVodPlayer extends EXOmPlayer
     }
 
     @Override public void start() {
+        playWhenReady = true;
         if (enginePlayer != null) enginePlayer.setPlayWhenReady(true);
         else if (legacyPlayer != null) legacyPlayer.start();
     }
 
     @Override public void pause() {
+        playWhenReady = false;
         if (enginePlayer != null) enginePlayer.setPlayWhenReady(false);
         else if (legacyPlayer != null) legacyPlayer.pause();
     }
@@ -611,6 +617,11 @@ public final class UnifiedVodPlayer extends EXOmPlayer
                 long resume = handoffPositionMs;
                 handoffPositionMs = 0L;
                 legacyPlayer.seekTo(resume);
+            }
+            // Android MediaPlayer is only safe to pause after onPrepared; this also
+            // covers Exo handoffs where playWhenReady changed during Engine buffering.
+            if (!playWhenReady && legacyPlayer != null) {
+                legacyPlayer.pause();
             }
         }
     }
