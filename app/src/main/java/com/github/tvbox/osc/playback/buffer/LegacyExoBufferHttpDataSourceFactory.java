@@ -11,6 +11,7 @@ import androidx.media3.datasource.TransferListener;
 import com.github.tvbox.osc.BuildConfig;
 import com.github.tvbox.osc.util.PlaybackPerfLog;
 import com.qilin.playback.engine.vod.VodRequest;
+import com.qilin.playback.engine.vod.VodRepresentationIdentity;
 import com.qilin.playback.engine.vod.VodUpstreamFactory;
 
 import java.io.IOException;
@@ -38,6 +39,7 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
     private final String sourceId;
     private final String sessionId;
     private final String contentId;
+    @Nullable private final VodRepresentationIdentity handoffIdentity;
     private final Map<String, String> defaultProperties = new LinkedHashMap<>();
 
     public LegacyExoBufferHttpDataSourceFactory(
@@ -46,6 +48,17 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
             String rootUrl,
             @Nullable String sourceId,
             String sessionId) {
+        this(bufferFactory, fallbackFactory, rootUrl, sourceId, sessionId, null);
+    }
+
+    /** Optional Engine identity enables safe cross-owner reuse after a clean handoff. */
+    public LegacyExoBufferHttpDataSourceFactory(
+            BufferUpstreamDataSourceFactory bufferFactory,
+            HttpDataSource.Factory fallbackFactory,
+            String rootUrl,
+            @Nullable String sourceId,
+            String sessionId,
+            @Nullable VodRepresentationIdentity handoffIdentity) {
         if (bufferFactory == null || fallbackFactory == null
                 || rootUrl == null || rootUrl.trim().isEmpty()
                 || sessionId == null || sessionId.trim().isEmpty()) {
@@ -57,6 +70,7 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
         this.sourceId = sourceId == null || sourceId.trim().isEmpty() ? "unknown" : sourceId.trim();
         this.sessionId = sessionId;
         this.contentId = digest(rootUrl);
+        this.handoffIdentity = handoffIdentity;
     }
 
     @Override
@@ -111,6 +125,23 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
                         .range(dataSpec.position, dataSpec.length)
                         .headers(headers)
                         .build();
+                if (handoffIdentity != null) {
+                    try {
+                        request = handoffIdentity.applyTo(request);
+                        if (BuildConfig.DEBUG) {
+                            PlaybackPerfLog.event("vod_handoff_identity",
+                                    "status=applied persistentReuse="
+                                            + request.allowsPersistentCacheReuse());
+                        }
+                    } catch (IllegalArgumentException | IllegalStateException mismatch) {
+                        // A changed URL/header identity or unresolved freshness must not
+                        // inherit the Engine generation. Keep the Legacy request session-scoped.
+                        if (BuildConfig.DEBUG) {
+                            PlaybackPerfLog.event("vod_handoff_identity",
+                                    "status=not_applied reason=identity_not_compatible");
+                        }
+                    }
+                }
                 DataSource created = bufferFactory.createSessionDataSource(
                         request, VodUpstreamFactory.Purpose.FOREGROUND, sessionId);
                 if (!(created instanceof HttpDataSource)) {
