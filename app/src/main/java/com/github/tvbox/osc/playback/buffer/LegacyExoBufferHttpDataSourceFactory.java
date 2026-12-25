@@ -142,6 +142,7 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
                         }
                     }
                 }
+                Map<String, String> directFallbackHeaders = request.headers();
                 DataSource created = bufferFactory.createSessionDataSource(
                         request, VodUpstreamFactory.Purpose.FOREGROUND, sessionId);
                 if (!(created instanceof HttpDataSource)) {
@@ -167,7 +168,7 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
                 // BufferDataSource may wrap producer rejection in this more
                 // specific type, so handle it before the generic IO branch.
                 if (bufferable && isProducerRejected(failure)) {
-                    return openDirectFallback(dataSpec);
+                    return openDirectFallback(dataSpec, directFallbackHeaders);
                 }
                 throw failure;
             } catch (IOException failure) {
@@ -183,9 +184,13 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
             }
         }
 
-        private long openDirectFallback(DataSpec dataSpec) throws HttpDataSourceException {
+        private long openDirectFallback(
+                DataSpec dataSpec, Map<String, String> resolvedHeaders)
+                throws HttpDataSourceException {
             HttpDataSource direct = fallbackFactory.createDataSource();
-            for (Map.Entry<String, String> header : requestProperties.entrySet()) {
+            // Preserve the exact merged request headers, including a validated
+            // If-Match carried across Engine handoff, when bypassing buffer capacity.
+            for (Map.Entry<String, String> header : resolvedHeaders.entrySet()) {
                 direct.setRequestProperty(header.getKey(), header.getValue());
             }
             for (TransferListener listener : listeners) direct.addTransferListener(listener);
