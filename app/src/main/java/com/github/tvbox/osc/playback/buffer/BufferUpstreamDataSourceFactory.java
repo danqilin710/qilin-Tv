@@ -16,6 +16,7 @@ import com.qilin.buffer.repository.BufferRepository;
 import com.qilin.playback.engine.vod.TaskCallScope;
 import com.qilin.playback.engine.vod.VodRequest;
 import com.qilin.playback.engine.vod.VodUpstreamFactory;
+import com.github.tvbox.osc.util.PlaybackPerfLog;
 
 import com.github.tvbox.osc.BuildConfig;
 
@@ -111,6 +112,12 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
         this.clientProvider = clientProvider;
         this.limits = limits;
         this.producerExecutor = producerExecutor;
+    }
+
+    private static void logBufferIo(String detail) {
+        Log.i(TAG, "BUFFER_IO " + detail);
+        // Keep slow buffer stages in the same diagnostic stream as playback rebuffer events.
+        PlaybackPerfLog.event("buffer_io", detail);
     }
 
     private static ThreadPoolExecutor newProducerExecutor() {
@@ -433,7 +440,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             long queueWaitMs = SystemClock.elapsedRealtime() - submittedAtElapsedMs;
             if (BuildConfig.DEBUG && queueWaitMs >= SLOW_IO_THRESHOLD_MS) {
                 ThreadPoolExecutor executor = (ThreadPoolExecutor) producerExecutor;
-                Log.i(TAG, "BUFFER_IO stage=PRODUCER_QUEUE_WAIT wait_ms=" + queueWaitMs
+                logBufferIo("stage=PRODUCER_QUEUE_WAIT wait_ms=" + queueWaitMs
                         + " active_workers=" + executor.getActiveCount()
                         + " queued_tasks=" + executor.getQueue().size()
                         + " uri_fp=" + sha256(dataSourceUri));
@@ -450,7 +457,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                 response = nextCall.execute();
                 long responseHeadersWaitMs = SystemClock.elapsedRealtime() - upstreamRequestStartedAtMs;
                 if (BuildConfig.DEBUG && responseHeadersWaitMs >= SLOW_IO_THRESHOLD_MS) {
-                    Log.i(TAG, "BUFFER_IO stage=UPSTREAM_HEADERS wait_ms=" + responseHeadersWaitMs
+                    logBufferIo("stage=UPSTREAM_HEADERS wait_ms=" + responseHeadersWaitMs
                             + " uri_fp=" + sha256(dataSourceUri));
                 }
                 if (cancelled) throw new IOException("buffer producer cancelled");
@@ -484,7 +491,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                     int count = input.read(buffer, 0, wanted);
                     long upstreamReadWaitMs = SystemClock.elapsedRealtime() - upstreamReadStartedAtMs;
                     if (BuildConfig.DEBUG && upstreamReadWaitMs >= SLOW_IO_THRESHOLD_MS) {
-                        Log.i(TAG, "BUFFER_IO stage=UPSTREAM_READ wait_ms=" + upstreamReadWaitMs
+                        logBufferIo("stage=UPSTREAM_READ wait_ms=" + upstreamReadWaitMs
                                 + " written_bytes=" + written
                                 + " uri_fp=" + sha256(dataSourceUri));
                     }
@@ -494,7 +501,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                     writer.write(buffer, 0, count);
                     long bufferWriteWaitMs = SystemClock.elapsedRealtime() - bufferWriteStartedAtMs;
                     if (BuildConfig.DEBUG && bufferWriteWaitMs >= SLOW_IO_THRESHOLD_MS) {
-                        Log.i(TAG, "BUFFER_IO stage=BUFFER_WRITE_WAIT wait_ms=" + bufferWriteWaitMs
+                        logBufferIo("stage=BUFFER_WRITE_WAIT wait_ms=" + bufferWriteWaitMs
                                 + " chunk_bytes=" + count + " written_bytes=" + written
                                 + " uri_fp=" + sha256(dataSourceUri));
                     }
@@ -608,7 +615,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                 metadata = acquired.producer.awaitMetadata();
                 long openWaitMs = SystemClock.elapsedRealtime() - openStartedAtMs;
                 if (BuildConfig.DEBUG && openWaitMs >= SLOW_IO_THRESHOLD_MS) {
-                    Log.i(TAG, "BUFFER_IO stage=DATA_SOURCE_OPEN wait_ms=" + openWaitMs
+                    logBufferIo("stage=DATA_SOURCE_OPEN wait_ms=" + openWaitMs
                             + " purpose=" + purpose
                             + " position=" + dataSpec.position
                             + " uri_fp=" + sha256(dataSpec.uri.toString()));
@@ -641,7 +648,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             int count = active.lease.read(buffer, offset, wanted);
             long readerWaitMs = SystemClock.elapsedRealtime() - readerWaitStartedAtMs;
             if (BuildConfig.DEBUG && readerWaitMs >= SLOW_IO_THRESHOLD_MS) {
-                Log.i(TAG, "BUFFER_IO stage=READER_WAIT wait_ms=" + readerWaitMs
+                logBufferIo("stage=READER_WAIT wait_ms=" + readerWaitMs
                         + " purpose=" + purpose
                         + " remaining_bytes=" + remaining
                         + " uri_fp=" + sha256(openedSpec.uri.toString()));
