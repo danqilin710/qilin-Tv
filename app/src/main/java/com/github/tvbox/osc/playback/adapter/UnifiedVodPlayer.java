@@ -111,6 +111,8 @@ public final class UnifiedVodPlayer extends EXOmPlayer
             } catch (RuntimeException | LinkageError unavailable) {
                 PlaybackPerfLog.event("vod_engine_unavailable",
                         "reason=" + unavailable.getClass().getSimpleName());
+                releaseEngineBackend();
+                super.release();
             }
         }
 
@@ -300,8 +302,17 @@ public final class UnifiedVodPlayer extends EXOmPlayer
     }
 
     @Override public void prepareAsync() {
-        if (enginePlayer != null) enginePlayer.prepare();
-        else if (legacyPlayer != null) legacyPlayer.prepareAsync();
+        if (enginePlayer != null) {
+            try {
+                enginePlayer.prepare();
+            } catch (RuntimeException | LinkageError failure) {
+                PlaybackPerfLog.event("vod_engine_prepare_fallback",
+                        "reason=" + failure.getClass().getSimpleName());
+                handoffToLegacy();
+            }
+        } else if (legacyPlayer != null) {
+            legacyPlayer.prepareAsync();
+        }
     }
 
     @Override public void reset() {
@@ -325,12 +336,27 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         else if (legacyPlayer != null) legacyPlayer.seekTo(time);
     }
 
-    @Override public void release() {
-        if (enginePlayer != null) {
-            enginePlayer.removeListener(this);
-            super.release();
-            enginePlayer = null;
+    private void releaseEngineBackend() {
+        ExoPlayer player = enginePlayer != null ? enginePlayer : mMediaPlayer;
+        enginePlayer = null;
+        if (player != null) {
+            try {
+                player.removeListener(this);
+            } catch (RuntimeException ignored) {
+            }
+            try {
+                player.release();
+            } catch (RuntimeException ignored) {
+            }
         }
+        mMediaPlayer = null;
+        engineTrackSelector = null;
+        prepared = false;
+    }
+
+    @Override public void release() {
+        releaseEngineBackend();
+        super.release();
         if (legacyPlayer != null) {
             legacyPlayer.setPlayerEventListener(null);
             legacyPlayer.release();
@@ -338,7 +364,6 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         }
         closeAndroidMediaDataSource();
         mMediaPlayer = null;
-        engineTrackSelector = null;
         prepared = false;
         handoffPositionMs = 0L;
         surface = null;
@@ -554,12 +579,13 @@ public final class UnifiedVodPlayer extends EXOmPlayer
 
     private void handoffToLegacy() {
         if (enginePlayer == null || legacyPlayer != null) return;
-        handoffPositionMs = Math.max(0L, enginePlayer.getCurrentPosition());
-        enginePlayer.removeListener(this);
-        enginePlayer.release();
-        enginePlayer = null;
-        mMediaPlayer = null;
-        engineTrackSelector = null;
+        try {
+            handoffPositionMs = Math.max(0L, enginePlayer.getCurrentPosition());
+        } catch (RuntimeException ignored) {
+            handoffPositionMs = 0L;
+        }
+        releaseEngineBackend();
+        super.release();
 
         try {
             createLegacyPlayer(true);
