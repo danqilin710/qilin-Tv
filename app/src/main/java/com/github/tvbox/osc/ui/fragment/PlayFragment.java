@@ -1565,11 +1565,12 @@ public class PlayFragment extends BaseLazyFragment {
         int curPr = mVodPlayerCfg.optInt("pr", PlaybackCompatProfile.RENDER_SURFACE);
         AbstractPlayer activePlayer = mVideoView == null ? null : mVideoView.getMediaPlayer();
         if (activePlayer instanceof UnifiedVodPlayer
-                && ((UnifiedVodPlayer) activePlayer).isEngineActive()
+                && (((UnifiedVodPlayer) activePlayer).isEngineActive()
+                    || ((UnifiedVodPlayer) activePlayer).isLegacyExoActive())
                 && curPl == PlaybackCompatProfile.PLAYER_SYSTEM) {
-            // The user may prefer the system player, but supported progressive sources
-            // are currently owned by Engine's Exo backend. Start the fallback ladder
-            // from that effective mode and keep the system mode available as its last step.
+            // A system-player preference may still be served by Engine or forced legacy
+            // Exo for a supported/unsupported HTTP source. Start from the actual Exo mode
+            // and keep the system mode available as the final compatibility fallback.
             triedCompatModes.remove(PlaybackCompatProfile.modeKey(
                     PlaybackCompatProfile.PLAYER_SYSTEM, curPr));
             curPl = PlaybackCompatProfile.PLAYER_EXO_HW;
