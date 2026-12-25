@@ -61,7 +61,7 @@ jobs:
 
       - name: Build pinned API 21 playback engine AAR
         env:
-          ENGINE_SOURCE_SHA: ee04918102e723cfba2952e891768ebc76c4aa9e3fcb0db0d64648978b95f84d
+          ENGINE_SOURCE_SHA: 2643cc3b6cd59389cb4ddbc2bea3168e90a3c434d811abab647b9691abce2be3
           ENGINE_REPO_READ_TOKEN: ${{ secrets.QILIN_ENGINE_READ_TOKEN }}
         run: |
           set -euo pipefail
@@ -83,6 +83,11 @@ jobs:
           test -s "$AAR"
           unzip -p "$AAR" classes.jar > "$RUNNER_TEMP/qilin-engine-classes.jar"
           jar tf "$RUNNER_TEMP/qilin-engine-classes.jar" | grep -qx 'com/qilin/playback/engine/vod/VodUpstreamFactory.class'
+          jar tf "$RUNNER_TEMP/qilin-engine-classes.jar" | grep -qx 'com/qilin/playback/engine/media3/VodPlaybackLifecycleListener.class'
+          jar tf "$RUNNER_TEMP/qilin-engine-classes.jar" | grep -qx 'com/qilin/playback/engine/media3/VodPlaybackHandoff.class'
+          jar tf "$RUNNER_TEMP/qilin-engine-classes.jar" | grep -qx 'com/qilin/playback/engine/vod/VodRepresentationIdentity.class'
+          javap -classpath "$RUNNER_TEMP/qilin-engine-classes.jar" com.qilin.playback.engine.media3.VodMediaSourceFactory | grep -q 'setPlaybackLifecycleListener'
+          javap -classpath "$RUNNER_TEMP/qilin-engine-classes.jar" com.qilin.playback.engine.vod.VodRepresentationIdentity | grep -q 'applyTo'
           mkdir -p app/libs
           cp "$AAR" app/libs/qilin-playback-engine-api21-compat.aar
 
