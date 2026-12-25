@@ -1590,6 +1590,28 @@ public class PlayFragment extends BaseLazyFragment {
                 && (!httpSource || Build.VERSION.SDK_INT >= Build.VERSION_CODES.M);
         PlaybackCompatProfile.Mode next = PlaybackCompatProfile.nextFallback(curPl, curPr, triedCompatModes, allowSystem);
         if (next == null) return false;
+
+        // Snapshot before startPlayUrl() releases the active player. BaseVideoView
+        // persists mCurrentPosition during release; this read prevents stale-zero resumes.
+        long fallbackPositionMs = 0L;
+        if (mVideoView != null) {
+            try {
+                fallbackPositionMs = Math.max(0L, mVideoView.getCurrentPosition());
+            } catch (RuntimeException ignored) {
+            }
+        }
+        String activeOwner = activePlayer instanceof UnifiedVodPlayer
+                ? (((UnifiedVodPlayer) activePlayer).isEngineActive() ? "engine"
+                    : ((UnifiedVodPlayer) activePlayer).isLegacyExoActive() ? "legacy_exo"
+                    : ((UnifiedVodPlayer) activePlayer).isLegacySystemActive() ? "legacy_system" : "unified_idle")
+                : activePlayer == null ? "none" : activePlayer.getClass().getSimpleName();
+        PlaybackPerfLog.event("compat_downgrade",
+                "reason=" + reason + " owner=" + activeOwner
+                        + " positionMs=" + fallbackPositionMs
+                        + " from=" + PlaybackCompatProfile.modeKey(curPl, curPr)
+                        + " to=" + next.key()
+                        + " rendered=" + (activePlayer instanceof EXOmPlayer
+                            && ((EXOmPlayer) activePlayer).isVideoFrameRendered()));
         try {
             mVodPlayerCfg.put("pl", next.playerType);
             mVodPlayerCfg.put("pr", next.renderType);
