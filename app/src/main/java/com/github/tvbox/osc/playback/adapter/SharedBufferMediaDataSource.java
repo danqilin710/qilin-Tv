@@ -48,7 +48,7 @@ public final class SharedBufferMediaDataSource extends MediaDataSource {
             Map<String, String> headers) {
         this.sourceUrl = sourceUrl;
         this.dataSourceFactory = ExoMediaSourceHelper.getInstance(context)
-                .createHttpDataSourceFactory(sourceUrl, headers);
+                .createSharedBufferHttpDataSourceFactory(sourceUrl, headers);
     }
 
     @Override
