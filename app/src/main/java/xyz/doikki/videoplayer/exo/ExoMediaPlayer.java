@@ -16,6 +16,11 @@ import androidx.media3.common.Player;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.datasource.HttpDataSource;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.List;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -450,10 +455,21 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
                         (HttpDataSource.HttpDataSourceException) current;
                 StringBuilder summary = new StringBuilder()
                         .append("type=").append(failure.type);
+                if (failure.dataSpec != null) {
+                    summary.append(",method=").append(failure.dataSpec.httpMethod)
+                            .append(",position=").append(failure.dataSpec.position)
+                            .append(",length=").append(failure.dataSpec.length)
+                            .append(",uri_fp=").append(uriFingerprint(
+                                    failure.dataSpec.uri == null ? "" : failure.dataSpec.uri.toString()));
+                }
                 if (failure instanceof HttpDataSource.InvalidResponseCodeException) {
                     HttpDataSource.InvalidResponseCodeException response =
                             (HttpDataSource.InvalidResponseCodeException) failure;
-                    summary.append(",responseCode=").append(response.responseCode);
+                    summary.append(",responseCode=").append(response.responseCode)
+                            .append(",contentType=").append(safeHeader(response.headerFields, "Content-Type"))
+                            .append(",contentLength=").append(safeHeader(response.headerFields, "Content-Length"))
+                            .append(",contentRange=").append(safeHeader(response.headerFields, "Content-Range"))
+                            .append(",acceptRanges=").append(safeHeader(response.headerFields, "Accept-Ranges"));
                 }
                 return summary.toString();
             }
@@ -463,6 +479,37 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
             depth++;
         }
         return "httpStatus=unavailable";
+    }
+
+    /** Hashes the complete URI so signed query parameters and credentials never enter diagnostics. */
+    private static String uriFingerprint(String value) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8));
+            StringBuilder result = new StringBuilder(16);
+            for (int i = 0; i < 8; i++) {
+                int item = digest[i] & 0xff;
+                result.append(Character.forDigit(item >>> 4, 16));
+                result.append(Character.forDigit(item & 0x0f, 16));
+            }
+            return result.toString();
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new AssertionError("SHA-256 is required", impossible);
+        }
+    }
+
+    private static String safeHeader(Map<String, List<String>> headers, String name) {
+        if (headers == null) return "unavailable";
+        for (Map.Entry<String, List<String>> entry : headers.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(name)
+                    && entry.getValue() != null && !entry.getValue().isEmpty()) {
+                String value = entry.getValue().get(0);
+                if (value == null) return "empty";
+                return value.replaceAll("[^A-Za-z0-9_./;=,+ -]", "_")
+                        .substring(0, Math.min(80, value.length()));
+            }
+        }
+        return "absent";
     }
 
     @Override
