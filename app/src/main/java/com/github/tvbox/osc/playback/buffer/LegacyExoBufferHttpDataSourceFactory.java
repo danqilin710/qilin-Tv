@@ -160,9 +160,25 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
             }
             active = selected;
             for (TransferListener listener : listeners) selected.addTransferListener(listener);
+            if (BuildConfig.DEBUG) {
+                PlaybackPerfLog.event("legacy_http_open",
+                        "mode=" + (bufferable ? "shared_buffer" : "direct")
+                                + " method=" + dataSpec.httpMethod
+                                + " position=" + dataSpec.position
+                                + " length=" + dataSpec.length
+                                + " uri_fp=" + digest(dataSpec.uri.toString()));
+            }
             try {
                 return selected.open(dataSpec);
             } catch (HttpDataSourceException failure) {
+                if (BuildConfig.DEBUG) {
+                    PlaybackPerfLog.event("legacy_http_open_failure",
+                            "mode=" + (bufferable ? "shared_buffer" : "direct")
+                                    + " exception=" + failure.getClass().getSimpleName()
+                                    + " uri_fp=" + digest(dataSpec.uri.toString())
+                                    + " position=" + dataSpec.position
+                                    + " length=" + dataSpec.length);
+                }
                 try { selected.close(); } catch (Throwable ignored) { }
                 active = null;
                 // Media3's HttpDataSourceException is a subclass of IOException.
@@ -188,6 +204,13 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
         private long openDirectFallback(
                 DataSpec dataSpec, Map<String, String> resolvedHeaders)
                 throws HttpDataSourceException {
+            if (BuildConfig.DEBUG) {
+                PlaybackPerfLog.event("legacy_http_direct_fallback",
+                        "reason=buffer_producer_rejected"
+                                + " position=" + dataSpec.position
+                                + " length=" + dataSpec.length
+                                + " uri_fp=" + digest(dataSpec.uri.toString()));
+            }
             HttpDataSource direct = fallbackFactory.createDataSource();
             // Preserve the exact merged request headers, including a validated
             // If-Match carried across Engine handoff, when bypassing buffer capacity.
