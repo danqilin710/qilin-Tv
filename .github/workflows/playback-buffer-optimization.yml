@@ -6,9 +6,11 @@ on:
     branches:
       - test/playback-buffer-optimization
       - fix/home-category-dpad-down-2026-12-24
+      - integration/playback-buffer-stability-2026-12-25
     paths:
       - '.github/workflows/playback-buffer-optimization.yml'
       - 'app/**'
+      - 'buffer-system/**'
       - 'build.gradle'
       - 'settings.gradle'
       - 'gradle.properties'
@@ -36,6 +38,31 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.10'
+
+      - name: Set up Gradle 7.5 for the API 21 engine artifact
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '7.5'
+
+      - name: Build pinned API 21 playback engine AAR
+        env:
+          ENGINE_SOURCE_SHA: ee04918102e723cfba2952e891768ebc76c4aa9e3fcb0db0d64648978b95f84d
+        run: |
+          set -euo pipefail
+          mkdir -p engine-source
+          curl --fail --location \
+            "https://api.github.com/repos/danqilin710/qilin-playback-engine/tarball/${ENGINE_SOURCE_SHA}" \
+            --output engine-source.tar.gz
+          tar -xzf engine-source.tar.gz --strip-components=1 -C engine-source
+          test -s engine-source/compat-poc/settings.gradle.kts
+          gradle --no-daemon -p engine-source/compat-poc clean assembleRelease publishReleasePublicationToLocalBuildRepository
+          gradle --no-daemon -p engine-source/compat-poc verifyCompatDependencyGraph
+          AAR="engine-source/compat-poc/build/outputs/aar/compat-poc-release.aar"
+          test -s "$AAR"
+          unzip -p "$AAR" classes.jar > "$RUNNER_TEMP/qilin-engine-classes.jar"
+          jar tf "$RUNNER_TEMP/qilin-engine-classes.jar" | grep -qx 'com/qilin/playback/engine/vod/VodUpstreamFactory.class'
+          mkdir -p app/libs
+          cp "$AAR" app/libs/qilin-playback-engine-api21-compat.aar
 
       - name: Create local.properties
         run: echo "sdk.dir=$ANDROID_HOME" > local.properties
