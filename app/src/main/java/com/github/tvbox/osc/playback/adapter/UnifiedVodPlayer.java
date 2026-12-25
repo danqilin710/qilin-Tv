@@ -540,7 +540,7 @@ public final class UnifiedVodPlayer extends EXOmPlayer
     }
 
     @Override public boolean isVideoFrameRendered() {
-        if (enginePlayer != null) return super.isVideoFrameRendered();
+        if (enginePlayer != null) return renderingStarted;
         if (legacyPlayer instanceof EXOmPlayer) return ((EXOmPlayer) legacyPlayer).isVideoFrameRendered();
         // The system player has no Exo first-frame callback; advancing playback is
         // the available signal and prevents the host's black-screen watchdog misfiring.
