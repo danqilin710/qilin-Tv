@@ -82,6 +82,7 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
         @Nullable private HttpDataSource active;
         private boolean opened;
         private boolean closed;
+        @Nullable private DataSpec openedSpec;
 
         Source(Map<String, String> defaults) {
             this.defaults = defaults;
@@ -92,6 +93,7 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
             if (opened || closed) throw new HttpDataSourceException(
                     "DataSource cannot be reopened", dataSpec, HttpDataSourceException.TYPE_OPEN);
             opened = true;
+            openedSpec = dataSpec;
             boolean bufferable = dataSpec != null
                     && dataSpec.httpMethod == DataSpec.HTTP_METHOD_GET
                     && isHttp(dataSpec.uri);
@@ -165,9 +167,12 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
         }
 
         @Override
-        public int read(byte[] buffer, int offset, int length) throws IOException {
+        public int read(byte[] buffer, int offset, int length) throws HttpDataSourceException {
             HttpDataSource selected = active;
-            if (selected == null || closed) throw new IOException("DataSource is not open");
+            if (selected == null || closed) {
+                throw new HttpDataSourceException(
+                        "DataSource is not open", openedSpec, HttpDataSourceException.TYPE_READ);
+            }
             return selected.read(buffer, offset, length);
         }
 
