@@ -44,6 +44,9 @@ jobs:
         with:
           gradle-version: '7.5'
 
+      - name: Run pure Java shared buffer tests
+        run: gradle --no-daemon -p buffer-system test
+
       - name: Install Android SDK 34 for the engine compatibility build
         run: |
           set -euo pipefail
@@ -80,9 +83,6 @@ jobs:
           jar tf "$RUNNER_TEMP/qilin-engine-classes.jar" | grep -qx 'com/qilin/playback/engine/vod/VodUpstreamFactory.class'
           mkdir -p app/libs
           cp "$AAR" app/libs/qilin-playback-engine-api21-compat.aar
-
-      - name: Run pure Java shared buffer tests
-        run: gradle --no-daemon -p buffer-system test
 
       - name: Create local.properties
         run: echo "sdk.dir=$ANDROID_HOME" > local.properties
