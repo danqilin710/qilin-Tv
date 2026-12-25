@@ -533,7 +533,13 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                         ? (IOException) problem
                         : new IOException("buffer producer failed", problem);
                 if (BuildConfig.DEBUG) {
-                    logBufferIo("stage=UPSTREAM_FAILURE causeTypes=" + failureTypeChain(io)
+                    // Reader teardown intentionally cancels an unobserved producer. OkHttp
+                    // may surface that cancellation as SocketException; do not report it
+                    // as an upstream/network failure in playback diagnostics.
+                    String failureStage = cancelled
+                            ? "UPSTREAM_CANCELLED" : "UPSTREAM_FAILURE";
+                    logBufferIo("stage=" + failureStage
+                            + " causeTypes=" + failureTypeChain(io)
                             + " httpStatus=" + safeUpstreamHttpStatus(io)
                             + " uri_fp=" + sha256(dataSourceUri));
                 }
