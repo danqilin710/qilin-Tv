@@ -45,7 +45,7 @@ jobs:
           gradle-version: '7.5'
 
       - name: Run pure Java shared buffer tests
-        run: gradle --no-daemon -p buffer-system test
+        run: gradle --no-daemon -p buffer-system :buffer-core:test :buffer-repository:test
 
       - name: Install Android SDK 34 for the engine compatibility build
         run: |
