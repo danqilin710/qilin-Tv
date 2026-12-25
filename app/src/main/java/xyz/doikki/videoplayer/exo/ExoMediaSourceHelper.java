@@ -37,7 +37,9 @@ import com.github.tvbox.osc.playback.buffer.LegacyExoBufferHttpDataSourceFactory
 import com.qilin.buffer.core.BufferStream;
 import com.qilin.buffer.repository.BufferRepository;
 import com.qilin.playback.engine.media3.VodMediaSourceFactory;
+import com.qilin.playback.engine.media3.VodPlaybackLifecycleListener;
 import com.qilin.playback.engine.vod.VodPlaybackReadCoordinator;
+import com.qilin.playback.engine.vod.VodRepresentationIdentity;
 import com.qilin.playback.engine.vod.VodRequest;
 import com.google.androidx.media3.exoplayer.ext.okhttp.OkHttpDataSource;
 
@@ -189,7 +191,14 @@ public final class ExoMediaSourceHelper {
 
     /** 按本次播放请求独立构造 WarmMediaDataSource.Factory，消除跨视频 User-Agent / Header 污染。 */
     @SuppressLint("UnsafeOptInUsageError")
-    private HttpDataSource.Factory createHttpDataSourceFactory(String rootUrl, Map<String, String> headers) {
+    private HttpDataSource.Factory createHttpDataSourceFactory(
+            String rootUrl, Map<String, String> headers) {
+        return createHttpDataSourceFactory(rootUrl, headers, null);
+    }
+
+    private HttpDataSource.Factory createHttpDataSourceFactory(
+            String rootUrl, Map<String, String> headers,
+            VodRepresentationIdentity handoffIdentity) {
         OkHttpClient client = mCurrentOkClient != null ? mCurrentOkClient : mOkClient;
         if (client == null) {
             client = new OkHttpClient();
@@ -221,7 +230,8 @@ public final class ExoMediaSourceHelper {
                         fallbackFactory,
                         rootUrl,
                         sourceKey,
-                        UUID.randomUUID().toString());
+                        UUID.randomUUID().toString(),
+                        handoffIdentity);
         WarmMediaDataSource.Factory factory =
                 new WarmMediaDataSource.Factory(bufferedFactory, WarmMediaCache.get())
                         .setUserAgent(ua);
@@ -235,6 +245,18 @@ public final class ExoMediaSourceHelper {
     public HttpDataSource.Factory createSharedBufferHttpDataSourceFactory(
             String rootUrl, Map<String, String> headers) {
         return createHttpDataSourceFactory(rootUrl, headers);
+    }
+
+    /** Builds the progressive Legacy source with a validator carried across a clean Engine handoff. */
+    public MediaSource createLegacyVodMediaSource(
+            String rootUrl, Map<String, String> headers,
+            VodRepresentationIdentity handoffIdentity) {
+        if (rootUrl == null || rootUrl.trim().isEmpty()) return null;
+        HttpDataSource.Factory httpFactory =
+                createHttpDataSourceFactory(rootUrl, headers, handoffIdentity);
+        DataSource.Factory dataSourceFactory = getDataSourceFactory(httpFactory);
+        return new ProgressiveMediaSource.Factory(dataSourceFactory, getExtractorsFactory())
+                .createMediaSource(MediaItem.fromUri(Uri.parse(rootUrl)));
     }
 
     /**
@@ -282,11 +304,18 @@ public final class ExoMediaSourceHelper {
 
     /** Creates the Engine's progressive MediaSource.Factory over the existing shared cache/buffer. */
     public synchronized MediaSource.Factory createVodMediaSourceFactory(VodRequest request) {
+        return createVodMediaSourceFactory(request, null);
+    }
+
+    /** Creates an Engine source factory with an explicit host handoff lifecycle callback. */
+    public synchronized VodMediaSourceFactory createVodMediaSourceFactory(
+            VodRequest request, VodPlaybackLifecycleListener lifecycleListener) {
         if (request == null) return null;
         VodPlaybackReadCoordinator coordinator = getVodPlaybackReadCoordinator();
         if (coordinator == null) return null;
         return new VodMediaSourceFactory(
-                coordinator, getExtractorsFactory(), mediaItem -> request);
+                coordinator, getExtractorsFactory(), mediaItem -> request)
+                .setPlaybackLifecycleListener(lifecycleListener);
     }
 
     private synchronized VodPlaybackReadCoordinator getVodPlaybackReadCoordinator() {
