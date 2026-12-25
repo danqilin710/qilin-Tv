@@ -4,6 +4,8 @@ import android.content.Context;
 import android.content.res.AssetFileDescriptor;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 
@@ -29,12 +31,17 @@ import com.github.tvbox.osc.player.TrackInfoBean;
 import com.github.tvbox.osc.util.HawkUtils;
 import com.github.tvbox.osc.util.PlaybackPerfLog;
 import com.github.tvbox.osc.util.PlayerHelper;
+import com.qilin.playback.engine.media3.VodPlaybackHandoff;
+import com.qilin.playback.engine.media3.VodPlaybackLifecycleListener;
+import com.qilin.playback.engine.vod.VodRepresentationIdentity;
 import com.qilin.playback.engine.vod.VodRequest;
 
+import java9.util.concurrent.CompletionStage;
 import java.util.Locale;
 import java.lang.reflect.Constructor;
 import java.util.Map;
 
+import xyz.doikki.videoplayer.exo.ExoMediaSourceHelper;
 import xyz.doikki.videoplayer.player.AbstractPlayer;
 import xyz.doikki.videoplayer.player.AndroidMediaPlayer;
 import com.github.tvbox.osc.player.IjkmPlayer;
@@ -70,6 +77,11 @@ public final class UnifiedVodPlayer extends EXOmPlayer
     private boolean prepared;
     private long handoffPositionMs;
     private Object androidMediaDataSource;
+    private final Handler mainHandler;
+    private volatile CompletionStage<VodPlaybackHandoff> pendingEngineHandoff;
+    private volatile boolean handoffInProgress;
+    private volatile boolean released;
+    private volatile long playbackGeneration;
 
     public UnifiedVodPlayer(
             Context context,
@@ -80,6 +92,7 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         this.legacyFactory = legacyFactory;
         this.preferSoftwareDecoder = preferSoftwareDecoder;
         this.allowEngine = allowEngine;
+        this.mainHandler = new Handler(Looper.getMainLooper());
         // Engine errors are handed to PlayFragment; do not run the old Exo direct/proxy
         // retry loop around the new Engine session.
         setInternalRetryEnabled(false);
@@ -96,12 +109,23 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         this.headers = headers;
         prepared = false;
         handoffPositionMs = 0L;
+        released = false;
+        playbackGeneration++;
+        pendingEngineHandoff = null;
+        handoffInProgress = false;
+        final long generation = playbackGeneration;
 
         if (allowEngine && isEngineCandidate(path)) {
             try {
                 VodRequest request = VodEngineRuntime.createRequest(mAppContext, path, headers);
+                VodPlaybackLifecycleListener lifecycleListener = completion -> {
+                    if (generation == playbackGeneration && !released) {
+                        pendingEngineHandoff = completion;
+                    }
+                };
                 MediaSource.Factory mediaSourceFactory =
-                        VodEngineRuntime.createMediaSourceFactory(mAppContext, request);
+                        VodEngineRuntime.createMediaSourceFactory(
+                                mAppContext, request, lifecycleListener);
                 if (request != null && mediaSourceFactory != null) {
                     createEnginePlayer(mediaSourceFactory);
                     enginePlayer.setMediaItem(MediaItem.fromUri(Uri.parse(path)));
@@ -327,6 +351,9 @@ public final class UnifiedVodPlayer extends EXOmPlayer
 
     @Override public void reset() {
         prepared = false;
+        playbackGeneration++;
+        pendingEngineHandoff = null;
+        handoffInProgress = false;
         if (enginePlayer != null) {
             enginePlayer.stop();
             enginePlayer.clearMediaItems();
@@ -380,6 +407,10 @@ public final class UnifiedVodPlayer extends EXOmPlayer
     }
 
     @Override public void release() {
+        released = true;
+        playbackGeneration++;
+        pendingEngineHandoff = null;
+        handoffInProgress = false;
         releaseEngineBackend();
         super.release();
         if (legacyPlayer != null) {
@@ -609,27 +640,91 @@ public final class UnifiedVodPlayer extends EXOmPlayer
     }
 
     private void handoffToLegacy() {
-        if (enginePlayer == null || legacyPlayer != null) return;
+        if (enginePlayer == null || legacyPlayer != null || handoffInProgress || released) return;
+        handoffInProgress = true;
+        final long generation = playbackGeneration;
         try {
             handoffPositionMs = Math.max(0L, enginePlayer.getCurrentPosition());
         } catch (RuntimeException ignored) {
             handoffPositionMs = 0L;
         }
-        releaseEngineBackend();
-        super.release();
 
+        final CompletionStage<VodPlaybackHandoff> cleanupBarrier;
+        try {
+            cleanupBarrier = releaseEngineForHandoff();
+        } catch (RuntimeException | LinkageError releaseFailure) {
+            abortHandoff("engine_release_failed");
+            return;
+        }
+
+        // No MediaPeriod means Engine never opened a read session; otherwise the
+        // host waits for the Engine's actual Loader/DataSource cleanup barrier.
+        if (cleanupBarrier == null) {
+            startLegacyHandoff(generation, null);
+            return;
+        }
+        cleanupBarrier.whenComplete((handoff, cleanupFailure) ->
+                mainHandler.post(() -> {
+                    if (released || generation != playbackGeneration) return;
+                    if (cleanupFailure != null || handoff == null) {
+                        abortHandoff("engine_cleanup_failed");
+                        return;
+                    }
+                    startLegacyHandoff(generation, handoff.representationIdentity());
+                }));
+    }
+
+    private CompletionStage<VodPlaybackHandoff> releaseEngineForHandoff() {
+        ExoPlayer player = enginePlayer != null ? enginePlayer : mMediaPlayer;
+        enginePlayer = null;
+        if (player != null) {
+            try {
+                player.removeListener(this);
+            } catch (RuntimeException ignored) {
+            }
+            // Unlike the ordinary teardown path, a release exception must fail closed:
+            // the adapter cannot prove that a second reader may safely start.
+            player.release();
+        }
+        mMediaPlayer = null;
+        engineTrackSelector = null;
+        prepared = false;
+        super.release();
+        return pendingEngineHandoff;
+    }
+
+    private void startLegacyHandoff(
+            long generation, VodRepresentationIdentity representationIdentity) {
+        if (released || generation != playbackGeneration || legacyPlayer != null) return;
         try {
             createLegacyPlayer(true);
-            setLegacyDataSource(path, headers);
+            if (representationIdentity != null && legacyPlayer instanceof EXOmPlayer) {
+                MediaSource source = ExoMediaSourceHelper.getInstance(mAppContext)
+                        .createLegacyVodMediaSource(path, headers, representationIdentity);
+                if (source == null) {
+                    throw new IllegalStateException("Legacy shared-buffer MediaSource unavailable");
+                }
+                ((EXOmPlayer) legacyPlayer).setMediaSource(source);
+            } else {
+                setLegacyDataSource(path, headers);
+            }
             PlaybackPerfLog.event("vod_handoff",
-                    "from=qilin_engine to=legacy positionMs=" + handoffPositionMs);
+                    "from=qilin_engine to=legacy positionMs=" + handoffPositionMs
+                            + " identityTransferred=" + (representationIdentity != null));
+            handoffInProgress = false;
             legacyPlayer.prepareAsync();
         } catch (RuntimeException | LinkageError failure) {
-            if (mPlayerEventListener != null) {
-                mPlayerEventListener.onError(
-                        PlaybackException.ERROR_CODE_UNSPECIFIED,
-                        "Legacy compatibility handoff failed (" + failure.getClass().getSimpleName() + ")");
-            }
+            abortHandoff("legacy_start_failed_" + failure.getClass().getSimpleName());
+        }
+    }
+
+    private void abortHandoff(String reason) {
+        handoffInProgress = false;
+        PlaybackPerfLog.event("vod_handoff_abort", "reason=" + reason);
+        if (mPlayerEventListener != null) {
+            mPlayerEventListener.onError(
+                    PlaybackException.ERROR_CODE_UNSPECIFIED,
+                    "Playback handoff stopped because cleanup could not be confirmed");
         }
     }
 
