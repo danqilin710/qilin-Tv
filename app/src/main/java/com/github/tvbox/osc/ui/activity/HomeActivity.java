@@ -476,25 +476,14 @@ public class HomeActivity extends BaseActivity {
     }
 
     private List<MovieSort.SortData> buildHomeCategories(List<MovieSort.SortData> rawCategories) {
-        // 顶栏核心分类（电影 / 剧集 / 综艺 / 动漫 / 纪录片）默认走豆瓣高质量解耦片库，支持全子分类无限翻页
-        List<MovieSort.SortData> categories = new ArrayList<>(
-                com.github.tvbox.osc.util.DoubanCatalog.buildCategories(getString(R.string.app_home)));
-        SourceBean homeSource = ApiConfig.get().getHomeSourceBean();
-        if (homeSource != null && rawCategories != null && !rawCategories.isEmpty()) {
-            List<MovieSort.SortData> filtered = new ArrayList<>();
-            List<String> configuredNames = homeSource.getCategories();
-            for (MovieSort.SortData category : rawCategories) {
-                if (category == null || (configuredNames != null && !configuredNames.isEmpty()
-                        && !configuredNames.contains(category.name))) continue;
-                if (category.filters == null) category.filters = new ArrayList<>();
-                filtered.add(category);
-            }
-            List<MovieSort.SortData> grouped = CategoryOrganizer.organize(filtered);
-            for (MovieSort.SortData g : grouped) {
-                if (g != null && "短剧".equals(g.name)) {
-                    categories.add(g);
-                    break;
-                }
+        // 稳定优先：首页只展示推荐页。电影、剧集、综艺、动漫、纪录片等底层分类数据
+        // 与解析能力保留，但不再创建对应的首页 GridFragment，也不参与首页焦点导航。
+        List<MovieSort.SortData> categories = new ArrayList<>();
+        for (MovieSort.SortData category :
+                com.github.tvbox.osc.util.DoubanCatalog.buildCategories(getString(R.string.app_home))) {
+            if (category != null && "my0".equals(category.id)) {
+                categories.add(category);
+                break;
             }
         }
         return categories;
