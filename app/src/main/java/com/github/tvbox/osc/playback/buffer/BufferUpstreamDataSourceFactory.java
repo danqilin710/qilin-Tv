@@ -75,6 +75,8 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
     private static final int MAX_TRACKED_PRODUCERS = 128;
     private static final Pattern CONTENT_RANGE =
             Pattern.compile("(?i)bytes (\\d+)-(\\d+)/(\\d+|\\*)");
+    private static final Pattern UPSTREAM_HTTP_STATUS =
+            Pattern.compile("unexpected upstream HTTP status (\\d{3})");
 
     private final BufferRepository repository;
     private final ClientProvider clientProvider;
@@ -530,6 +532,11 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                 IOException io = problem instanceof IOException
                         ? (IOException) problem
                         : new IOException("buffer producer failed", problem);
+                if (BuildConfig.DEBUG) {
+                    logBufferIo("stage=UPSTREAM_FAILURE causeTypes=" + failureTypeChain(io)
+                            + " httpStatus=" + safeUpstreamHttpStatus(io)
+                            + " uri_fp=" + sha256(dataSourceUri));
+                }
                 failure = io;
                 metadataReady.countDown();
                 if (cancelled) writer.cancel();
@@ -643,6 +650,13 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                 transferStarted = true;
                 return remaining;
             } catch (IOException failure) {
+                if (BuildConfig.DEBUG) {
+                    logBufferIo("stage=DATA_SOURCE_OPEN_FAILURE causeTypes="
+                            + failureTypeChain(failure)
+                            + " httpStatus=" + safeUpstreamHttpStatus(failure)
+                            + " position=" + dataSpec.position
+                            + " uri_fp=" + sha256(dataSpec.uri.toString()));
+                }
                 if (binding == acquired) binding = null;
                 if (acquired != null) acquired.release();
                 HttpDataSourceException wrapped = new HttpDataSourceException(
@@ -895,6 +909,39 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             if (count < 0) throw new IOException("upstream body ended before requested byte position");
             remaining -= count;
         }
+    }
+
+    private static String failureTypeChain(Throwable failure) {
+        StringBuilder result = new StringBuilder();
+        Throwable current = failure;
+        int depth = 0;
+        while (current != null && depth < 8) {
+            if (depth > 0) result.append('>');
+            result.append(current.getClass().getSimpleName());
+            Throwable next = current.getCause();
+            if (next == current) break;
+            current = next;
+            depth++;
+        }
+        return result.toString();
+    }
+
+    /** Extract only the explicit three-digit status from our own sanitized upstream error. */
+    private static String safeUpstreamHttpStatus(Throwable failure) {
+        Throwable current = failure;
+        int depth = 0;
+        while (current != null && depth < 8) {
+            String message = current.getMessage();
+            if (message != null) {
+                Matcher matcher = UPSTREAM_HTTP_STATUS.matcher(message);
+                if (matcher.find()) return matcher.group(1);
+            }
+            Throwable next = current.getCause();
+            if (next == current) break;
+            current = next;
+            depth++;
+        }
+        return "unavailable";
     }
 
     private static String sha256(String value) {
