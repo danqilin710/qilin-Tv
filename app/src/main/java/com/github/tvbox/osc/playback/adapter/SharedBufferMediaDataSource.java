@@ -172,7 +172,9 @@ public final class SharedBufferMediaDataSource extends MediaDataSource {
                 // A subsequent range returning 416 is a normal EOF when the server
                 // does not publish a total length and all prior bytes were delivered.
             } catch (IOException error) {
-                failure = error;
+                if (count == 0 || !isRangeNotSatisfiable(error)) {
+                    failure = error;
+                }
             } finally {
                 try {
                     source.close();
@@ -224,6 +226,20 @@ public final class SharedBufferMediaDataSource extends MediaDataSource {
                 }
             }
         }
+    }
+
+    private static boolean isRangeNotSatisfiable(IOException error) {
+        for (Throwable current = error; current != null; current = current.getCause()) {
+            if (current instanceof HttpDataSource.InvalidResponseCodeException) {
+                return ((HttpDataSource.InvalidResponseCodeException) current).responseCode == 416;
+            }
+            String message = current.getMessage();
+            if (message != null && (message.contains("status 416")
+                    || message.contains("code 416") || message.contains("code=416"))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String firstHeader(Map<String, List<String>> headers, String name) {
