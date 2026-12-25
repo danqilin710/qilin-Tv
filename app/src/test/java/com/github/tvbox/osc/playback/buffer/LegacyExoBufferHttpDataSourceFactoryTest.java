@@ -167,6 +167,7 @@ public class LegacyExoBufferHttpDataSourceFactoryTest {
             RecordedRequest fallbackRequest = server.takeRequest(5, TimeUnit.SECONDS);
             assertNotNull(firstRequest);
             assertNotNull(fallbackRequest);
+            assertEquals("preserved", firstRequest.getHeader("X-Handoff-Test"));
             assertEquals("preserved", fallbackRequest.getHeader("X-Handoff-Test"));
         } finally {
             first.close();
