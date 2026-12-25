@@ -83,7 +83,7 @@
             android:id="@+id/navSearch"
             android:layout_width="@dimen/st_rail_item_size"
             android:layout_height="@dimen/st_rail_item_size"
-            android:layout_marginTop="@dimen/vs_0"
+            android:layout_marginTop="@dimen/vs_10"
             android:background="@drawable/st_rail_item"
             android:focusable="true"
             android:gravity="center"
