@@ -96,6 +96,12 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
     }
 
     BufferUpstreamDataSourceFactory(
+            BufferRepository repository, OkHttpClient client, BufferStream.Limits limits,
+            ThreadPoolExecutor producerExecutor) {
+        this(repository, () -> client, limits, producerExecutor);
+    }
+
+    BufferUpstreamDataSourceFactory(
             BufferRepository repository, ClientProvider clientProvider, BufferStream.Limits limits,
             ThreadPoolExecutor producerExecutor) {
         if (repository == null || clientProvider == null || limits == null || producerExecutor == null) {
@@ -141,7 +147,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
     }
 
     /** Creates a host-adapter DataSource bound to one playback session identity. */
-    public DataSource createDataSource(
+    public DataSource createSessionDataSource(
             VodRequest request, Purpose purpose, String sessionId) {
         if (closed) throw new IllegalStateException("buffer upstream factory is closed");
         if (request == null || purpose == null || sessionId == null || sessionId.trim().isEmpty()) {
