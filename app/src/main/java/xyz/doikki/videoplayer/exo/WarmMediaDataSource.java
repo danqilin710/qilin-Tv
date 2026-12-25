@@ -1,6 +1,7 @@
 package xyz.doikki.videoplayer.exo;
 
 import android.net.Uri;
+import android.text.TextUtils;
 
 import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
