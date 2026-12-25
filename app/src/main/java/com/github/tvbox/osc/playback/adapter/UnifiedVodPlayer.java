@@ -53,6 +53,7 @@ public final class UnifiedVodPlayer extends EXOmPlayer
     private final boolean preferSoftwareDecoder;
 
     private ExoPlayer enginePlayer;
+    private DefaultTrackSelector engineTrackSelector;
     private AbstractPlayer legacyPlayer;
     private String path;
     private Map<String, String> headers;
@@ -127,32 +128,29 @@ public final class UnifiedVodPlayer extends EXOmPlayer
     }
 
     private void createEnginePlayer(MediaSource.Factory sourceFactory) {
-        if (mRenderersFactory == null) {
-            mRenderersFactory = HawkUtils.createExoRendererActualValue(mAppContext);
-        }
-        mRenderersFactory.setEnableDecoderFallback(true);
+        DefaultRenderersFactory engineRenderersFactory =
+                HawkUtils.createExoRendererActualValue(mAppContext);
+        engineRenderersFactory.setEnableDecoderFallback(true);
         int extensionMode = preferSoftwareDecoder
                 ? DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
                 : HawkUtils.getExoRendererModeActualValue();
-        mRenderersFactory.setExtensionRendererMode(extensionMode);
+        engineRenderersFactory.setExtensionRendererMode(extensionMode);
 
-        if (mTrackSelector == null) mTrackSelector = new DefaultTrackSelector(mAppContext);
-        mTrackSelector.setParameters(mTrackSelector.getParameters().buildUpon()
+        engineTrackSelector = new DefaultTrackSelector(mAppContext);
+        engineTrackSelector.setParameters(engineTrackSelector.getParameters().buildUpon()
                 .setPreferredTextLanguage(Locale.getDefault().getISO3Language())
                 .setTunnelingEnabled(false));
 
-        if (mLoadControl == null) {
-            mLoadControl = new DefaultLoadControl.Builder().setBufferDurationsMs(
-                    DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
-                    DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
-                    1000,
-                    DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS).build();
-        }
+        LoadControl engineLoadControl = new DefaultLoadControl.Builder().setBufferDurationsMs(
+                DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
+                DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
+                1000,
+                DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS).build();
 
         mMediaPlayer = new ExoPlayer.Builder(mAppContext)
-                .setLoadControl(mLoadControl)
-                .setRenderersFactory(mRenderersFactory)
-                .setTrackSelector(mTrackSelector)
+                .setLoadControl(engineLoadControl)
+                .setRenderersFactory(engineRenderersFactory)
+                .setTrackSelector(engineTrackSelector)
                 .setMediaSourceFactory(sourceFactory)
                 .build();
         enginePlayer = mMediaPlayer;
@@ -235,6 +233,7 @@ public final class UnifiedVodPlayer extends EXOmPlayer
             legacyPlayer = null;
         }
         mMediaPlayer = null;
+        engineTrackSelector = null;
         prepared = false;
         handoffPositionMs = 0L;
         surface = null;
@@ -305,6 +304,14 @@ public final class UnifiedVodPlayer extends EXOmPlayer
 
     @Override public long getTcpSpeed() {
         return legacyPlayer != null ? legacyPlayer.getTcpSpeed() : super.getTcpSpeed();
+    }
+
+    @Override public DefaultTrackSelector getTrackSelector() {
+        if (enginePlayer != null) return engineTrackSelector;
+        if (legacyPlayer instanceof EXOmPlayer) {
+            return ((EXOmPlayer) legacyPlayer).getTrackSelector();
+        }
+        return null;
     }
 
     @Override public TrackInfo getTrackInfo() {
@@ -415,6 +422,7 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         enginePlayer.release();
         enginePlayer = null;
         mMediaPlayer = null;
+        engineTrackSelector = null;
 
         try {
             createLegacyPlayer();
