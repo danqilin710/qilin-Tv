@@ -165,6 +165,12 @@ public final class SharedBufferMediaDataSource extends MediaDataSource {
                         && chunkStart + count + sourceRead < totalSize) {
                     throw new EOFException("MediaDataSource upstream ended before the advertised resource length");
                 }
+            } catch (HttpDataSource.InvalidResponseCodeException outOfRange) {
+                if (outOfRange.responseCode != 416 || count == 0) {
+                    failure = outOfRange;
+                }
+                // A subsequent range returning 416 is a normal EOF when the server
+                // does not publish a total length and all prior bytes were delivered.
             } catch (IOException error) {
                 failure = error;
             } finally {
