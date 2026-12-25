@@ -325,6 +325,13 @@ public class PlayFragment extends BaseLazyFragment {
                 Object cached = CacheManager.getCache(MD5.string2MD5(url));
                 long rec = cached == null ? 0L : (long) cached;
                 long restored = Math.max(skip, rec);
+                long compatResume = pendingCompatResumePositionMs;
+                if (compatResume > 0L) {
+                    pendingCompatResumePositionMs = -1L;
+                    restored = Math.max(restored, compatResume);
+                    PlaybackPerfLog.event("compat_resume_consumed",
+                            "positionMs=" + compatResume + " restoredMs=" + restored);
+                }
                 PlaybackPerfLog.event("host_progress_loaded",
                         "cachedMs=" + rec + " startOffsetMs=" + skip + " restoredMs=" + restored);
                 return restored;
@@ -1480,6 +1487,8 @@ public class PlayFragment extends BaseLazyFragment {
     private long playRequestAt = 0;
     private long playerStartAt = 0;
     private boolean firstFrameRecorded = false;
+    /** One-shot position snapshot consumed by ProgressManager during compatibility restart. */
+    private long pendingCompatResumePositionMs = -1L;
 
     private void onFirstFrame() {
         if (firstFrameRecorded || mVodInfo == null) return;
@@ -1600,6 +1609,8 @@ public class PlayFragment extends BaseLazyFragment {
             } catch (RuntimeException ignored) {
             }
         }
+        pendingCompatResumePositionMs = fallbackPositionMs > 0L ? fallbackPositionMs : -1L;
+        PlaybackPerfLog.event("compat_resume_checkpoint", "positionMs=" + fallbackPositionMs);
         String activeOwner = activePlayer instanceof UnifiedVodPlayer
                 ? (((UnifiedVodPlayer) activePlayer).isEngineActive() ? "engine"
                     : ((UnifiedVodPlayer) activePlayer).isLegacyExoActive() ? "legacy_exo"
@@ -1870,6 +1881,8 @@ public class PlayFragment extends BaseLazyFragment {
     }
     public void play(boolean reset) {
     	if (mVodInfo == null) return;
+        // A user/episode initiated play must never inherit a prior compatibility handoff position.
+        pendingCompatResumePositionMs = -1L;
         VodInfo.VodSeries vs = mVodInfo.seriesMap.get(mVodInfo.playFlag).get(mVodInfo.getplayIndex());
         playRequestAt = SystemClock.elapsedRealtime();
         firstFrameRecorded = false;
