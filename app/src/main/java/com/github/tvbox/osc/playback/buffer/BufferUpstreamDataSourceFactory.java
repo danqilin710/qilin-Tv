@@ -619,9 +619,10 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                 listener.onTransferInitializing(this, dataSpec, true);
             }
             long openStartedAtMs = SystemClock.elapsedRealtime();
-            ReaderBinding acquired = acquireReader(request, purpose, dataSpec, callScope, sessionIdOverride);
-            binding = acquired;
+            ReaderBinding acquired = null;
             try {
+                acquired = acquireReader(request, purpose, dataSpec, callScope, sessionIdOverride);
+                binding = acquired;
                 // Cancellation may close the DataSource between acquireReader()
                 // returning and publishing this binding. Recheck after publication
                 // so that race cannot leave an unowned ReaderLease waiting on headers.
@@ -643,7 +644,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                 return remaining;
             } catch (IOException failure) {
                 if (binding == acquired) binding = null;
-                acquired.release();
+                if (acquired != null) acquired.release();
                 HttpDataSourceException wrapped = new HttpDataSourceException(
                         failure.getMessage(), dataSpec, HttpDataSourceException.TYPE_OPEN);
                 wrapped.initCause(failure);
