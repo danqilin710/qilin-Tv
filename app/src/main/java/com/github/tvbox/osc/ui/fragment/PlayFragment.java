@@ -896,6 +896,8 @@ public class PlayFragment extends BaseLazyFragment {
     void startPlayUrl(String url, HashMap<String, String> headers) {
         if (!isAdded()) return;
         final String finalUrl = url;
+        final boolean allowEngineForStart = !forceLegacyPlayerForNextStart;
+        forceLegacyPlayerForNextStart = false;
         requireActivity().runOnUiThread(new Runnable() {
             @Override
             public void run() {
@@ -948,13 +950,13 @@ public class PlayFragment extends BaseLazyFragment {
                         int curPl = mVodPlayerCfg != null ? mVodPlayerCfg.optInt("pl", PlaybackCompatProfile.PLAYER_EXO_HW) : PlaybackCompatProfile.PLAYER_EXO_HW;
                         int dashExoPl = (curPl == PlaybackCompatProfile.PLAYER_EXO_SW) ? PlaybackCompatProfile.PLAYER_EXO_SW : PlaybackCompatProfile.PLAYER_EXO_HW;
                         if (url.startsWith("data:application/dash+xml;base64,")) {
-                            PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg, dashExoPl, true);
+                            PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg, dashExoPl, true, allowEngineForStart);
                             App.getInstance().setDashData(url.split("base64,")[1]);
                             url = ControlManager.get().getAddress(true) + "dash/proxy.mpd";
                         } else if (url.contains(".mpd") || url.contains("type=mpd")) {
                             PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg, dashExoPl, true);
                         } else {
-                            PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg, -1, true);
+                            PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg, -1, true, allowEngineForStart);
                         }
                         mVideoView.setProgressKey(progressKey);
                         if (headers != null) {
@@ -1458,6 +1460,8 @@ public class PlayFragment extends BaseLazyFragment {
     private static final int MSG_SITE_TIMEOUT = 600;
     private final Set<String> triedCompatModes = new HashSet<>();
     private boolean compatDowngraded = false;
+    /** One-shot handoff flag: compatibility downgrade to the system player must bypass Engine. */
+    private boolean forceLegacyPlayerForNextStart = false;
     private String currentPlayUrl = null;
     private HashMap<String, String> currentPlayHeaders = null;
     private final List<PlaybackCandidates.Candidate> siteCandidates = new ArrayList<>();
@@ -1495,6 +1499,15 @@ public class PlayFragment extends BaseLazyFragment {
     private boolean isDashStream(String url) {
         if (url == null) return false;
         return url.startsWith("data:application/dash+xml;base64,") || url.contains(".mpd") || url.contains("type=mpd");
+    }
+
+    private boolean isHlsStream(String url) {
+        if (url == null) return false;
+        Uri uri = Uri.parse(url);
+        String path = uri.getPath();
+        String type = uri.getQueryParameter("type");
+        return (path != null && path.toLowerCase(java.util.Locale.ROOT).endsWith(".m3u8"))
+                || "m3u8".equalsIgnoreCase(type) || "hls".equalsIgnoreCase(type);
     }
 
     /** 解码/渲染/系统播放器异常时先尝试本地内核降级，不误判为片源损坏 */
@@ -1535,7 +1548,9 @@ public class PlayFragment extends BaseLazyFragment {
         int curPl = mVodPlayerCfg.optInt("pl", PlaybackCompatProfile.PLAYER_EXO_HW);
         int curPr = mVodPlayerCfg.optInt("pr", PlaybackCompatProfile.RENDER_SURFACE);
         triedCompatModes.add(PlaybackCompatProfile.modeKey(curPl, curPr));
-        boolean allowSystem = !isDashStream(currentPlayUrl);
+        // System MediaPlayer cannot consume the shared random-access bridge for adaptive
+        // manifests. Keep HLS/DASH on the legacy Exo compatibility path.
+        boolean allowSystem = !isDashStream(currentPlayUrl) && !isHlsStream(currentPlayUrl);
         PlaybackCompatProfile.Mode next = PlaybackCompatProfile.nextFallback(curPl, curPr, triedCompatModes, allowSystem);
         if (next == null) return false;
         try {
@@ -1543,6 +1558,7 @@ public class PlayFragment extends BaseLazyFragment {
             mVodPlayerCfg.put("pr", next.renderType);
             triedCompatModes.add(next.key());
             compatDowngraded = true;
+            forceLegacyPlayerForNextStart = next.playerType == PlaybackCompatProfile.PLAYER_SYSTEM;
             mHandler.removeMessages(MSG_START_WATCHDOG);
             mHandler.removeMessages(MSG_BLACK_SCREEN_CHECK);
             mHandler.removeMessages(MSG_STABLE_PLAY);
