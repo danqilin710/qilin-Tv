@@ -75,10 +75,12 @@ public class PlayerHelper {
             // remains the compatibility delegate for formats outside Engine capability.
             final PlayerFactory legacyFactory = playerFactory;
             final boolean preferSoftwareDecoder = playerType == PlaybackCompatProfile.PLAYER_EXO_SW;
+            final boolean allowEngine = playerType != PlaybackCompatProfile.PLAYER_SYSTEM;
             playerFactory = new PlayerFactory<UnifiedVodPlayer>() {
                 @Override
                 public UnifiedVodPlayer createPlayer(Context context) {
-                    return new UnifiedVodPlayer(context, legacyFactory, preferSoftwareDecoder);
+                    return new UnifiedVodPlayer(
+                            context, legacyFactory, preferSoftwareDecoder, allowEngine);
                 }
             };
             // The adapter accepts generic Surface/Texture targets; PlayerViewRenderView
