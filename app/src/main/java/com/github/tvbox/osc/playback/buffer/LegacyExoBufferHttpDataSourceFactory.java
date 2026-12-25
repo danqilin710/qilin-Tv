@@ -38,7 +38,6 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
     private final String sourceId;
     private final String sessionId;
     private final String contentId;
-    private final String variantId;
     private final Map<String, String> defaultProperties = new LinkedHashMap<>();
 
     public LegacyExoBufferHttpDataSourceFactory(
@@ -58,7 +57,6 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
         this.sourceId = sourceId == null || sourceId.trim().isEmpty() ? "unknown" : sourceId.trim();
         this.sessionId = sessionId;
         this.contentId = digest(rootUrl);
-        this.variantId = digest(rootUrl + "|" + this.sourceId);
     }
 
     @Override
@@ -102,11 +100,13 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
                 Map<String, String> headers = mergedHeaders(defaults, requestProperties,
                         dataSpec.httpRequestHeaders);
                 URI rootUri = safeHttpUri(rootUrl, dataSpec.uri.toString());
+                String requestVariantId = digest(
+                        rootUrl + "|" + sourceId + "|" + headerFingerprint(headers));
                 VodRequest request = VodRequest.builder(
                                 "qilintv-legacy-exo-v1",
                                 contentId,
                                 sourceId,
-                                variantId,
+                                requestVariantId,
                                 rootUri)
                         .range(dataSpec.position, dataSpec.length)
                         .headers(headers)
@@ -240,6 +240,11 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
             active = null;
             if (selected != null) selected.close();
         }
+    }
+
+    /** Canonical credential-safe header identity shared with the Engine request builder. */
+    public static String headerFingerprint(Map<String, String> headers) {
+        return BufferUpstreamDataSourceFactory.headerFingerprint(headers);
     }
 
     private static boolean isProducerRejected(Throwable failure) {
