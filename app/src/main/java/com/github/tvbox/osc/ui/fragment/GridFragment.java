@@ -409,25 +409,36 @@ public class GridFragment extends BaseLazyFragment {
                     mSubCategoryView.setSelection(sel);
                     RecyclerView.LayoutManager lm = mSubCategoryView.getLayoutManager();
                     View target = lm != null ? lm.findViewByPosition(sel) : null;
-                    if (target != null && target.requestFocus() && target.hasFocus()) {
-                        return true;
+                    if (target != null) {
+                        boolean focused = target.requestFocus() && target.hasFocus();
+                        LOG.i("HOME_NAV", "focusTarget position=" + sel + " focused=" + focused
+                                + " target=" + target + " " + getNavigationDebugState());
+                        if (focused) return true;
                     }
                     // 目标尚未完成布局时不能把“已排队”当作“已获得焦点”。
                     // HomeActivity 会在布局后的有限重试中再次请求，直到真实焦点落入子分类栏。
-                    if (mSubCategoryView.requestFocus() && mSubCategoryView.hasFocus()) {
-                        return true;
-                    }
-                    return false;
+                    boolean containerFocused = mSubCategoryView.requestFocus() && mSubCategoryView.hasFocus();
+                    LOG.i("HOME_NAV", "focusSubContainer position=" + sel + " focused=" + containerFocused
+                            + " " + getNavigationDebugState());
+                    return containerFocused;
                 }
-                return mSubCategoryView.requestFocus() && mSubCategoryView.hasFocus();
+                boolean containerFocused = mSubCategoryView.requestFocus() && mSubCategoryView.hasFocus();
+                LOG.i("HOME_NAV", "focusSubContainerWithoutSelection focused=" + containerFocused
+                        + " " + getNavigationDebugState());
+                return containerFocused;
             }
         }
         if (categoryState != null && categoryState.getVisibility() == View.VISIBLE) {
-            return categoryState.requestFocus() && categoryState.hasFocus();
+            boolean stateFocused = categoryState.requestFocus() && categoryState.hasFocus();
+            LOG.i("HOME_NAV", "focusCategoryState focused=" + stateFocused + " " + getNavigationDebugState());
+            return stateFocused;
         }
         if (mGridView != null) {
-            return mGridView.requestFocus() && mGridView.hasFocus();
+            boolean gridFocused = mGridView.requestFocus() && mGridView.hasFocus();
+            LOG.i("HOME_NAV", "focusGrid focused=" + gridFocused + " " + getNavigationDebugState());
+            return gridFocused;
         }
+        LOG.i("HOME_NAV", "focusNoTarget " + getNavigationDebugState());
         return false;
     }
 
