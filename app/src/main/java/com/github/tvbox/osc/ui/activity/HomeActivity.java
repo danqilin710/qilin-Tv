@@ -837,6 +837,21 @@ public class HomeActivity extends BaseActivity {
     }
 
     @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // 首次启动时可能先由 Android 默认聚焦左侧导航；等窗口真正取得焦点后，
+        // 再把焦点交给推荐页的 Hero 播放入口，避免过早 requestFocus 被系统覆盖。
+        if (hasFocus && initialHomeFocusPending && mViewPager != null) {
+            mViewPager.post(() -> {
+                if (initialHomeFocusPending && !isFinishing() && !isDestroyed()) {
+                    initialHomeFocusAttempts = 0;
+                    scheduleInitialHomeFocus();
+                }
+            });
+        }
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         LOG.i("HOME_NAV", "onResume beforeRestore " + homeNavigationDebugState()
@@ -1207,7 +1222,10 @@ public class HomeActivity extends BaseActivity {
             if (currentSelected >= 0 && currentSelected < fragments.size()
                     && fragments.get(currentSelected) instanceof UserFragment) {
                 UserFragment home = (UserFragment) fragments.get(currentSelected);
-                if (home.isHomeContentViewReadyForFocus() && home.focusHomeHeader()) {
+                // 只有窗口真正获得焦点后，才确认首次焦点交接完成；
+                // 否则 Android 可能在窗口激活时又把焦点分配回左侧导航。
+                if (hasWindowFocus() && home.isHomeContentViewReadyForFocus()
+                        && home.focusHomeHeader()) {
                     initialHomeFocusPending = false;
                     initialHomeFocusAttempts = 0;
                     LOG.i("HOME_NAV", "initial recommended content focus ready");
