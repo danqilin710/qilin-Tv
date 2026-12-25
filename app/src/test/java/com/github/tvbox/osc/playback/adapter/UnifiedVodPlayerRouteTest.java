@@ -30,6 +30,8 @@ public class UnifiedVodPlayerRouteTest {
                 "https://cdn.example.test/play?type=mpd"));
         assertFalse(UnifiedVodPlayer.isEngineCandidate(
                 "https://cdn.example.test/play?type=m3u8"));
+        assertFalse(UnifiedVodPlayer.isEngineCandidate(
+                "http://127.0.0.1:9978/m3u8?id=local-playlist"));
     }
 
     @Test
