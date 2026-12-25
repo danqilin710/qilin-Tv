@@ -1552,8 +1552,11 @@ public class PlayFragment extends BaseLazyFragment {
         triedCompatModes.add(PlaybackCompatProfile.modeKey(curPl, curPr));
         // System MediaPlayer cannot consume the shared random-access bridge for adaptive
         // manifests. Keep HLS/DASH on the legacy Exo compatibility path.
-        boolean allowSystem = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
-                && !isDashStream(currentPlayUrl) && !isHlsStream(currentPlayUrl);
+        String currentScheme = Uri.parse(currentPlayUrl).getScheme();
+        boolean httpSource = "http".equalsIgnoreCase(currentScheme)
+                || "https".equalsIgnoreCase(currentScheme);
+        boolean allowSystem = !isDashStream(currentPlayUrl) && !isHlsStream(currentPlayUrl)
+                && (!httpSource || Build.VERSION.SDK_INT >= Build.VERSION_CODES.M);
         PlaybackCompatProfile.Mode next = PlaybackCompatProfile.nextFallback(curPl, curPr, triedCompatModes, allowSystem);
         if (next == null) return false;
         try {
