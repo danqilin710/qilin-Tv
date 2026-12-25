@@ -149,7 +149,8 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         if (value == null || value.trim().isEmpty()) return false;
         // Match the legacy source helper's manifest heuristic, including the local
         // /m3u8?id=... playlist proxy used by the host's purification path.
-        if (value.toLowerCase(Locale.ROOT).contains("m3u8")) return true;
+        String lowerValue = value.toLowerCase(Locale.ROOT);
+        if (lowerValue.contains("m3u8") || lowerValue.contains(".mpd")) return true;
         Uri uri = Uri.parse(value);
         String type = uri.getQueryParameter("type");
         if (type != null) {
