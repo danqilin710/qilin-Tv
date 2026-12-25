@@ -7,6 +7,7 @@ on:
       - test/playback-buffer-optimization
       - fix/home-category-dpad-down-2026-12-24
       - integration/playback-buffer-stability-2026-12-25
+      - integration/unified-playback-adapter-2026-12-25
     paths:
       - '.github/workflows/playback-buffer-optimization.yml'
       - 'app/**'
