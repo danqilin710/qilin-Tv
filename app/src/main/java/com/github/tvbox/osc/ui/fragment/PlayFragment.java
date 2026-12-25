@@ -1504,6 +1504,7 @@ public class PlayFragment extends BaseLazyFragment {
 
     private boolean isHlsStream(String url) {
         if (url == null) return false;
+        if (url.toLowerCase(java.util.Locale.ROOT).contains("m3u8")) return true;
         Uri uri = Uri.parse(url);
         String path = uri.getPath();
         String type = uri.getQueryParameter("type");
