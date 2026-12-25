@@ -620,7 +620,7 @@ public final class UnifiedVodPlayer extends EXOmPlayer
             }
             // Android MediaPlayer is only safe to pause after onPrepared; this also
             // covers Exo handoffs where playWhenReady changed during Engine buffering.
-            if (!playWhenReady && legacyPlayer != null) {
+            if (!playWhenReady && legacyPlayer instanceof EXOmPlayer) {
                 legacyPlayer.pause();
             }
         }
