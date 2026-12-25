@@ -127,7 +127,7 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         legacyPlayer.setDataSource(fd);
     }
 
-    private boolean isEngineCandidate(String value) {
+    static boolean isEngineCandidate(String value) {
         if (value == null || value.trim().isEmpty()) return false;
         Uri uri = Uri.parse(value);
         String scheme = uri.getScheme();
@@ -145,7 +145,7 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         return "http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme);
     }
 
-    private boolean isAdaptiveUrl(String value) {
+    static boolean isAdaptiveUrl(String value) {
         if (value == null || value.trim().isEmpty()) return false;
         Uri uri = Uri.parse(value);
         String type = uri.getQueryParameter("type");
