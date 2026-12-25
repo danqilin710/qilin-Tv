@@ -719,7 +719,15 @@ public class PlayFragment extends BaseLazyFragment {
     }
 
     void errorWithRetry(String err, boolean finish) {
-        if (!autoRetry()) {
+        int retryCountBefore = autoRetryCount;
+        boolean retryHandled = autoRetry();
+        PlaybackPerfLog.event("host_error_retry_decision",
+                "handled=" + retryHandled
+                        + " retryCountBefore=" + retryCountBefore
+                        + " retryCountAfter=" + autoRetryCount
+                        + " finish=" + finish
+                        + " standalone=" + isStandalone());
+        if (!retryHandled) {
             if (!isAdded()) return;
             requireActivity().runOnUiThread(new Runnable() {
                 @Override
@@ -1306,6 +1314,10 @@ public class PlayFragment extends BaseLazyFragment {
     @Override
     public void onDestroyView() {
         super.onDestroyView();
+        PlaybackPerfLog.event("playback_fragment_destroy_view",
+                "standalone=" + isStandalone()
+                        + " activityFinishing=" + (mActivity != null && mActivity.isFinishing())
+                        + " playState=" + (mVideoView == null ? -1 : mVideoView.getCurrentPlayState()));
         if(executorService!=null){
             executorService.shutdownNow();
             executorService = null;
@@ -1403,11 +1415,13 @@ public class PlayFragment extends BaseLazyFragment {
      */
     boolean autoRetry() {
         if (loadFoundVideoUrls != null && loadFoundVideoUrls.size() > 0) {
+            PlaybackPerfLog.event("host_retry_action", "type=sniff_candidate");
             autoRetryFromLoadFoundVideoUrls();
             return true;
         }
         if (autoRetryCount < 1) {
             autoRetryCount++;
+            PlaybackPerfLog.event("host_retry_action", "type=same_episode attempt=" + autoRetryCount);
             play(false);
             return true;
         }
@@ -1420,8 +1434,13 @@ public class PlayFragment extends BaseLazyFragment {
             // 用户换了集，重新开始计数
             triedFlags.clear();
         }
-        if (tryNextLine()) return true;
-        return tryNextSite();
+        if (tryNextLine()) {
+            PlaybackPerfLog.event("host_retry_action", "type=next_line");
+            return true;
+        }
+        boolean nextSite = tryNextSite();
+        PlaybackPerfLog.event("host_retry_action", "type=next_site handled=" + nextSite);
+        return nextSite;
     }
 
     // ---------------------------------------------------------------- 失败换线 / 换源

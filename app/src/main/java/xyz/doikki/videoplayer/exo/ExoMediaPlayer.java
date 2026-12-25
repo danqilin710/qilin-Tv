@@ -400,6 +400,21 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
                 break;
         }
     }
+    /** Logs exception class names only; never exposes URLs, headers, or exception messages. */
+    private static String causeTypeChain(Throwable error) {
+        StringBuilder chain = new StringBuilder();
+        Throwable current = error;
+        int depth = 0;
+        while (current != null && depth < 6) {
+            if (depth > 0) chain.append('>');
+            chain.append(current.getClass().getSimpleName());
+            Throwable next = current.getCause();
+            if (next == current) break;
+            current = next;
+            depth++;
+        }
+        return chain.toString();
+    }
     @Override
     public void onPlayerError(@NonNull PlaybackException error) {
         errorCode = error.errorCode;
@@ -410,7 +425,8 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
                         + " positionMs=" + getCurrentPosition()
                         + " durationMs=" + getDuration()
                         + " retryCount=" + retriedTimes
-                        + " proxyConfigured=" + !Hawk.get(HawkConfig.PROXY_SERVER, "").isEmpty());
+                        + " proxyConfigured=" + !Hawk.get(HawkConfig.PROXY_SERVER, "").isEmpty()
+                        + " causeTypes=" + causeTypeChain(error));
         Log.e("tag--", "Exo error=" + error.errorCode + " msg=" + lastErrorMessage);
         // 解码/渲染/音轨兼容错误不原地空转重试，立即上抛给 PlayFragment 触发内核降级
         if (PlaybackCompatProfile.isCompatibilityError(errorCode, lastErrorMessage)) {
