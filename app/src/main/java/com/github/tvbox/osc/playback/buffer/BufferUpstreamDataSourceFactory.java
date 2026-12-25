@@ -595,7 +595,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             opened = true;
             openedSpec = dataSpec;
             for (TransferListener listener : listeners) {
-                listener.onTransferInitializing(this, dataSpec, false);
+                listener.onTransferInitializing(this, dataSpec, true);
             }
             long openStartedAtMs = SystemClock.elapsedRealtime();
             ReaderBinding acquired = acquireReader(request, purpose, dataSpec, callScope, sessionIdOverride);
@@ -616,7 +616,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                 if (closedSource) throw new IOException("DataSource closed while opening");
                 remaining = metadata.contentLength;
                 for (TransferListener listener : listeners) {
-                    listener.onTransferStart(this, dataSpec, false);
+                    listener.onTransferStart(this, dataSpec, true);
                 }
                 transferStarted = true;
                 return remaining;
@@ -649,7 +649,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             if (count > 0) {
                 if (remaining != C.LENGTH_UNSET) remaining -= count;
                 for (TransferListener listener : listeners) {
-                    listener.onBytesTransferred(this, openedSpec, false, count);
+                    listener.onBytesTransferred(this, openedSpec, true, count);
                 }
             }
             return count;
@@ -698,7 +698,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                 if (transferStarted) {
                     transferStarted = false;
                     for (TransferListener listener : listeners) {
-                        listener.onTransferEnd(this, openedSpec, false);
+                        listener.onTransferEnd(this, openedSpec, true);
                     }
                 }
             }
