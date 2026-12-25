@@ -93,6 +93,7 @@ public class SharedBufferMediaDataSourceTest {
             source = new SharedBufferMediaDataSource(
                     context, server.url("/partial.mp4").toString(),
                     java.util.Collections.singletonMap("X-Auth", "partial-token"));
+            assertEquals(16L, source.getSize());
 
             byte[] all = new byte[16];
             assertEquals(16, source.readAt(0L, all, 0, all.length));
