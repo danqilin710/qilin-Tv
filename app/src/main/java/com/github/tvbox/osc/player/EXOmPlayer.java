@@ -10,6 +10,7 @@ import androidx.media3.common.MimeTypes;
 import androidx.media3.common.Player;
 import androidx.media3.common.TrackGroup;
 import androidx.media3.common.Tracks;
+import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.exoplayer.source.TrackGroupArray;
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 import androidx.media3.exoplayer.trackselection.MappingTrackSelector;
@@ -24,6 +25,11 @@ public class EXOmPlayer extends ExoMediaPlayer {
         super(context);
     }
 
+
+    /** Lets the unified adapter provide a shared-buffer MediaSource with handoff identity. */
+    public void setMediaSource(MediaSource mediaSource) {
+        this.mMediaSource = mediaSource;
+    }
 
     @SuppressLint("UnsafeOptInUsageError")
     public TrackInfo getTrackInfo() {
