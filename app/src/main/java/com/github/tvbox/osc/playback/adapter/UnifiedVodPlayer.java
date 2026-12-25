@@ -199,7 +199,7 @@ public final class UnifiedVodPlayer extends EXOmPlayer
                 || isAdaptiveUrl(path));
         if (mustUseSharedExo && (candidate instanceof AndroidMediaPlayer
                 || candidate instanceof IjkmPlayer)) {
-            candidate.release();
+            // Factory candidates are not initialized yet; discard without release.
             EXOmPlayer exo = new EXOmPlayer(mAppContext);
             exo.setFastStart(true);
             exo.setPreferSoftwareDecoder(preferSoftwareDecoder);
