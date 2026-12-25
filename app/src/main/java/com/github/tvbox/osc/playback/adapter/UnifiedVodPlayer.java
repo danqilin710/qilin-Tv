@@ -12,19 +12,30 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
+import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.Util;
+import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.LoadControl;
 import androidx.media3.exoplayer.source.MediaSource;
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 
+import com.github.tvbox.osc.player.EXOmPlayer;
+import com.github.tvbox.osc.player.TrackInfo;
+import com.github.tvbox.osc.player.TrackInfoBean;
+import com.github.tvbox.osc.util.HawkUtils;
 import com.github.tvbox.osc.util.PlaybackPerfLog;
+import com.github.tvbox.osc.util.PlayerHelper;
 import com.qilin.playback.engine.vod.VodRequest;
 
+import java.util.Locale;
 import java.util.Map;
 
 import xyz.doikki.videoplayer.player.AbstractPlayer;
+import xyz.doikki.videoplayer.player.AndroidMediaPlayer;
 import xyz.doikki.videoplayer.player.PlayerFactory;
-import xyz.doikki.videoplayer.util.PlayerUtils;
 
 /**
  * VOD playback boundary.
@@ -32,10 +43,14 @@ import xyz.doikki.videoplayer.util.PlayerUtils;
  * The Qilin Engine owns supported progressive sessions. The configured legacy
  * player is created only for formats outside the Engine's current capability,
  * or when the Engine's extractor explicitly rejects an unknown progressive URL.
+ *
+ * Extending EXOmPlayer deliberately preserves the existing host's track-selection,
+ * first-frame diagnostics and decoder-compatibility hooks while the Engine owns media IO.
  */
-public final class UnifiedVodPlayer extends AbstractPlayer implements Player.Listener {
-    private final Context appContext;
+public final class UnifiedVodPlayer extends EXOmPlayer
+        implements Player.Listener, AbstractPlayer.PlayerEventListener {
     private final PlayerFactory<? extends AbstractPlayer> legacyFactory;
+    private final boolean preferSoftwareDecoder;
 
     private ExoPlayer enginePlayer;
     private AbstractPlayer legacyPlayer;
@@ -52,15 +67,16 @@ public final class UnifiedVodPlayer extends AbstractPlayer implements Player.Lis
 
     public UnifiedVodPlayer(
             Context context,
-            PlayerFactory<? extends AbstractPlayer> legacyFactory) {
-        this.appContext = context.getApplicationContext();
+            PlayerFactory<? extends AbstractPlayer> legacyFactory,
+            boolean preferSoftwareDecoder) {
+        super(context);
         this.legacyFactory = legacyFactory;
+        this.preferSoftwareDecoder = preferSoftwareDecoder;
     }
 
     @Override public void initPlayer() {
-        // The final URL is supplied after AbstractPlayer initialization by BaseVideoView.
-        // Defer choosing Engine vs legacy until setDataSource(), while retaining the
-        // Surface/SurfaceHolder that the RenderView attaches before that call.
+        // BaseVideoView attaches its RenderView before it calls setDataSource().
+        // Keep this stage lazy so the final URL determines the playback owner.
     }
 
     @Override
@@ -72,11 +88,9 @@ public final class UnifiedVodPlayer extends AbstractPlayer implements Player.Lis
 
         if (isEngineCandidate(path)) {
             try {
-                VodRequest request = com.github.tvbox.osc.playback.adapter.VodEngineRuntime
-                        .createRequest(appContext, path, headers);
+                VodRequest request = VodEngineRuntime.createRequest(mAppContext, path, headers);
                 MediaSource.Factory mediaSourceFactory =
-                        com.github.tvbox.osc.playback.adapter.VodEngineRuntime
-                                .createMediaSourceFactory(appContext, request);
+                        VodEngineRuntime.createMediaSourceFactory(mAppContext, request);
                 if (request != null && mediaSourceFactory != null) {
                     createEnginePlayer(mediaSourceFactory);
                     enginePlayer.setMediaItem(MediaItem.fromUri(Uri.parse(path)));
@@ -113,9 +127,35 @@ public final class UnifiedVodPlayer extends AbstractPlayer implements Player.Lis
     }
 
     private void createEnginePlayer(MediaSource.Factory sourceFactory) {
-        enginePlayer = new ExoPlayer.Builder(appContext)
+        if (mRenderersFactory == null) {
+            mRenderersFactory = HawkUtils.createExoRendererActualValue(mAppContext);
+        }
+        mRenderersFactory.setEnableDecoderFallback(true);
+        int extensionMode = preferSoftwareDecoder
+                ? DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                : HawkUtils.getExoRendererModeActualValue();
+        mRenderersFactory.setExtensionRendererMode(extensionMode);
+
+        if (mTrackSelector == null) mTrackSelector = new DefaultTrackSelector(mAppContext);
+        mTrackSelector.setParameters(mTrackSelector.getParameters().buildUpon()
+                .setPreferredTextLanguage(Locale.getDefault().getISO3Language())
+                .setTunnelingEnabled(false));
+
+        if (mLoadControl == null) {
+            mLoadControl = new DefaultLoadControl.Builder().setBufferDurationsMs(
+                    DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
+                    DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
+                    1000,
+                    DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS).build();
+        }
+
+        mMediaPlayer = new ExoPlayer.Builder(mAppContext)
+                .setLoadControl(mLoadControl)
+                .setRenderersFactory(mRenderersFactory)
+                .setTrackSelector(mTrackSelector)
                 .setMediaSourceFactory(sourceFactory)
                 .build();
+        enginePlayer = mMediaPlayer;
         enginePlayer.addListener(this);
         enginePlayer.setVolume(volume);
         enginePlayer.setRepeatMode(looping ? Player.REPEAT_MODE_ALL : Player.REPEAT_MODE_OFF);
@@ -126,7 +166,7 @@ public final class UnifiedVodPlayer extends AbstractPlayer implements Player.Lis
 
     private void createLegacyPlayer() {
         if (legacyPlayer != null) return;
-        legacyPlayer = legacyFactory.createPlayer(appContext);
+        legacyPlayer = legacyFactory.createPlayer(mAppContext);
         legacyPlayer.setPlayerEventListener(this);
         legacyPlayer.initPlayer();
         legacyPlayer.setLooping(looping);
@@ -186,7 +226,7 @@ public final class UnifiedVodPlayer extends AbstractPlayer implements Player.Lis
     @Override public void release() {
         if (enginePlayer != null) {
             enginePlayer.removeListener(this);
-            enginePlayer.release();
+            super.release();
             enginePlayer = null;
         }
         if (legacyPlayer != null) {
@@ -194,6 +234,7 @@ public final class UnifiedVodPlayer extends AbstractPlayer implements Player.Lis
             legacyPlayer.release();
             legacyPlayer = null;
         }
+        mMediaPlayer = null;
         prepared = false;
         handoffPositionMs = 0L;
         surface = null;
@@ -263,7 +304,59 @@ public final class UnifiedVodPlayer extends AbstractPlayer implements Player.Lis
     }
 
     @Override public long getTcpSpeed() {
-        return legacyPlayer != null ? legacyPlayer.getTcpSpeed() : PlayerUtils.getNetSpeed(appContext);
+        return legacyPlayer != null ? legacyPlayer.getTcpSpeed() : super.getTcpSpeed();
+    }
+
+    @Override public TrackInfo getTrackInfo() {
+        if (enginePlayer != null) return super.getTrackInfo();
+        if (legacyPlayer instanceof EXOmPlayer) return ((EXOmPlayer) legacyPlayer).getTrackInfo();
+        if (legacyPlayer instanceof AndroidMediaPlayer) return ((AndroidMediaPlayer) legacyPlayer).getTrackInfo();
+        return null;
+    }
+
+    @Override public void selectExoTrack(TrackInfoBean track) {
+        if (enginePlayer != null) super.selectExoTrack(track);
+        else if (legacyPlayer instanceof EXOmPlayer) ((EXOmPlayer) legacyPlayer).selectExoTrack(track);
+        else if (legacyPlayer instanceof AndroidMediaPlayer && track != null) {
+            ((AndroidMediaPlayer) legacyPlayer).setTrack(track.trackId);
+        }
+    }
+
+    @Override public void setOnTimedTextListener(Player.Listener listener) {
+        if (enginePlayer != null) enginePlayer.addListener(listener);
+        else if (legacyPlayer instanceof EXOmPlayer) {
+            ((EXOmPlayer) legacyPlayer).setOnTimedTextListener(listener);
+        }
+    }
+
+    @Override public boolean hasVideoTrack() {
+        if (enginePlayer != null) return super.hasVideoTrack();
+        return legacyPlayer instanceof EXOmPlayer && ((EXOmPlayer) legacyPlayer).hasVideoTrack();
+    }
+
+    @Override public boolean isVideoFrameRendered() {
+        if (enginePlayer != null) return super.isVideoFrameRendered();
+        return legacyPlayer instanceof EXOmPlayer && ((EXOmPlayer) legacyPlayer).isVideoFrameRendered();
+    }
+
+    @Override public int getLastErrorCode() {
+        if (legacyPlayer instanceof EXOmPlayer) return ((EXOmPlayer) legacyPlayer).getLastErrorCode();
+        return super.getLastErrorCode();
+    }
+
+    @Override public String getLastErrorMessage() {
+        if (legacyPlayer instanceof EXOmPlayer) return ((EXOmPlayer) legacyPlayer).getLastErrorMessage();
+        return super.getLastErrorMessage();
+    }
+
+    @Override
+    public void onTracksChanged(Tracks tracks) {
+        if (enginePlayer != null) super.onTracksChanged(tracks);
+    }
+
+    @Override
+    public void onRenderedFirstFrame() {
+        if (enginePlayer != null) super.onRenderedFirstFrame();
     }
 
     @Override
@@ -296,9 +389,9 @@ public final class UnifiedVodPlayer extends AbstractPlayer implements Player.Lis
             handoffToLegacy();
             return;
         }
-        if (mPlayerEventListener != null) {
-            mPlayerEventListener.onError(error.errorCode, safeErrorMessage(error));
-        }
+        // Reuse the existing Exo error mapping so host compatibility downgrade logic
+        // continues to see the same error codes and root-cause classification.
+        super.onPlayerError(error);
     }
 
     private boolean isUnsupportedProgressive(PlaybackException error) {
@@ -307,8 +400,6 @@ public final class UnifiedVodPlayer extends AbstractPlayer implements Player.Lis
                 || error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED) {
             return true;
         }
-        // VodMedia3Loadable reports an unrecognized progressive payload as an IOException.
-        // ExoPlayer may wrap it in one or more PlaybackException layers.
         for (Throwable cause = error; cause != null; cause = cause.getCause()) {
             String message = cause.getMessage();
             if (message != null && message.contains("No Media3 Extractor recognized")) return true;
@@ -317,18 +408,13 @@ public final class UnifiedVodPlayer extends AbstractPlayer implements Player.Lis
         return false;
     }
 
-    private String safeErrorMessage(PlaybackException error) {
-        // Do not expose signed URLs or request headers through playback diagnostics.
-        return "Qilin Engine playback failed (code=" + error.errorCode + ", type="
-                + error.getClass().getSimpleName() + ")";
-    }
-
     private void handoffToLegacy() {
         if (enginePlayer == null || legacyPlayer != null) return;
         handoffPositionMs = Math.max(0L, enginePlayer.getCurrentPosition());
         enginePlayer.removeListener(this);
         enginePlayer.release();
         enginePlayer = null;
+        mMediaPlayer = null;
 
         try {
             createLegacyPlayer();
@@ -366,16 +452,16 @@ public final class UnifiedVodPlayer extends AbstractPlayer implements Player.Lis
         if (mPlayerEventListener != null) mPlayerEventListener.onInfo(what, extra);
     }
 
+    @Override public void onError(int code, String message) {
+        if (mPlayerEventListener != null) mPlayerEventListener.onError(code, message);
+    }
+
     @Override public void onVideoSizeChanged(int width, int height) {
         if (mPlayerEventListener != null) mPlayerEventListener.onVideoSizeChanged(width, height);
     }
 
-    @Override public void onVideoSizeChanged(@NonNull VideoSize size) {
-        if (mPlayerEventListener != null) {
-            mPlayerEventListener.onVideoSizeChanged(size.width, size.height);
-            if (size.unappliedRotationDegrees > 0) {
-                mPlayerEventListener.onInfo(MEDIA_INFO_VIDEO_ROTATION_CHANGED, size.unappliedRotationDegrees);
-            }
-        }
+    @Override
+    public void onVideoSizeChanged(@NonNull VideoSize size) {
+        if (enginePlayer != null) super.onVideoSizeChanged(size);
     }
 }
