@@ -954,7 +954,7 @@ public class PlayFragment extends BaseLazyFragment {
                             App.getInstance().setDashData(url.split("base64,")[1]);
                             url = ControlManager.get().getAddress(true) + "dash/proxy.mpd";
                         } else if (url.contains(".mpd") || url.contains("type=mpd")) {
-                            PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg, dashExoPl, true);
+                            PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg, dashExoPl, true, allowEngineForStart);
                         } else {
                             PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg, -1, true, allowEngineForStart);
                         }
