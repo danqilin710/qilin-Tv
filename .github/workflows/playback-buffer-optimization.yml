@@ -81,6 +81,9 @@ jobs:
           mkdir -p app/libs
           cp "$AAR" app/libs/qilin-playback-engine-api21-compat.aar
 
+      - name: Run pure Java shared buffer tests
+        run: gradle --no-daemon -p buffer-system test
+
       - name: Create local.properties
         run: echo "sdk.dir=$ANDROID_HOME" > local.properties
 
