@@ -4,6 +4,8 @@ import android.content.Context;
 
 import androidx.media3.exoplayer.source.MediaSource;
 
+import com.qilin.playback.engine.media3.VodMediaSourceFactory;
+import com.qilin.playback.engine.media3.VodPlaybackLifecycleListener;
 import com.qilin.playback.engine.vod.VodRequest;
 
 import java.util.Map;
@@ -18,7 +20,9 @@ final class VodEngineRuntime {
         return ExoMediaSourceHelper.getInstance(context).createVodRequest(url, headers);
     }
 
-    static MediaSource.Factory createMediaSourceFactory(Context context, VodRequest request) {
-        return ExoMediaSourceHelper.getInstance(context).createVodMediaSourceFactory(request);
+    static VodMediaSourceFactory createMediaSourceFactory(
+            Context context, VodRequest request, VodPlaybackLifecycleListener lifecycleListener) {
+        return ExoMediaSourceHelper.getInstance(context)
+                .createVodMediaSourceFactory(request, lifecycleListener);
     }
 }
