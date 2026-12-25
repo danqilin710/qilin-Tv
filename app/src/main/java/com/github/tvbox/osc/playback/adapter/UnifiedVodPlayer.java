@@ -579,6 +579,12 @@ public final class UnifiedVodPlayer extends EXOmPlayer
 
     @Override
     public void onPlayerError(@NonNull PlaybackException error) {
+        PlaybackPerfLog.event("vod_adapter_error",
+                "owner=" + (enginePlayer != null ? "engine" : legacyPlayer != null ? "legacy" : "none")
+                        + " code=" + error.errorCode
+                        + " positionMs=" + getCurrentPosition()
+                        + " durationMs=" + getDuration()
+                        + " cause=" + error.getClass().getSimpleName());
         if (enginePlayer != null && isUnsupportedProgressive(error)) {
             handoffToLegacy();
             return;
