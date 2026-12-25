@@ -588,6 +588,14 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
         });
     }
 
+    /** 当前推荐页的列表与 Header 已完成挂载，可安全进行首次焦点交接。 */
+    public boolean isHomeContentViewReadyForFocus() {
+        RecyclerView list = currentHotList();
+        return isAdded() && getView() != null && getView().isAttachedToWindow()
+                && list != null && list.isAttachedToWindow()
+                && userHomeHeader != null && userHomeHeader.getParent() != null;
+    }
+
     /**
      * 把焦点交给今日精选的播放按钮：Hero 已在屏幕上就直接聚焦（TvRecyclerView 会平滑滚到它），
      * 已被回收则先平滑回顶再聚焦。
