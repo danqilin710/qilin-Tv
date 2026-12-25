@@ -8,6 +8,8 @@ import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.datasource.TransferListener;
 
+import com.github.tvbox.osc.BuildConfig;
+import com.github.tvbox.osc.util.PlaybackPerfLog;
 import com.qilin.playback.engine.vod.VodRequest;
 import com.qilin.playback.engine.vod.VodUpstreamFactory;
 
@@ -131,6 +133,31 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
             } catch (IOException failure) {
                 try { selected.close(); } catch (Throwable ignored) { }
                 active = null;
+                if (bufferable && isProducerRejected(failure)) {
+                    // Capacity pressure must not become a playback failure: bypass the
+                    // shared buffer and let the existing HTTP stack serve this request.
+                    HttpDataSource direct = fallbackFactory.createDataSource();
+                    for (Map.Entry<String, String> header : requestProperties.entrySet()) {
+                        direct.setRequestProperty(header.getKey(), header.getValue());
+                    }
+                    for (TransferListener listener : listeners) direct.addTransferListener(listener);
+                    active = direct;
+                    if (BuildConfig.DEBUG) {
+                        PlaybackPerfLog.event("buffer_fallback", "reason=producer_rejected");
+                    }
+                    try {
+                        return direct.open(dataSpec);
+                    } catch (HttpDataSourceException directFailure) {
+                        try { direct.close(); } catch (Throwable ignored) { }
+                        active = null;
+                        throw directFailure;
+                    } catch (IOException directFailure) {
+                        try { direct.close(); } catch (Throwable ignored) { }
+                        active = null;
+                        throw HttpDataSourceException.createForIOException(
+                                directFailure, dataSpec, HttpDataSourceException.TYPE_OPEN);
+                    }
+                }
                 throw HttpDataSourceException.createForIOException(
                         failure, dataSpec, HttpDataSourceException.TYPE_OPEN);
             }
@@ -197,6 +224,15 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
             active = null;
             if (selected != null) selected.close();
         }
+    }
+
+    private static boolean isProducerRejected(Throwable failure) {
+        for (Throwable current = failure; current != null; current = current.getCause()) {
+            if (current instanceof BufferUpstreamDataSourceFactory.ProducerRejectedException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static Map<String, String> mergedHeaders(
