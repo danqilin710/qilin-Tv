@@ -305,8 +305,12 @@ public class PlayFragment extends BaseLazyFragment {
         ProgressManager progressManager = new ProgressManager() {
             @Override
             public void saveProgress(String url, long progress) {
-                if (videoDuration == 0) return;
+                if (videoDuration == 0) {
+                    PlaybackPerfLog.event("host_progress_save_skipped", "reason=zero_duration");
+                    return;
+                }
                 CacheManager.save(MD5.string2MD5(url), progress);
+                PlaybackPerfLog.event("host_progress_saved", "positionMs=" + progress);
             }
 
             @Override
@@ -318,13 +322,12 @@ public class PlayFragment extends BaseLazyFragment {
                     e.printStackTrace();
                 }
                 long skip = st * 1000L;
-                if (CacheManager.getCache(MD5.string2MD5(url)) == null) {
-                    return skip;
-                }
-                long rec = (long) CacheManager.getCache(MD5.string2MD5(url));
-                if (rec < skip)
-                    return skip;
-                return rec;
+                Object cached = CacheManager.getCache(MD5.string2MD5(url));
+                long rec = cached == null ? 0L : (long) cached;
+                long restored = Math.max(skip, rec);
+                PlaybackPerfLog.event("host_progress_loaded",
+                        "cachedMs=" + rec + " startOffsetMs=" + skip + " restoredMs=" + restored);
+                return restored;
             }
         };
         mVideoView.setProgressManager(progressManager);
@@ -721,11 +724,13 @@ public class PlayFragment extends BaseLazyFragment {
 
     void errorWithRetry(String err, boolean finish) {
         int retryCountBefore = autoRetryCount;
+        int playStateBeforeRetry = mVideoView == null ? -1 : mVideoView.getCurrentPlayState();
         boolean retryHandled = autoRetry();
         PlaybackPerfLog.event("host_error_retry_decision",
                 "handled=" + retryHandled
                         + " retryCountBefore=" + retryCountBefore
                         + " retryCountAfter=" + autoRetryCount
+                        + " playState=" + playStateBeforeRetry
                         + " finish=" + finish
                         + " standalone=" + isStandalone());
         if (!retryHandled) {
