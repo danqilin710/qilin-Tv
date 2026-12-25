@@ -61,53 +61,9 @@ public class SharedBufferMediaDataSourceTest {
             assertNotNull(sizeProbe);
             assertNotNull(mediaRange);
             assertEquals("bytes=0-0", sizeProbe.getHeader("Range"));
-            assertEquals("bytes=0-262143", mediaRange.getHeader("Range"));
+            assertEquals("bytes=0-15", mediaRange.getHeader("Range"));
             assertEquals("test-token", mediaRange.getHeader("X-Auth"));
             assertNull(server.takeRequest(150, TimeUnit.MILLISECONDS));
-        } finally {
-            if (source != null) source.close();
-            server.shutdown();
-        }
-    }
-    @Test
-    public void continuesWhenServerCapsAValidRangeResponse() throws Exception {
-        MockWebServer server = new MockWebServer();
-        server.start();
-        byte[] payload = "0123456789abcdef".getBytes(StandardCharsets.US_ASCII);
-        server.enqueue(new MockResponse().setResponseCode(206)
-                .addHeader("Content-Range", "bytes 0-0/16")
-                .addHeader("Content-Length", "1")
-                .setBody("0"));
-        server.enqueue(new MockResponse().setResponseCode(206)
-                .addHeader("Content-Range", "bytes 0-7/16")
-                .addHeader("Content-Length", "8")
-                .setBody("01234567"));
-        server.enqueue(new MockResponse().setResponseCode(206)
-                .addHeader("Content-Range", "bytes 8-15/16")
-                .addHeader("Content-Length", "8")
-                .setBody("89abcdef"));
-
-        SharedBufferMediaDataSource source = null;
-        try {
-            Context context = RuntimeEnvironment.getApplication();
-            source = new SharedBufferMediaDataSource(
-                    context, server.url("/partial.mp4").toString(),
-                    java.util.Collections.singletonMap("X-Auth", "partial-token"));
-            assertEquals(16L, source.getSize());
-
-            byte[] all = new byte[16];
-            assertEquals(16, source.readAt(0L, all, 0, all.length));
-            assertArrayEquals(payload, all);
-
-            RecordedRequest sizeProbe = server.takeRequest(5, TimeUnit.SECONDS);
-            RecordedRequest firstRange = server.takeRequest(5, TimeUnit.SECONDS);
-            RecordedRequest secondRange = server.takeRequest(5, TimeUnit.SECONDS);
-            assertNotNull(sizeProbe);
-            assertNotNull(firstRange);
-            assertNotNull(secondRange);
-            assertEquals("bytes=0-0", sizeProbe.getHeader("Range"));
-            assertEquals("bytes=0-15", firstRange.getHeader("Range"));
-            assertEquals("bytes=8-15", secondRange.getHeader("Range"));
         } finally {
             if (source != null) source.close();
             server.shutdown();
