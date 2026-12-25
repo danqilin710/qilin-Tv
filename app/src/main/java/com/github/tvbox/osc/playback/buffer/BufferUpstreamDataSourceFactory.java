@@ -8,6 +8,7 @@ import androidx.annotation.Nullable;
 import androidx.media3.common.C;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DataSpec;
+import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.datasource.TransferListener;
 
 import com.qilin.buffer.core.BufferStream;
@@ -57,6 +58,9 @@ import okhttp3.ResponseBody;
  * reader never closes a producer while another reader still uses it.
  */
 public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory, AutoCloseable {
+    public interface ClientProvider {
+        OkHttpClient get();
+    }
     private static final String POLICY_VERSION = "qilin-buffer-policy-v1";
     private static final String TAG = "QilinBufferIO";
     private static final long SLOW_IO_THRESHOLD_MS = 500L;
@@ -65,7 +69,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             Pattern.compile("(?i)bytes (\\d+)-(\\d+)/(\\d+|\\*)");
 
     private final BufferRepository repository;
-    private final OkHttpClient client;
+    private final ClientProvider clientProvider;
     private final BufferStream.Limits limits;
     private final String fallbackSessionId = UUID.randomUUID().toString();
     private final Map<TaskCallScope, String> taskSessionIds =
@@ -78,22 +82,27 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
 
     public BufferUpstreamDataSourceFactory(
             BufferRepository repository, OkHttpClient client) {
-        this(repository, client, BufferStream.Limits.defaults());
+        this(repository, () -> client, BufferStream.Limits.defaults());
     }
 
     public BufferUpstreamDataSourceFactory(
             BufferRepository repository, OkHttpClient client, BufferStream.Limits limits) {
-        this(repository, client, limits, newProducerExecutor());
+        this(repository, () -> client, limits, newProducerExecutor());
+    }
+
+    public BufferUpstreamDataSourceFactory(
+            BufferRepository repository, ClientProvider clientProvider, BufferStream.Limits limits) {
+        this(repository, clientProvider, limits, newProducerExecutor());
     }
 
     BufferUpstreamDataSourceFactory(
-            BufferRepository repository, OkHttpClient client, BufferStream.Limits limits,
+            BufferRepository repository, ClientProvider clientProvider, BufferStream.Limits limits,
             ThreadPoolExecutor producerExecutor) {
-        if (repository == null || client == null || limits == null || producerExecutor == null) {
-            throw new IllegalArgumentException("repository/client/limits/executor must not be null");
+        if (repository == null || clientProvider == null || limits == null || producerExecutor == null) {
+            throw new IllegalArgumentException("repository/clientProvider/limits/executor must not be null");
         }
         this.repository = repository;
-        this.client = client;
+        this.clientProvider = clientProvider;
         this.limits = limits;
         this.producerExecutor = producerExecutor;
     }
@@ -117,7 +126,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
         if (request == null || purpose == null) {
             throw new IllegalArgumentException("request/purpose must not be null");
         }
-        return new BufferDataSource(request, purpose, null);
+        return new BufferDataSource(request, purpose, null, null);
     }
 
     @Override
@@ -128,7 +137,17 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             throw new IllegalArgumentException("request/purpose must not be null");
         }
         return new ScopedBufferDataSource(
-                new BufferDataSource(request, purpose, callScope), callScope);
+                new BufferDataSource(request, purpose, callScope, null), callScope);
+    }
+
+    /** Creates a host-adapter DataSource bound to one playback session identity. */
+    public DataSource createDataSource(
+            VodRequest request, Purpose purpose, String sessionId) {
+        if (closed) throw new IllegalStateException("buffer upstream factory is closed");
+        if (request == null || purpose == null || sessionId == null || sessionId.trim().isEmpty()) {
+            throw new IllegalArgumentException("request/purpose/sessionId must not be null or blank");
+        }
+        return new BufferDataSource(request, purpose, null, sessionId);
     }
 
     @Override
@@ -148,14 +167,14 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
 
     private ReaderBinding acquireReader(
             VodRequest request, Purpose purpose, DataSpec dataSpec,
-            @Nullable TaskCallScope callScope) throws IOException {
+            @Nullable TaskCallScope callScope, @Nullable String sessionIdOverride) throws IOException {
         if (closed) throw new IOException("buffer upstream factory is closed");
         long position = dataSpec.position;
         long length = dataSpec.length;
         String purposeNamespace = purpose == Purpose.FOREGROUND_BYPASS ? "bypass" : "shared";
         String dataSourceUri = dataSpec.uri.toString();
         BufferRepository.RepresentationIdentity identity =
-                representationIdentity(request, callScope, dataSourceUri);
+                representationIdentity(request, callScope, sessionIdOverride, dataSourceUri);
         String logicalKey = sha256(identity.versionKind().name() + "|" + identity.value()
                 + "|" + identity.sessionId() + "|" + purposeNamespace
                 + "|" + position + "|" + length);
@@ -199,8 +218,10 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
     }
 
     private BufferRepository.RepresentationIdentity representationIdentity(
-            VodRequest request, @Nullable TaskCallScope callScope, String dataSourceUri) {
-        String sessionId = sessionIdentity(callScope);
+            VodRequest request, @Nullable TaskCallScope callScope,
+            @Nullable String sessionIdOverride, String dataSourceUri) {
+        String sessionId = sessionIdOverride == null
+                ? sessionIdentity(callScope) : sessionIdOverride;
         boolean sameResource = request.sourceUri().toString().equals(dataSourceUri);
         // Header values may contain credentials. Only a digest enters Buffer identity;
         // raw values remain confined to the OkHttp request and are never logged or keyed.
@@ -414,7 +435,9 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             try {
                 if (cancelled) throw new IOException("buffer producer cancelled before start");
                 Request upstreamRequest = buildRequest();
-                Call nextCall = client.newCall(upstreamRequest);
+                OkHttpClient activeClient = clientProvider.get();
+                if (activeClient == null) throw new IOException("buffer upstream client is unavailable");
+                Call nextCall = activeClient.newCall(upstreamRequest);
                 call = nextCall;
                 if (cancelled) nextCall.cancel();
                 long upstreamRequestStartedAtMs = SystemClock.elapsedRealtime();
@@ -441,7 +464,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                         response.request().url().toString(),
                         response.headers().toMultimap(),
                         body.contentType() == null ? null : body.contentType().toString(),
-                        outputLength);
+                        outputLength, status);
                 metadataReady.countDown();
 
                 byte[] buffer = new byte[32 * 1024];
@@ -538,10 +561,11 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
         }
     }
 
-    private final class BufferDataSource implements DataSource {
+    private final class BufferDataSource implements HttpDataSource {
         private final VodRequest request;
         private final Purpose purpose;
         @Nullable private final TaskCallScope callScope;
+        @Nullable private final String sessionIdOverride;
         private final List<TransferListener> listeners = new ArrayList<TransferListener>();
         @Nullable private volatile ReaderBinding binding;
         @Nullable private volatile Metadata metadata;
@@ -551,10 +575,12 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
         private volatile boolean transferStarted;
         private volatile boolean closedSource;
 
-        BufferDataSource(VodRequest request, Purpose purpose, @Nullable TaskCallScope callScope) {
+        BufferDataSource(VodRequest request, Purpose purpose,
+                         @Nullable TaskCallScope callScope, @Nullable String sessionIdOverride) {
             this.request = request;
             this.purpose = purpose;
             this.callScope = callScope;
+            this.sessionIdOverride = sessionIdOverride;
         }
 
         @Override
@@ -566,7 +592,7 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
                 listener.onTransferInitializing(this, dataSpec, false);
             }
             long openStartedAtMs = SystemClock.elapsedRealtime();
-            ReaderBinding acquired = acquireReader(request, purpose, dataSpec, callScope);
+            ReaderBinding acquired = acquireReader(request, purpose, dataSpec, callScope, sessionIdOverride);
             binding = acquired;
             try {
                 // Cancellation may close the DataSource between acquireReader()
@@ -637,6 +663,18 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             Metadata value = metadata;
             return value == null ? Collections.<String, List<String>>emptyMap() : value.headers;
         }
+
+        @Override
+        public int getResponseCode() {
+            Metadata value = metadata;
+            return value == null ? -1 : value.responseCode;
+        }
+
+        @Override public void setRequestProperty(String name, String value) {
+            throw new UnsupportedOperationException("request properties must be supplied before DataSource creation");
+        }
+        @Override public void clearRequestProperty(String name) { }
+        @Override public void clearAllRequestProperties() { }
 
         @Override
         public void addTransferListener(TransferListener listener) {
@@ -729,12 +767,14 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
         final Map<String, List<String>> headers;
         @Nullable final String contentType;
         final long contentLength;
+        final int responseCode;
         Metadata(String finalUri, Map<String, List<String>> headers,
-                 @Nullable String contentType, long contentLength) {
+                 @Nullable String contentType, long contentLength, int responseCode) {
             this.finalUri = finalUri;
             this.headers = headers;
             this.contentType = contentType;
             this.contentLength = contentLength;
+            this.responseCode = responseCode;
         }
     }
 
