@@ -31,10 +31,17 @@ import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory;
 import androidx.media3.extractor.ts.TsExtractor;
 
 import com.github.tvbox.osc.util.FileUtils;
+import com.github.tvbox.osc.util.stream.WarmMediaCache;
+import com.github.tvbox.osc.playback.buffer.BufferUpstreamDataSourceFactory;
+import com.github.tvbox.osc.playback.buffer.LegacyExoBufferHttpDataSourceFactory;
+import com.qilin.buffer.core.BufferStream;
+import com.qilin.buffer.repository.BufferRepository;
+import com.google.androidx.media3.exoplayer.ext.okhttp.OkHttpDataSource;
 
 import java.io.File;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
+import java.util.UUID;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -49,6 +56,7 @@ public final class ExoMediaSourceHelper {
     private volatile OkHttpClient mOkClient = null;
     private volatile OkHttpClient mCurrentOkClient = null;
     private Cache mCache;
+    private volatile BufferUpstreamDataSourceFactory mSharedBufferFactory;
 
     @SuppressLint("UnsafeOptInUsageError")
     private ExoMediaSourceHelper(Context context) {
@@ -112,7 +120,7 @@ public final class ExoMediaSourceHelper {
             return new RtspMediaSource.Factory().createMediaSource(MediaItem.fromUri(contentUri));
         }
         int contentType = inferContentType(uri);
-        HttpDataSource.Factory httpFactory = createHttpDataSourceFactory(headers);
+        HttpDataSource.Factory httpFactory = createHttpDataSourceFactory(uri, headers);
         DataSource.Factory factory = isCache
                 ? getCacheDataSourceFactory(httpFactory)
                 : getDataSourceFactory(httpFactory);
@@ -172,7 +180,7 @@ public final class ExoMediaSourceHelper {
 
     /** 按本次播放请求独立构造 WarmMediaDataSource.Factory，消除跨视频 User-Agent / Header 污染。 */
     @SuppressLint("UnsafeOptInUsageError")
-    private HttpDataSource.Factory createHttpDataSourceFactory(Map<String, String> headers) {
+    private HttpDataSource.Factory createHttpDataSourceFactory(String rootUrl, Map<String, String> headers) {
         OkHttpClient client = mCurrentOkClient != null ? mCurrentOkClient : mOkClient;
         if (client == null) {
             client = new OkHttpClient();
@@ -195,12 +203,42 @@ public final class ExoMediaSourceHelper {
                 }
             }
         }
-        WarmMediaDataSource.Factory factory = new WarmMediaDataSource.Factory(client)
-                .setUserAgent(ua);
+        HttpDataSource.Factory fallbackFactory = new OkHttpDataSource.Factory(client);
+        WarmMediaCache.UrlContext context = WarmMediaCache.get().getContext(rootUrl);
+        String sourceKey = context == null ? "unknown" : context.sourceKey;
+        LegacyExoBufferHttpDataSourceFactory bufferedFactory =
+                new LegacyExoBufferHttpDataSourceFactory(
+                        getSharedBufferFactory(),
+                        fallbackFactory,
+                        rootUrl,
+                        sourceKey,
+                        UUID.randomUUID().toString());
+        WarmMediaDataSource.Factory factory =
+                new WarmMediaDataSource.Factory(bufferedFactory, WarmMediaCache.get())
+                        .setUserAgent(ua);
         if (cleaned != null && !cleaned.isEmpty()) {
             factory.setDefaultRequestProperties(cleaned);
         }
         return factory;
+    }
+
+    private BufferUpstreamDataSourceFactory getSharedBufferFactory() {
+        BufferUpstreamDataSourceFactory current = mSharedBufferFactory;
+        if (current != null) return current;
+        synchronized (this) {
+            if (mSharedBufferFactory == null) {
+                BufferRepository repository = new BufferRepository(
+                        BufferRepository.Policy.defaults(), System::currentTimeMillis);
+                mSharedBufferFactory = new BufferUpstreamDataSourceFactory(
+                        repository,
+                        () -> {
+                            OkHttpClient active = mCurrentOkClient != null ? mCurrentOkClient : mOkClient;
+                            return active != null ? active : new OkHttpClient();
+                        },
+                        BufferStream.Limits.defaults());
+            }
+            return mSharedBufferFactory;
+        }
     }
 
     public void setCache(Cache cache) {
