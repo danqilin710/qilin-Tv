@@ -132,6 +132,12 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
             } catch (HttpDataSourceException failure) {
                 try { selected.close(); } catch (Throwable ignored) { }
                 active = null;
+                // Media3's HttpDataSourceException is a subclass of IOException.
+                // BufferDataSource may wrap producer rejection in this more
+                // specific type, so handle it before the generic IO branch.
+                if (bufferable && isProducerRejected(failure)) {
+                    return openDirectFallback(dataSpec);
+                }
                 throw failure;
             } catch (IOException failure) {
                 try { selected.close(); } catch (Throwable ignored) { }
@@ -139,30 +145,34 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
                 if (bufferable && isProducerRejected(failure)) {
                     // Capacity pressure must not become a playback failure: bypass the
                     // shared buffer and let the existing HTTP stack serve this request.
-                    HttpDataSource direct = fallbackFactory.createDataSource();
-                    for (Map.Entry<String, String> header : requestProperties.entrySet()) {
-                        direct.setRequestProperty(header.getKey(), header.getValue());
-                    }
-                    for (TransferListener listener : listeners) direct.addTransferListener(listener);
-                    active = direct;
-                    if (BuildConfig.DEBUG) {
-                        PlaybackPerfLog.event("buffer_fallback", "reason=producer_rejected");
-                    }
-                    try {
-                        return direct.open(dataSpec);
-                    } catch (HttpDataSourceException directFailure) {
-                        try { direct.close(); } catch (Throwable ignored) { }
-                        active = null;
-                        throw directFailure;
-                    } catch (IOException directFailure) {
-                        try { direct.close(); } catch (Throwable ignored) { }
-                        active = null;
-                        throw HttpDataSourceException.createForIOException(
-                                directFailure, dataSpec, HttpDataSourceException.TYPE_OPEN);
-                    }
+                    return openDirectFallback(dataSpec);
                 }
                 throw HttpDataSourceException.createForIOException(
                         failure, dataSpec, HttpDataSourceException.TYPE_OPEN);
+            }
+        }
+
+        private long openDirectFallback(DataSpec dataSpec) throws HttpDataSourceException {
+            HttpDataSource direct = fallbackFactory.createDataSource();
+            for (Map.Entry<String, String> header : requestProperties.entrySet()) {
+                direct.setRequestProperty(header.getKey(), header.getValue());
+            }
+            for (TransferListener listener : listeners) direct.addTransferListener(listener);
+            active = direct;
+            if (BuildConfig.DEBUG) {
+                PlaybackPerfLog.event("buffer_fallback", "reason=producer_rejected");
+            }
+            try {
+                return direct.open(dataSpec);
+            } catch (HttpDataSourceException directFailure) {
+                try { direct.close(); } catch (Throwable ignored) { }
+                active = null;
+                throw directFailure;
+            } catch (IOException directFailure) {
+                try { direct.close(); } catch (Throwable ignored) { }
+                active = null;
+                throw HttpDataSourceException.createForIOException(
+                        directFailure, dataSpec, HttpDataSourceException.TYPE_OPEN);
             }
         }
 
