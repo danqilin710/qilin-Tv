@@ -621,6 +621,18 @@ public class BaseVideoView<P extends AbstractPlayer> extends FrameLayout
      */
     @Override
     public void onCompletion() {
+        long completionPosition = 0L;
+        long completionDuration = 0L;
+        try {
+            if (mMediaPlayer != null) {
+                completionPosition = Math.max(0L, mMediaPlayer.getCurrentPosition());
+                completionDuration = Math.max(0L, mMediaPlayer.getDuration());
+            }
+        } catch (Throwable ignored) {
+            // Completion diagnostics must never affect the player callback.
+        }
+        PlaybackPerfLog.event("player_completion",
+                "positionMs=" + completionPosition + " durationMs=" + completionDuration);
         mPlayerContainer.setKeepScreenOn(false);
         mCurrentPosition = 0;
         if (mProgressManager != null) {
