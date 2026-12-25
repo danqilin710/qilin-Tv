@@ -958,6 +958,7 @@ public class PlayFragment extends BaseLazyFragment {
                         } else {
                             PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg, -1, true, allowEngineForStart);
                         }
+                        com.github.tvbox.osc.util.stream.WarmMediaCache.get().registerContext(url, sourceKey, false);
                         mVideoView.setProgressKey(progressKey);
                         if (headers != null) {
                             mVideoView.setUrl(url, headers);
