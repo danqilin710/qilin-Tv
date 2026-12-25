@@ -62,6 +62,13 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
     public interface ClientProvider {
         OkHttpClient get();
     }
+
+    /** Signals local producer-capacity rejection so the host can bypass buffering safely. */
+    public static final class ProducerRejectedException extends IOException {
+        public ProducerRejectedException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
     private static final String POLICY_VERSION = "qilin-buffer-policy-v1";
     private static final String TAG = "QilinBufferIO";
     private static final long SLOW_IO_THRESHOLD_MS = 500L;
@@ -224,7 +231,13 @@ public final class BufferUpstreamDataSourceFactory implements VodUpstreamFactory
             try {
                 producerExecutor.execute(created);
             } catch (RuntimeException rejected) {
-                created.failBeforeStart(new IOException("buffer producer executor rejected work", rejected));
+                if (BuildConfig.DEBUG) {
+                    ThreadPoolExecutor executor = (ThreadPoolExecutor) producerExecutor;
+                    logBufferIo("stage=PRODUCER_REJECTED active_workers=" + executor.getActiveCount()
+                            + " queued_tasks=" + executor.getQueue().size());
+                }
+                created.failBeforeStart(new ProducerRejectedException(
+                        "buffer producer executor rejected work", rejected));
             }
             return new ReaderBinding(created, lease);
         }
