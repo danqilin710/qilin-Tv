@@ -189,7 +189,7 @@ public final class SharedBufferMediaDataSource extends MediaDataSource {
             // Some servers cap a valid Range response below the requested length.
             // Continue from the next byte so MediaPlayer never mistakes a short 206
             // response for end-of-file.
-            if (sourceRead < sourceLimit) break;
+            if (sourceRead < sourceLimit && totalSize >= 0L) break;
         }
 
         cachedChunkStart = chunkStart;
