@@ -1196,8 +1196,9 @@ public class HomeActivity extends BaseActivity {
         splashOverlay.removeCallbacks(splashDismiss);
         splashOverlay.animate().alpha(0f).setDuration(440).withEndAction(() -> {
             splashOverlay.setVisibility(View.GONE);
-            // 遥控器设备：开屏结束后把焦点交给今日精选
-            if (getCurrentFocus() == null) focusContent();
+            // 首次进入首页：开屏结束后默认聚焦推荐内容，不停留在左侧导航或顶部分类栏。
+            // 播放页返回不经过首次开屏，仍由 onResume 按离开前的位置恢复焦点。
+            focusContent();
             showDisclaimerIfNeeded();
         }).start();
     }
