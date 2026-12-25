@@ -61,7 +61,7 @@ jobs:
 
       - name: Build pinned API 21 playback engine AAR
         env:
-          ENGINE_SOURCE_SHA: 872ab43bd96bdfddc1a8abfd097eabd879b50bc1e03d13889c9cfe31f0053d35
+          ENGINE_SOURCE_SHA: 614bbf80bf446f1c019f7d1a64c3e52d82db87b576630396d03784108c9a05bd
           ENGINE_REPO_READ_TOKEN: ${{ secrets.QILIN_ENGINE_READ_TOKEN }}
         run: |
           set -euo pipefail
