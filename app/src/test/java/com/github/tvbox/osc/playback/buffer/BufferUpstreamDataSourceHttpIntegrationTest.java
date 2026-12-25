@@ -153,7 +153,7 @@ public class BufferUpstreamDataSourceHttpIntegrationTest {
         TaskCallScope scope = new TaskCallScope(new okhttp3.OkHttpClient());
         server.start();
         server.enqueue(new MockResponse().setResponseCode(200)
-                .setBodyDelay(5, TimeUnit.SECONDS)
+                .setBodyDelay(2, TimeUnit.SECONDS)
                 .setBody("delayed-media-body"));
         URI uri = server.url("/video").uri();
         DataSource source = factory.createDataSource(
