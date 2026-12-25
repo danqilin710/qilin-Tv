@@ -95,6 +95,27 @@ jobs:
       - name: Run playback unit tests
         run: ./gradlew :app:testUniversalGenericNormalDebugUnitTest --no-daemon --stacktrace
 
+      - name: Capture resolved playback dependency versions
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/qilin-playback-dependencies.txt"
+          : > "$OUT"
+          for DEP in okhttp okio okgo nextlib-media3ext media3-exoplayer; do
+            echo "===== dependencyInsight: $DEP =====" >> "$OUT"
+            ./gradlew :app:dependencyInsight \
+              --configuration universalGenericNormalDebugRuntimeClasspath \
+              --dependency "$DEP" --console=plain >> "$OUT"
+          done
+          cat "$OUT"
+
+      - name: Upload playback dependency diagnostic
+        uses: actions/upload-artifact@v4
+        with:
+          name: qilintv-playback-dependency-diagnostic
+          path: ${{ runner.temp }}/qilin-playback-dependencies.txt
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Build universal debug APK
         run: ./gradlew :app:assembleUniversalGenericNormalDebug --no-daemon --stacktrace
 
