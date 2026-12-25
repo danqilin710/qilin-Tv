@@ -405,6 +405,12 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         errorCode = error.errorCode;
         String rootMsg = PlayerHelper.getRootCauseMessage(error);
         lastErrorMessage = rootMsg != null ? rootMsg : String.valueOf(error.getMessage());
+        PlaybackPerfLog.event("exo_player_error",
+                "errorCode=" + error.errorCode
+                        + " positionMs=" + getCurrentPosition()
+                        + " durationMs=" + getDuration()
+                        + " retryCount=" + retriedTimes
+                        + " proxyConfigured=" + !Hawk.get(HawkConfig.PROXY_SERVER, "").isEmpty());
         Log.e("tag--", "Exo error=" + error.errorCode + " msg=" + lastErrorMessage);
         // 解码/渲染/音轨兼容错误不原地空转重试，立即上抛给 PlayFragment 触发内核降级
         if (PlaybackCompatProfile.isCompatibilityError(errorCode, lastErrorMessage)) {
@@ -417,6 +423,10 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         if ("".equals(proxyServer)) {
             if (retriedTimes == 0) {
                 retriedTimes = 1;
+                PlaybackPerfLog.event("exo_internal_retry",
+                        "retryCount=" + retriedTimes + " mode=direct"
+                                + " positionMs=" + getCurrentPosition()
+                                + " durationMs=" + getDuration());
                 setDataSource(path, headers);
                 prepareAsync();
                 start();
@@ -444,6 +454,10 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         try {
             mMediaSourceHelper.setSocksProxy(ps[0], Integer.parseInt(ps[1]));
             retriedTimes++;
+            PlaybackPerfLog.event("exo_internal_retry",
+                    "retryCount=" + retriedTimes + " mode=proxy"
+                            + " positionMs=" + getCurrentPosition()
+                            + " durationMs=" + getDuration());
             setDataSource(path, headers);
             prepareAsync();
             start();
