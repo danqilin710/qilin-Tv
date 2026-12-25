@@ -63,6 +63,8 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     private long lastTimeStamp = 0;
 
     private int retriedTimes = 0;
+    private volatile boolean internalRetryEnabled = true;
+    private volatile boolean internalDirectRetryEnabled = true;
     // Preserve the last playback position when an internal network retry rebuilds the MediaSource.
     private long retrySeekPositionMs = C.TIME_UNSET;
     /** 点播快速起播：缓冲 1 秒即开播（默认 2.5 秒）；直播保持默认，避免频繁卡顿 */
@@ -76,6 +78,16 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
 
     public void setPreferSoftwareDecoder(boolean preferSoftwareDecoder) {
         this.preferSoftwareDecoder = preferSoftwareDecoder;
+    }
+
+    /** Allows the unified adapter to own all retries for Engine-backed sessions. */
+    public void setInternalRetryEnabled(boolean enabled) {
+        this.internalRetryEnabled = enabled;
+    }
+
+    /** Disables the legacy same-URL direct retry while retaining configured proxy fallback. */
+    public void setInternalDirectRetryEnabled(boolean enabled) {
+        this.internalDirectRetryEnabled = enabled;
     }
 
     public int getLastErrorCode() {
@@ -449,8 +461,24 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
             }
             return;
         }
+        if (!internalRetryEnabled) {
+            PlaybackPerfLog.event("exo_internal_retry",
+                    "disabled=true owner=unified_adapter positionMs=" + retryPositionMs);
+            if (mPlayerEventListener != null) {
+                mPlayerEventListener.onError(error.errorCode, lastErrorMessage);
+            }
+            return;
+        }
         String proxyServer = Hawk.get(HawkConfig.PROXY_SERVER, "");
         if ("".equals(proxyServer)) {
+            if (!internalDirectRetryEnabled) {
+                PlaybackPerfLog.event("exo_internal_retry",
+                        "disabled=true mode=direct owner=host_adapter positionMs=" + retryPositionMs);
+                if (mPlayerEventListener != null) {
+                    mPlayerEventListener.onError(error.errorCode, lastErrorMessage);
+                }
+                return;
+            }
             if (retriedTimes == 0) {
                 retriedTimes = 1;
                 PlaybackPerfLog.event("exo_internal_retry",
