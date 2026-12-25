@@ -15,6 +15,7 @@ import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
+import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -440,6 +441,30 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         }
         return chain.toString();
     }
+    private static String httpFailureSummary(Throwable error) {
+        Throwable current = error;
+        int depth = 0;
+        while (current != null && depth < 8) {
+            if (current instanceof HttpDataSource.HttpDataSourceException) {
+                HttpDataSource.HttpDataSourceException failure =
+                        (HttpDataSource.HttpDataSourceException) current;
+                StringBuilder summary = new StringBuilder()
+                        .append("type=").append(failure.type);
+                if (failure instanceof HttpDataSource.InvalidResponseCodeException) {
+                    HttpDataSource.InvalidResponseCodeException response =
+                            (HttpDataSource.InvalidResponseCodeException) failure;
+                    summary.append(",responseCode=").append(response.responseCode);
+                }
+                return summary.toString();
+            }
+            Throwable next = current.getCause();
+            if (next == current) break;
+            current = next;
+            depth++;
+        }
+        return "httpStatus=unavailable";
+    }
+
     @Override
     public void onPlayerError(@NonNull PlaybackException error) {
         errorCode = error.errorCode;
@@ -451,7 +476,8 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
                         + " durationMs=" + getDuration()
                         + " retryCount=" + retriedTimes
                         + " proxyConfigured=" + !Hawk.get(HawkConfig.PROXY_SERVER, "").isEmpty()
-                        + " causeTypes=" + causeTypeChain(error));
+                        + " causeTypes=" + causeTypeChain(error)
+                        + " httpFailure=" + httpFailureSummary(error));
         Log.e("tag--", "Exo error=" + error.errorCode + " msg=" + lastErrorMessage);
         final long retryPositionMs = Math.max(0L, getCurrentPosition());
         // 解码/渲染/音轨兼容错误不原地空转重试，立即上抛给 PlayFragment 触发内核降级
