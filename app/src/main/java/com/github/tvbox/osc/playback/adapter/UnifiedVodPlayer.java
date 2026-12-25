@@ -335,6 +335,21 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         }
     }
 
+    /** True while the Engine owns the active progressive playback session. */
+    public boolean isEngineActive() {
+        return enginePlayer != null;
+    }
+
+    /** True when a legacy Android MediaPlayer owns the active compatibility session. */
+    public boolean isLegacySystemActive() {
+        return legacyPlayer instanceof AndroidMediaPlayer;
+    }
+
+    /** True when a legacy ExoPlayer owns the active compatibility session. */
+    public boolean isLegacyExoActive() {
+        return legacyPlayer instanceof EXOmPlayer;
+    }
+
     @Override public boolean isPlaying() {
         return enginePlayer != null ? enginePlayer.isPlaying()
                 : legacyPlayer != null && legacyPlayer.isPlaying();
