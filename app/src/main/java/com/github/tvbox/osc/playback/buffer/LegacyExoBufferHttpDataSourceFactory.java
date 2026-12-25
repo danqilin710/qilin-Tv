@@ -142,7 +142,7 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
                         }
                     }
                 }
-                Map<String, String> directFallbackHeaders = request.headers();
+                directFallbackHeaders = request.headers();
                 DataSource created = bufferFactory.createSessionDataSource(
                         request, VodUpstreamFactory.Purpose.FOREGROUND, sessionId);
                 if (!(created instanceof HttpDataSource)) {
@@ -177,7 +177,7 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
                 if (bufferable && isProducerRejected(failure)) {
                     // Capacity pressure must not become a playback failure: bypass the
                     // shared buffer and let the existing HTTP stack serve this request.
-                    return openDirectFallback(dataSpec);
+                    return openDirectFallback(dataSpec, directFallbackHeaders);
                 }
                 throw HttpDataSourceException.createForIOException(
                         failure, dataSpec, HttpDataSourceException.TYPE_OPEN);
