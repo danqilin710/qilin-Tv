@@ -3,6 +3,7 @@ package com.github.tvbox.osc.playback.adapter;
 import android.content.Context;
 import android.content.res.AssetFileDescriptor;
 import android.net.Uri;
+import android.os.Build;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 
@@ -31,10 +32,12 @@ import com.github.tvbox.osc.util.PlayerHelper;
 import com.qilin.playback.engine.vod.VodRequest;
 
 import java.util.Locale;
+import java.lang.reflect.Constructor;
 import java.util.Map;
 
 import xyz.doikki.videoplayer.player.AbstractPlayer;
 import xyz.doikki.videoplayer.player.AndroidMediaPlayer;
+import com.github.tvbox.osc.player.IjkmPlayer;
 import xyz.doikki.videoplayer.player.PlayerFactory;
 
 /**
@@ -51,6 +54,7 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         implements Player.Listener, AbstractPlayer.PlayerEventListener {
     private final PlayerFactory<? extends AbstractPlayer> legacyFactory;
     private final boolean preferSoftwareDecoder;
+    private final boolean allowEngine;
 
     private ExoPlayer enginePlayer;
     private DefaultTrackSelector engineTrackSelector;
@@ -65,14 +69,17 @@ public final class UnifiedVodPlayer extends EXOmPlayer
     private boolean playWhenReady = true;
     private boolean prepared;
     private long handoffPositionMs;
+    private Object androidMediaDataSource;
 
     public UnifiedVodPlayer(
             Context context,
             PlayerFactory<? extends AbstractPlayer> legacyFactory,
-            boolean preferSoftwareDecoder) {
+            boolean preferSoftwareDecoder,
+            boolean allowEngine) {
         super(context);
         this.legacyFactory = legacyFactory;
         this.preferSoftwareDecoder = preferSoftwareDecoder;
+        this.allowEngine = allowEngine;
     }
 
     @Override public void initPlayer() {
@@ -87,7 +94,7 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         prepared = false;
         handoffPositionMs = 0L;
 
-        if (isEngineCandidate(path)) {
+        if (allowEngine && isEngineCandidate(path)) {
             try {
                 VodRequest request = VodEngineRuntime.createRequest(mAppContext, path, headers);
                 MediaSource.Factory mediaSourceFactory =
@@ -104,14 +111,14 @@ public final class UnifiedVodPlayer extends EXOmPlayer
             }
         }
 
-        createLegacyPlayer();
-        legacyPlayer.setDataSource(path, headers);
+        createLegacyPlayer(false);
+        setLegacyDataSource(path, headers);
         PlaybackPerfLog.event("vod_owner", "owner=legacy reason=capability_or_engine_unavailable");
     }
 
     @Override
     public void setDataSource(AssetFileDescriptor fd) {
-        createLegacyPlayer();
+        createLegacyPlayer(false);
         legacyPlayer.setDataSource(fd);
     }
 
@@ -123,8 +130,29 @@ public final class UnifiedVodPlayer extends EXOmPlayer
             return false;
         }
         // Engine's current MediaSource.Factory advertises progressive (OTHER) only.
-        // HLS, DASH, RTSP and RTMP remain on the configured compatibility player.
-        return Util.inferContentType(uri) == C.CONTENT_TYPE_OTHER;
+        // Adaptive manifests are routed to the legacy Exo path and its shared buffer.
+        return !isAdaptiveUrl(value) && Util.inferContentType(uri) == C.CONTENT_TYPE_OTHER;
+    }
+
+    private boolean isHttpUrl(String value) {
+        if (value == null || value.trim().isEmpty()) return false;
+        String scheme = Uri.parse(value).getScheme();
+        return "http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme);
+    }
+
+    private boolean isAdaptiveUrl(String value) {
+        if (value == null || value.trim().isEmpty()) return false;
+        Uri uri = Uri.parse(value);
+        String type = uri.getQueryParameter("type");
+        if (type != null) {
+            String normalized = type.trim().toLowerCase(Locale.ROOT);
+            if ("mpd".equals(normalized) || "dash".equals(normalized)
+                    || "m3u8".equals(normalized) || "hls".equals(normalized)) return true;
+        }
+        int contentType = Util.inferContentType(uri);
+        return contentType == C.CONTENT_TYPE_HLS
+                || contentType == C.CONTENT_TYPE_DASH
+                || contentType == C.CONTENT_TYPE_SS;
     }
 
     private void createEnginePlayer(MediaSource.Factory sourceFactory) {
@@ -162,9 +190,27 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         attachEngineSurface();
     }
 
-    private void createLegacyPlayer() {
+    private void createLegacyPlayer(boolean forceExo) {
         if (legacyPlayer != null) return;
-        legacyPlayer = legacyFactory.createPlayer(mAppContext);
+        AbstractPlayer candidate = legacyFactory.createPlayer(mAppContext);
+        boolean networkSource = isHttpUrl(path);
+        boolean mustUseSharedExo = networkSource && (forceExo
+                || Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                || isAdaptiveUrl(path));
+        if (mustUseSharedExo && (candidate instanceof AndroidMediaPlayer
+                || candidate instanceof IjkmPlayer)) {
+            candidate.release();
+            EXOmPlayer exo = new EXOmPlayer(mAppContext);
+            exo.setFastStart(true);
+            exo.setPreferSoftwareDecoder(preferSoftwareDecoder);
+            candidate = exo;
+            PlaybackPerfLog.event("vod_legacy_route", "owner=exo reason=shared_buffer_required");
+        }
+        legacyPlayer = candidate;
+        configureLegacyPlayer();
+    }
+
+    private void configureLegacyPlayer() {
         legacyPlayer.setPlayerEventListener(this);
         legacyPlayer.initPlayer();
         legacyPlayer.setLooping(looping);
@@ -173,6 +219,55 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         legacyPlayer.setOptions();
         if (surfaceHolder != null) legacyPlayer.setDisplay(surfaceHolder);
         else if (surface != null) legacyPlayer.setSurface(surface);
+    }
+
+    private void replaceLegacyPlayerWithExo() {
+        if (legacyPlayer != null) {
+            legacyPlayer.setPlayerEventListener(null);
+            legacyPlayer.release();
+        }
+        closeAndroidMediaDataSource();
+        EXOmPlayer exo = new EXOmPlayer(mAppContext);
+        exo.setFastStart(true);
+        exo.setPreferSoftwareDecoder(preferSoftwareDecoder);
+        legacyPlayer = exo;
+        configureLegacyPlayer();
+    }
+
+    private void setLegacyDataSource(String sourceUrl, Map<String, String> requestHeaders) {
+        if (legacyPlayer instanceof AndroidMediaPlayer && isHttpUrl(sourceUrl)) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !isAdaptiveUrl(sourceUrl)) {
+                try {
+                    androidMediaDataSource = createSharedBufferMediaDataSource(sourceUrl, requestHeaders);
+                    ((AndroidMediaPlayer) legacyPlayer).setMediaDataSource(androidMediaDataSource);
+                    PlaybackPerfLog.event("vod_legacy_buffer", "owner=android mode=shared_buffer");
+                    return;
+                } catch (Exception unavailable) {
+                    PlaybackPerfLog.event("vod_legacy_buffer_fallback",
+                            "reason=" + unavailable.getClass().getSimpleName());
+                    replaceLegacyPlayerWithExo();
+                }
+            }
+        }
+        legacyPlayer.setDataSource(sourceUrl, requestHeaders);
+    }
+
+    private Object createSharedBufferMediaDataSource(
+            String sourceUrl, Map<String, String> requestHeaders) throws Exception {
+        Class<?> type = Class.forName(
+                "com.github.tvbox.osc.playback.adapter.SharedBufferMediaDataSource");
+        Constructor<?> constructor = type.getConstructor(Context.class, String.class, Map.class);
+        return constructor.newInstance(mAppContext, sourceUrl, requestHeaders);
+    }
+
+    private void closeAndroidMediaDataSource() {
+        Object source = androidMediaDataSource;
+        androidMediaDataSource = null;
+        if (source == null) return;
+        try {
+            source.getClass().getMethod("close").invoke(source);
+        } catch (Exception ignored) {
+        }
     }
 
     private void attachEngineSurface() {
@@ -232,6 +327,7 @@ public final class UnifiedVodPlayer extends EXOmPlayer
             legacyPlayer.release();
             legacyPlayer = null;
         }
+        closeAndroidMediaDataSource();
         mMediaPlayer = null;
         engineTrackSelector = null;
         prepared = false;
@@ -425,8 +521,8 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         engineTrackSelector = null;
 
         try {
-            createLegacyPlayer();
-            legacyPlayer.setDataSource(path, headers);
+            createLegacyPlayer(true);
+            setLegacyDataSource(path, headers);
             PlaybackPerfLog.event("vod_handoff",
                     "from=qilin_engine to=legacy positionMs=" + handoffPositionMs);
             legacyPlayer.prepareAsync();
