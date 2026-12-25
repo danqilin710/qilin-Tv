@@ -24,6 +24,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.github.tvbox.osc.R;
+import com.github.tvbox.osc.util.PlaybackPerfLog;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -414,6 +415,8 @@ public class BaseVideoView<P extends AbstractPlayer> extends FrameLayout
     protected void saveProgress() {
         if (mProgressManager != null && mCurrentPosition > 0) {
             L.d("saveProgress: " + mCurrentPosition);
+            PlaybackPerfLog.event("player_progress_save",
+                    "positionMs=" + mCurrentPosition + " keySet=" + (mProgressKey != null));
             mProgressManager.saveProgress(mProgressKey == null ? mUrl : mProgressKey, mCurrentPosition);
         }
     }
@@ -591,8 +594,17 @@ public class BaseVideoView<P extends AbstractPlayer> extends FrameLayout
         } catch (Throwable ignored) {
             // Preserve the last position cached by normal playback progress updates.
         }
-        L.d("playback error position snapshot: " + errorPosition + "/" + errorDuration
-                + " cached=" + mCurrentPosition);
+        if (errorPosition > 0L) {
+            mCurrentPosition = errorPosition;
+        }
+        PlaybackPerfLog.event("player_error_checkpoint",
+                "code=" + code
+                        + " errorPositionMs=" + errorPosition
+                        + " durationMs=" + errorDuration
+                        + " savedPositionMs=" + mCurrentPosition
+                        + " progressKeySet=" + (mProgressKey != null));
+        // Persist before STATE_ERROR: the host may immediately release and recreate this view.
+        saveProgress();
         mPlayerContainer.setKeepScreenOn(false);
         setPlayState(STATE_ERROR);
 
