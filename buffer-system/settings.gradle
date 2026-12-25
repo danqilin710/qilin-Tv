@@ -1,0 +1,3 @@
+rootProject.name = 'qilin-buffer-system'
+include ':buffer-core'
+include ':buffer-repository'
