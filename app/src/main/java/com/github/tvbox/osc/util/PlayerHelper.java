@@ -75,7 +75,9 @@ public class PlayerHelper {
             // remains the compatibility delegate for formats outside Engine capability.
             final PlayerFactory legacyFactory = playerFactory;
             final boolean preferSoftwareDecoder = playerType == PlaybackCompatProfile.PLAYER_EXO_SW;
-            final boolean allowEngine = playerType != PlaybackCompatProfile.PLAYER_SYSTEM;
+            // Engine owns every format it supports. Only an explicit host compatibility
+            // downgrade to the system player bypasses Engine.
+            final boolean allowEngine = forcePlayerType != PlaybackCompatProfile.PLAYER_SYSTEM;
             playerFactory = new PlayerFactory<UnifiedVodPlayer>() {
                 @Override
                 public UnifiedVodPlayer createPlayer(Context context) {
