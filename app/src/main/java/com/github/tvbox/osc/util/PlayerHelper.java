@@ -6,6 +6,7 @@ import com.blankj.utilcode.util.ToastUtils;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.bean.IJKCode;
 import com.github.tvbox.osc.player.EXOmPlayer;
+import com.github.tvbox.osc.playback.adapter.UnifiedVodPlayer;
 import com.github.tvbox.osc.player.IjkmPlayer;
 import com.github.tvbox.osc.player.render.SurfaceRenderViewFactory;
 import com.orhanobut.hawk.Hawk;
@@ -69,7 +70,23 @@ public class PlayerHelper {
             playerFactory = AndroidMediaPlayerFactory.create();
         }
         RenderViewFactory renderViewFactory;
-        if (playerType == PlaybackCompatProfile.PLAYER_EXO_HW || playerType == PlaybackCompatProfile.PLAYER_EXO_SW) {
+        if (vodFastStart) {
+            // VOD uses one adapter as the playback owner. The configured player factory
+            // remains the compatibility delegate for formats outside Engine capability.
+            final PlayerFactory legacyFactory = playerFactory;
+            playerFactory = new PlayerFactory<UnifiedVodPlayer>() {
+                @Override
+                public UnifiedVodPlayer createPlayer(Context context) {
+                    return new UnifiedVodPlayer(context, legacyFactory);
+                }
+            };
+            // The adapter accepts generic Surface/Texture targets; PlayerViewRenderView
+            // would cast the adapter itself to ExoPlayer and break the ownership boundary.
+            renderViewFactory = (renderType == PlaybackCompatProfile.RENDER_SURFACE)
+                    ? SurfaceRenderViewFactory.create()
+                    : TextureRenderViewFactory.create();
+        } else if (playerType == PlaybackCompatProfile.PLAYER_EXO_HW
+                || playerType == PlaybackCompatProfile.PLAYER_EXO_SW) {
             renderViewFactory = PlayerViewRenderViewFactory.create(renderType);
         } else {
             renderViewFactory = (renderType == PlaybackCompatProfile.RENDER_SURFACE)
