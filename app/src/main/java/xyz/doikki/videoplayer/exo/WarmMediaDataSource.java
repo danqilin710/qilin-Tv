@@ -1,6 +1,7 @@
 package xyz.doikki.videoplayer.exo;
 
 import android.net.Uri;
+import android.text.TextUtils;
 
 import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
@@ -485,28 +486,38 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
     }
 
     public static final class Factory implements HttpDataSource.Factory {
-        private final OkHttpDataSource.Factory delegateFactory;
+        private final HttpDataSource.Factory delegateFactory;
+        private final Map<String, String> defaultRequestProperties = new HashMap<>();
+        @Nullable private String userAgent;
         private final WarmMediaCache cache;
         @Nullable
         private TransferListener transferListener;
 
         public Factory(Call.Factory callFactory) {
-            this(callFactory, WarmMediaCache.get());
+            this(new OkHttpDataSource.Factory(callFactory), WarmMediaCache.get());
         }
 
         public Factory(Call.Factory callFactory, WarmMediaCache cache) {
-            this.delegateFactory = new OkHttpDataSource.Factory(callFactory);
+            this(new OkHttpDataSource.Factory(callFactory), cache);
+        }
+
+        public Factory(HttpDataSource.Factory delegateFactory, WarmMediaCache cache) {
+            if (delegateFactory == null) throw new IllegalArgumentException("delegateFactory == null");
+            this.delegateFactory = delegateFactory;
             this.cache = cache == null ? WarmMediaCache.get() : cache;
         }
 
         public Factory setUserAgent(@Nullable String userAgent) {
-            delegateFactory.setUserAgent(userAgent);
+            this.userAgent = userAgent;
             return this;
         }
 
         @Override
         public Factory setDefaultRequestProperties(Map<String, String> defaultRequestProperties) {
-            delegateFactory.setDefaultRequestProperties(defaultRequestProperties);
+            this.defaultRequestProperties.clear();
+            if (defaultRequestProperties != null) {
+                this.defaultRequestProperties.putAll(defaultRequestProperties);
+            }
             return this;
         }
 
@@ -517,6 +528,18 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
 
         @Override
         public WarmMediaDataSource createDataSource() {
+            Map<String, String> merged = new HashMap<>(defaultRequestProperties);
+            if (!TextUtils.isEmpty(userAgent)) {
+                boolean hasUserAgent = false;
+                for (String key : merged.keySet()) {
+                    if ("User-Agent".equalsIgnoreCase(key)) {
+                        hasUserAgent = true;
+                        break;
+                    }
+                }
+                if (!hasUserAgent) merged.put("User-Agent", userAgent);
+            }
+            delegateFactory.setDefaultRequestProperties(merged);
             WarmMediaDataSource ds = new WarmMediaDataSource(delegateFactory.createDataSource(), cache, null);
             if (transferListener != null) {
                 ds.addTransferListener(transferListener);

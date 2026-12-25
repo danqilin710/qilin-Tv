@@ -60,6 +60,7 @@ import com.github.tvbox.osc.cache.CacheManager;
 import com.github.tvbox.osc.cache.RoomDataManger;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.player.EXOmPlayer;
+import com.github.tvbox.osc.playback.adapter.UnifiedVodPlayer;
 import com.github.tvbox.osc.player.IjkmPlayer;
 import com.github.tvbox.osc.player.MyVideoView;
 import xyz.doikki.videoplayer.player.AndroidMediaPlayer;
@@ -179,6 +180,8 @@ public class PlayFragment extends BaseLazyFragment {
 
     /** 独立全屏播放页需要随播放结束一起关闭；详情页宿主不受影响 */
     private void finishStandaloneHost() {
+        PlaybackPerfLog.event("standalone_finish_requested", "activityPresent=" + (mActivity != null)
+                + " alreadyFinishing=" + (mActivity != null && mActivity.isFinishing()));
         if (isStandalone() && mActivity != null && !mActivity.isFinishing()) {
             mActivity.finish();
         }
@@ -717,12 +720,21 @@ public class PlayFragment extends BaseLazyFragment {
     }
 
     void errorWithRetry(String err, boolean finish) {
-        if (!autoRetry()) {
+        int retryCountBefore = autoRetryCount;
+        boolean retryHandled = autoRetry();
+        PlaybackPerfLog.event("host_error_retry_decision",
+                "handled=" + retryHandled
+                        + " retryCountBefore=" + retryCountBefore
+                        + " retryCountAfter=" + autoRetryCount
+                        + " finish=" + finish
+                        + " standalone=" + isStandalone());
+        if (!retryHandled) {
             if (!isAdded()) return;
             requireActivity().runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
                     if (finish) {
+                        PlaybackPerfLog.event("playback_error_finish", "finish=true");
                         Toast.makeText(mContext, err, Toast.LENGTH_SHORT).show();
                         finishStandaloneHost();
                     } else {
@@ -885,6 +897,8 @@ public class PlayFragment extends BaseLazyFragment {
     void startPlayUrl(String url, HashMap<String, String> headers) {
         if (!isAdded()) return;
         final String finalUrl = url;
+        final boolean allowEngineForStart = !forceLegacyPlayerForNextStart;
+        forceLegacyPlayerForNextStart = false;
         requireActivity().runOnUiThread(new Runnable() {
             @Override
             public void run() {
@@ -937,14 +951,15 @@ public class PlayFragment extends BaseLazyFragment {
                         int curPl = mVodPlayerCfg != null ? mVodPlayerCfg.optInt("pl", PlaybackCompatProfile.PLAYER_EXO_HW) : PlaybackCompatProfile.PLAYER_EXO_HW;
                         int dashExoPl = (curPl == PlaybackCompatProfile.PLAYER_EXO_SW) ? PlaybackCompatProfile.PLAYER_EXO_SW : PlaybackCompatProfile.PLAYER_EXO_HW;
                         if (url.startsWith("data:application/dash+xml;base64,")) {
-                            PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg, dashExoPl, true);
+                            PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg, dashExoPl, true, allowEngineForStart);
                             App.getInstance().setDashData(url.split("base64,")[1]);
                             url = ControlManager.get().getAddress(true) + "dash/proxy.mpd";
                         } else if (url.contains(".mpd") || url.contains("type=mpd")) {
-                            PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg, dashExoPl, true);
+                            PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg, dashExoPl, true, allowEngineForStart);
                         } else {
-                            PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg, -1, true);
+                            PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg, -1, true, allowEngineForStart);
                         }
+                        com.github.tvbox.osc.util.stream.WarmMediaCache.get().registerContext(url, sourceKey, false);
                         mVideoView.setProgressKey(progressKey);
                         if (headers != null) {
                             mVideoView.setUrl(url, headers);
@@ -1303,6 +1318,10 @@ public class PlayFragment extends BaseLazyFragment {
     @Override
     public void onDestroyView() {
         super.onDestroyView();
+        PlaybackPerfLog.event("playback_fragment_destroy_view",
+                "standalone=" + isStandalone()
+                        + " activityFinishing=" + (mActivity != null && mActivity.isFinishing())
+                        + " playState=" + (mVideoView == null ? -1 : mVideoView.getCurrentPlayState()));
         if(executorService!=null){
             executorService.shutdownNow();
             executorService = null;
@@ -1352,6 +1371,7 @@ public class PlayFragment extends BaseLazyFragment {
             }
             if (inProgress) {
                 if (isStandalone()) {
+                    PlaybackPerfLog.event("playback_end_last_episode", "standalone=true");
                     finishStandaloneHost();
                 } else if (mActivity instanceof DetailActivity && ((DetailActivity) mActivity).fullWindows) {
                     // takagen99: To auto go back to Detail Page after last episode
@@ -1399,11 +1419,13 @@ public class PlayFragment extends BaseLazyFragment {
      */
     boolean autoRetry() {
         if (loadFoundVideoUrls != null && loadFoundVideoUrls.size() > 0) {
+            PlaybackPerfLog.event("host_retry_action", "type=sniff_candidate");
             autoRetryFromLoadFoundVideoUrls();
             return true;
         }
         if (autoRetryCount < 1) {
             autoRetryCount++;
+            PlaybackPerfLog.event("host_retry_action", "type=same_episode attempt=" + autoRetryCount);
             play(false);
             return true;
         }
@@ -1416,8 +1438,13 @@ public class PlayFragment extends BaseLazyFragment {
             // 用户换了集，重新开始计数
             triedFlags.clear();
         }
-        if (tryNextLine()) return true;
-        return tryNextSite();
+        if (tryNextLine()) {
+            PlaybackPerfLog.event("host_retry_action", "type=next_line");
+            return true;
+        }
+        boolean nextSite = tryNextSite();
+        PlaybackPerfLog.event("host_retry_action", "type=next_site handled=" + nextSite);
+        return nextSite;
     }
 
     // ---------------------------------------------------------------- 失败换线 / 换源
@@ -1435,6 +1462,8 @@ public class PlayFragment extends BaseLazyFragment {
     private static final int MSG_SITE_TIMEOUT = 600;
     private final Set<String> triedCompatModes = new HashSet<>();
     private boolean compatDowngraded = false;
+    /** One-shot handoff flag: compatibility downgrade to the system player must bypass Engine. */
+    private boolean forceLegacyPlayerForNextStart = false;
     private String currentPlayUrl = null;
     private HashMap<String, String> currentPlayHeaders = null;
     private final List<PlaybackCandidates.Candidate> siteCandidates = new ArrayList<>();
@@ -1474,10 +1503,33 @@ public class PlayFragment extends BaseLazyFragment {
         return url.startsWith("data:application/dash+xml;base64,") || url.contains(".mpd") || url.contains("type=mpd");
     }
 
+    private boolean isHlsStream(String url) {
+        if (url == null) return false;
+        if (url.toLowerCase(java.util.Locale.ROOT).contains("m3u8")) return true;
+        Uri uri = Uri.parse(url);
+        String path = uri.getPath();
+        String type = uri.getQueryParameter("type");
+        return (path != null && path.toLowerCase(java.util.Locale.ROOT).endsWith(".m3u8"))
+                || "m3u8".equalsIgnoreCase(type) || "hls".equalsIgnoreCase(type);
+    }
+
     /** 解码/渲染/系统播放器异常时先尝试本地内核降级，不误判为片源损坏 */
     private boolean handlePlaybackCompatError() {
         if (mVideoView == null || mVodPlayerCfg == null || extPlay || currentPlayUrl == null) return false;
         AbstractPlayer mp = mVideoView.getMediaPlayer();
+        if (mp instanceof UnifiedVodPlayer) {
+            UnifiedVodPlayer unified = (UnifiedVodPlayer) mp;
+            if (unified.isLegacySystemActive()) {
+                return tryCompatDowngrade("系统播放器播放失败");
+            }
+            if (unified.isEngineActive() || unified.isLegacyExoActive()) {
+                if (PlaybackCompatProfile.isCompatibilityError(
+                        unified.getLastErrorCode(), unified.getLastErrorMessage())) {
+                    return tryCompatDowngrade("解码不兼容");
+                }
+                return false;
+            }
+        }
         if (mp instanceof EXOmPlayer) {
             EXOmPlayer exo = (EXOmPlayer) mp;
             if (PlaybackCompatProfile.isCompatibilityError(exo.getLastErrorCode(), exo.getLastErrorMessage())) {
@@ -1511,8 +1563,26 @@ public class PlayFragment extends BaseLazyFragment {
         if (mVodPlayerCfg == null || currentPlayUrl == null || extPlay || !isAdded()) return false;
         int curPl = mVodPlayerCfg.optInt("pl", PlaybackCompatProfile.PLAYER_EXO_HW);
         int curPr = mVodPlayerCfg.optInt("pr", PlaybackCompatProfile.RENDER_SURFACE);
+        AbstractPlayer activePlayer = mVideoView == null ? null : mVideoView.getMediaPlayer();
+        if (activePlayer instanceof UnifiedVodPlayer
+                && (((UnifiedVodPlayer) activePlayer).isEngineActive()
+                    || ((UnifiedVodPlayer) activePlayer).isLegacyExoActive())
+                && curPl == PlaybackCompatProfile.PLAYER_SYSTEM) {
+            // A system-player preference may still be served by Engine or forced legacy
+            // Exo for a supported/unsupported HTTP source. Start from the actual Exo mode
+            // and keep the system mode available as the final compatibility fallback.
+            triedCompatModes.remove(PlaybackCompatProfile.modeKey(
+                    PlaybackCompatProfile.PLAYER_SYSTEM, curPr));
+            curPl = PlaybackCompatProfile.PLAYER_EXO_HW;
+        }
         triedCompatModes.add(PlaybackCompatProfile.modeKey(curPl, curPr));
-        boolean allowSystem = !isDashStream(currentPlayUrl);
+        // System MediaPlayer cannot consume the shared random-access bridge for adaptive
+        // manifests. Keep HLS/DASH on the legacy Exo compatibility path.
+        String currentScheme = Uri.parse(currentPlayUrl).getScheme();
+        boolean httpSource = "http".equalsIgnoreCase(currentScheme)
+                || "https".equalsIgnoreCase(currentScheme);
+        boolean allowSystem = !isDashStream(currentPlayUrl) && !isHlsStream(currentPlayUrl)
+                && (!httpSource || Build.VERSION.SDK_INT >= Build.VERSION_CODES.M);
         PlaybackCompatProfile.Mode next = PlaybackCompatProfile.nextFallback(curPl, curPr, triedCompatModes, allowSystem);
         if (next == null) return false;
         try {
@@ -1520,6 +1590,7 @@ public class PlayFragment extends BaseLazyFragment {
             mVodPlayerCfg.put("pr", next.renderType);
             triedCompatModes.add(next.key());
             compatDowngraded = true;
+            forceLegacyPlayerForNextStart = next.playerType == PlaybackCompatProfile.PLAYER_SYSTEM;
             mHandler.removeMessages(MSG_START_WATCHDOG);
             mHandler.removeMessages(MSG_BLACK_SCREEN_CHECK);
             mHandler.removeMessages(MSG_STABLE_PLAY);

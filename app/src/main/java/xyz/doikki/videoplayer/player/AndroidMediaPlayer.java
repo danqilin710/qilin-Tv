@@ -14,6 +14,9 @@ import com.github.tvbox.osc.player.TrackInfoBean;
 import com.github.tvbox.osc.util.PlayerHelper;
 
 import java.util.Map;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.io.IOException;
 import xyz.doikki.videoplayer.util.PlayerUtils;
 /**
  * 封装系统的MediaPlayer，不推荐，系统的MediaPlayer兼容性较差，建议使用IjkPlayer或者ExoPlayer
@@ -51,6 +54,23 @@ public class AndroidMediaPlayer extends AbstractPlayer implements MediaPlayer.On
             mMediaPlayer.setDataSource(mAppContext, Uri.parse(path), headers);
         } catch (Exception e) {
             mPlayerEventListener.onError(-1, PlayerHelper.getRootCauseMessage(e));
+        }
+    }
+
+    /**
+     * Set an API-23+ random-access source without introducing a hard reference to
+     * android.media.MediaDataSource into this API-21-compatible player class.
+     */
+    public void setMediaDataSource(Object dataSource) throws IOException {
+        try {
+            Class<?> mediaDataSourceClass = Class.forName("android.media.MediaDataSource");
+            Method setDataSource = MediaPlayer.class.getMethod("setDataSource", mediaDataSourceClass);
+            setDataSource.invoke(mMediaPlayer, dataSource);
+        } catch (Exception error) {
+            Throwable cause = error instanceof InvocationTargetException
+                    && ((InvocationTargetException) error).getCause() != null
+                    ? ((InvocationTargetException) error).getCause() : error;
+            throw new IOException(PlayerHelper.getRootCauseMessage(cause), cause);
         }
     }
 

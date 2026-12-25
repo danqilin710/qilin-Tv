@@ -575,6 +575,24 @@ public class BaseVideoView<P extends AbstractPlayer> extends FrameLayout
      */
     @Override
     public void onError(int code, String msg) {
+        // Capture the engine position before STATE_ERROR makes the public getter return 0.
+        // Host retry releases this view immediately after the callback; without this snapshot,
+        // early network failures can persist position 0 and restart the episode from the beginning.
+        long errorPosition = 0L;
+        long errorDuration = 0L;
+        try {
+            if (mMediaPlayer != null) {
+                errorPosition = Math.max(0L, mMediaPlayer.getCurrentPosition());
+                errorDuration = Math.max(0L, mMediaPlayer.getDuration());
+                if (errorPosition > 0L) {
+                    mCurrentPosition = errorPosition;
+                }
+            }
+        } catch (Throwable ignored) {
+            // Preserve the last position cached by normal playback progress updates.
+        }
+        L.d("playback error position snapshot: " + errorPosition + "/" + errorDuration
+                + " cached=" + mCurrentPosition);
         mPlayerContainer.setKeepScreenOn(false);
         setPlayState(STATE_ERROR);
 

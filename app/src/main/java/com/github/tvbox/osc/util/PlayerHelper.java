@@ -6,6 +6,7 @@ import com.blankj.utilcode.util.ToastUtils;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.bean.IJKCode;
 import com.github.tvbox.osc.player.EXOmPlayer;
+import com.github.tvbox.osc.playback.adapter.UnifiedVodPlayer;
 import com.github.tvbox.osc.player.IjkmPlayer;
 import com.github.tvbox.osc.player.render.SurfaceRenderViewFactory;
 import com.orhanobut.hawk.Hawk;
@@ -32,6 +33,12 @@ public class PlayerHelper {
 
     /** @param vodFastStart 点播传 true：Exo 缓冲 1 秒即开播；直播走上面的重载，保持默认缓冲 */
     public static void updateCfg(VideoView videoView, JSONObject playerCfg, int forcePlayerType, boolean vodFastStart) {
+        updateCfg(videoView, playerCfg, forcePlayerType, vodFastStart, true);
+    }
+
+    /** One-shot host compatibility fallback may explicitly bypass Engine ownership. */
+    public static void updateCfg(VideoView videoView, JSONObject playerCfg, int forcePlayerType,
+                                 boolean vodFastStart, boolean allowEngine) {
         int playerType = Hawk.get(HawkConfig.PLAY_TYPE, PlaybackCompatProfile.PLAYER_EXO_HW);
         int renderType = Hawk.get(HawkConfig.PLAY_RENDER, PlaybackCompatProfile.RENDER_SURFACE);
         String ijkCode = Hawk.get(HawkConfig.IJK_CODEC, "软解码");
@@ -69,7 +76,28 @@ public class PlayerHelper {
             playerFactory = AndroidMediaPlayerFactory.create();
         }
         RenderViewFactory renderViewFactory;
-        if (playerType == PlaybackCompatProfile.PLAYER_EXO_HW || playerType == PlaybackCompatProfile.PLAYER_EXO_SW) {
+        if (vodFastStart) {
+            // VOD uses one adapter as the playback owner. The configured player factory
+            // remains the compatibility delegate for formats outside Engine capability.
+            final PlayerFactory legacyFactory = playerFactory;
+            final boolean preferSoftwareDecoder = playerType == PlaybackCompatProfile.PLAYER_EXO_SW;
+            // Engine owns every format it supports. Only an explicit host compatibility
+            // downgrade to the system player bypasses Engine.
+            final boolean engineAllowed = allowEngine && forcePlayerType != PlaybackCompatProfile.PLAYER_SYSTEM;
+            playerFactory = new PlayerFactory<UnifiedVodPlayer>() {
+                @Override
+                public UnifiedVodPlayer createPlayer(Context context) {
+                    return new UnifiedVodPlayer(
+                            context, legacyFactory, preferSoftwareDecoder, engineAllowed);
+                }
+            };
+            // The adapter accepts generic Surface/Texture targets; PlayerViewRenderView
+            // would cast the adapter itself to ExoPlayer and break the ownership boundary.
+            renderViewFactory = (renderType == PlaybackCompatProfile.RENDER_SURFACE)
+                    ? SurfaceRenderViewFactory.create()
+                    : TextureRenderViewFactory.create();
+        } else if (playerType == PlaybackCompatProfile.PLAYER_EXO_HW
+                || playerType == PlaybackCompatProfile.PLAYER_EXO_SW) {
             renderViewFactory = PlayerViewRenderViewFactory.create(renderType);
         } else {
             renderViewFactory = (renderType == PlaybackCompatProfile.RENDER_SURFACE)
