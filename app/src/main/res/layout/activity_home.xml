@@ -51,6 +51,35 @@
         app:layout_constraintTop_toTopOf="parent">
 
         <LinearLayout
+            android:id="@+id/navHome"
+            android:layout_width="@dimen/st_rail_item_size"
+            android:layout_height="@dimen/st_rail_item_size"
+            android:layout_marginTop="@dimen/vs_0"
+            android:background="@drawable/st_rail_item"
+            android:focusable="true"
+            android:gravity="center"
+            android:nextFocusDown="@id/navSearch"
+            android:orientation="vertical">
+
+            <ImageView
+                android:layout_width="@dimen/st_rail_icon"
+                android:layout_height="@dimen/st_rail_icon"
+                android:duplicateParentState="true"
+                app:srcCompat="@drawable/st_rail_home"
+                app:tint="@color/st_rail_text" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/vs_4"
+                android:duplicateParentState="true"
+                android:singleLine="true"
+                android:text="@string/app_home"
+                android:textColor="@color/st_rail_text"
+                android:textSize="@dimen/st_text_caption" />
+        </LinearLayout>
+
+        <LinearLayout
             android:id="@+id/navSearch"
             android:layout_width="@dimen/st_rail_item_size"
             android:layout_height="@dimen/st_rail_item_size"
