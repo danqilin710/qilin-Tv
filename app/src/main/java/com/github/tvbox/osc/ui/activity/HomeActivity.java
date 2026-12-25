@@ -996,14 +996,16 @@ public class HomeActivity extends BaseActivity {
     }
 
     private void initNavRail() {
-        // 顺序与布局一致：搜索、历史、收藏、直播
-        navRailItems = new View[]{findViewById(R.id.navSearch), findViewById(R.id.navHistory),
+        // 顺序与布局一致：首页、搜索、历史、收藏、直播
+        navRailItems = new View[]{findViewById(R.id.navHome), findViewById(R.id.navSearch), findViewById(R.id.navHistory),
                 findViewById(R.id.navCollect), findViewById(R.id.navLive)};
         View.OnClickListener click = v -> {
             HawkConfig.hotVodDelete = false;
             FastClickCheckUtil.check(v);
             int id = v.getId();
-            if (id == R.id.navHistory) {
+            if (id == R.id.navHome) {
+                focusContent();
+            } else if (id == R.id.navHistory) {
                 jumpActivity(HistoryActivity.class);
             } else if (id == R.id.navLive) {
                 jumpActivity(LivePlayActivity.class);
