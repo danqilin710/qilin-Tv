@@ -179,6 +179,8 @@ public class PlayFragment extends BaseLazyFragment {
 
     /** 独立全屏播放页需要随播放结束一起关闭；详情页宿主不受影响 */
     private void finishStandaloneHost() {
+        PlaybackPerfLog.event("standalone_finish_requested", "activityPresent=" + (mActivity != null)
+                + " alreadyFinishing=" + (mActivity != null && mActivity.isFinishing()));
         if (isStandalone() && mActivity != null && !mActivity.isFinishing()) {
             mActivity.finish();
         }
@@ -723,6 +725,7 @@ public class PlayFragment extends BaseLazyFragment {
                 @Override
                 public void run() {
                     if (finish) {
+                        PlaybackPerfLog.event("playback_error_finish", "finish=true");
                         Toast.makeText(mContext, err, Toast.LENGTH_SHORT).show();
                         finishStandaloneHost();
                     } else {
@@ -1352,6 +1355,7 @@ public class PlayFragment extends BaseLazyFragment {
             }
             if (inProgress) {
                 if (isStandalone()) {
+                    PlaybackPerfLog.event("playback_end_last_episode", "standalone=true");
                     finishStandaloneHost();
                 } else if (mActivity instanceof DetailActivity && ((DetailActivity) mActivity).fullWindows) {
                     // takagen99: To auto go back to Detail Page after last episode
