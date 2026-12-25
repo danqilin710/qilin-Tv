@@ -113,53 +113,79 @@ public final class SharedBufferMediaDataSource extends MediaDataSource {
     }
 
     private void loadChunk(long chunkStart) throws IOException {
-        HttpDataSource source = dataSourceFactory.createDataSource();
         byte[] bytes = new byte[CHUNK_SIZE];
         int count = 0;
-        IOException failure = null;
-        try {
-            DataSpec spec = new DataSpec.Builder()
-                    .setUri(Uri.parse(sourceUrl))
-                    .setPosition(chunkStart)
-                    .setLength(CHUNK_SIZE)
-                    .build();
-            long openedLength = source.open(spec);
-            updateTotalSize(source.getResponseCode(), source.getResponseHeaders(), chunkStart);
-
-            int limit = CHUNK_SIZE;
-            if (totalSize >= 0L) {
-                limit = (int) Math.min((long) limit, Math.max(0L, totalSize - chunkStart));
-            }
-            if (openedLength != C.LENGTH_UNSET && openedLength >= 0L) {
-                limit = (int) Math.min((long) limit, openedLength);
-            }
-
-            byte[] readBuffer = new byte[READ_BUFFER_SIZE];
-            int zeroReads = 0;
-            while (count < limit) {
-                int requested = Math.min(readBuffer.length, limit - count);
-                int read = source.read(readBuffer, 0, requested);
-                if (read == C.RESULT_END_OF_INPUT) break;
-                if (read == 0) {
-                    if (++zeroReads > 3) throw new IOException("MediaDataSource upstream made no progress");
-                    continue;
-                }
-                zeroReads = 0;
-                System.arraycopy(readBuffer, 0, bytes, count, read);
-                count += read;
-            }
-        } catch (IOException error) {
-            failure = error;
-        } finally {
-            try {
-                source.close();
-            } catch (IOException closeError) {
-                if (failure == null) failure = closeError;
-                else failure.addSuppressed(closeError);
-            }
+        int limit = CHUNK_SIZE;
+        if (totalSize >= 0L) {
+            limit = (int) Math.min((long) limit, Math.max(0L, totalSize - chunkStart));
         }
 
-        if (failure != null) throw failure;
+        byte[] readBuffer = new byte[READ_BUFFER_SIZE];
+        while (count < limit) {
+            HttpDataSource source = dataSourceFactory.createDataSource();
+            int sourceRead = 0;
+            long sourceLimit = limit - count;
+            IOException failure = null;
+            try {
+                long requestPosition = chunkStart + count;
+                DataSpec spec = new DataSpec.Builder()
+                        .setUri(Uri.parse(sourceUrl))
+                        .setPosition(requestPosition)
+                        .setLength(sourceLimit)
+                        .build();
+                long openedLength = source.open(spec);
+                updateTotalSize(source.getResponseCode(), source.getResponseHeaders(), requestPosition);
+
+                if (totalSize >= 0L) {
+                    limit = (int) Math.min((long) CHUNK_SIZE,
+                            Math.max(0L, totalSize - chunkStart));
+                    sourceLimit = Math.min(sourceLimit, Math.max(0L, limit - count));
+                }
+                if (openedLength != C.LENGTH_UNSET && openedLength >= 0L) {
+                    sourceLimit = Math.min(sourceLimit, openedLength);
+                }
+
+                int zeroReads = 0;
+                while (sourceRead < sourceLimit) {
+                    int requested = Math.min(readBuffer.length, (int) (sourceLimit - sourceRead));
+                    int read = source.read(readBuffer, 0, requested);
+                    if (read == C.RESULT_END_OF_INPUT) break;
+                    if (read == 0) {
+                        if (++zeroReads > 3) {
+                            throw new IOException("MediaDataSource upstream made no progress");
+                        }
+                        continue;
+                    }
+                    zeroReads = 0;
+                    System.arraycopy(readBuffer, 0, bytes, count + sourceRead, read);
+                    sourceRead += read;
+                }
+
+                if (sourceRead < sourceLimit && totalSize >= 0L
+                        && chunkStart + count + sourceRead < totalSize) {
+                    throw new EOFException("MediaDataSource upstream ended before the advertised resource length");
+                }
+            } catch (IOException error) {
+                failure = error;
+            } finally {
+                try {
+                    source.close();
+                } catch (IOException closeError) {
+                    if (failure == null) failure = closeError;
+                    else failure.addSuppressed(closeError);
+                }
+            }
+
+            if (failure != null) throw failure;
+            if (sourceRead <= 0) break;
+            count += sourceRead;
+            if (totalSize >= 0L && chunkStart + count >= totalSize) break;
+            // Some servers cap a valid Range response below the requested length.
+            // Continue from the next byte so MediaPlayer never mistakes a short 206
+            // response for end-of-file.
+            if (sourceRead < sourceLimit) break;
+        }
+
         cachedChunkStart = chunkStart;
         cachedChunk = bytes;
         cachedChunkLength = count;
