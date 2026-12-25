@@ -63,6 +63,8 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     private long lastTimeStamp = 0;
 
     private int retriedTimes = 0;
+    // Preserve the last playback position when an internal network retry rebuilds the MediaSource.
+    private long retrySeekPositionMs = C.TIME_UNSET;
     /** 点播快速起播：缓冲 1 秒即开播（默认 2.5 秒）；直播保持默认，避免频繁卡顿 */
     private boolean fastStart = false;
     /** 兼容软解模式：优先使用内置 FFmpeg 扩展解码器，规避老芯片硬解花屏或黑屏 */
@@ -245,6 +247,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         lastTotalRxBytes = 0;
         lastTimeStamp = 0;
         mIsPreparing = false;
+        retrySeekPositionMs = C.TIME_UNSET;
         mSpeedPlaybackParameters = null;
     }
 
@@ -376,6 +379,16 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         if (mIsPreparing) {
             if (playbackState == Player.STATE_READY) {
                 mPlayerEventListener.onPrepared();
+                // BaseVideoView may apply its last polled position in onPrepared(); apply the
+                // exact position captured at the error afterward so the retry cannot restart at 0.
+                if (retrySeekPositionMs != C.TIME_UNSET) {
+                    long resumePositionMs = retrySeekPositionMs;
+                    retrySeekPositionMs = C.TIME_UNSET;
+                    if (resumePositionMs > 0 && mMediaPlayer != null) {
+                        mMediaPlayer.seekTo(resumePositionMs);
+                        PlaybackPerfLog.event("exo_internal_retry_resume", "positionMs=" + resumePositionMs);
+                    }
+                }
                 mPlayerEventListener.onInfo(MEDIA_INFO_RENDERING_START, 0);
                 mIsPreparing = false;
             }
@@ -428,6 +441,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
                         + " proxyConfigured=" + !Hawk.get(HawkConfig.PROXY_SERVER, "").isEmpty()
                         + " causeTypes=" + causeTypeChain(error));
         Log.e("tag--", "Exo error=" + error.errorCode + " msg=" + lastErrorMessage);
+        final long retryPositionMs = Math.max(0L, getCurrentPosition());
         // 解码/渲染/音轨兼容错误不原地空转重试，立即上抛给 PlayFragment 触发内核降级
         if (PlaybackCompatProfile.isCompatibilityError(errorCode, lastErrorMessage)) {
             if (mPlayerEventListener != null) {
@@ -441,8 +455,9 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
                 retriedTimes = 1;
                 PlaybackPerfLog.event("exo_internal_retry",
                         "retryCount=" + retriedTimes + " mode=direct"
-                                + " positionMs=" + getCurrentPosition()
+                                + " positionMs=" + retryPositionMs
                                 + " durationMs=" + getDuration());
+                retrySeekPositionMs = retryPositionMs;
                 setDataSource(path, headers);
                 prepareAsync();
                 start();
@@ -472,8 +487,9 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
             retriedTimes++;
             PlaybackPerfLog.event("exo_internal_retry",
                     "retryCount=" + retriedTimes + " mode=proxy"
-                            + " positionMs=" + getCurrentPosition()
+                            + " positionMs=" + retryPositionMs
                             + " durationMs=" + getDuration());
+            retrySeekPositionMs = retryPositionMs;
             setDataSource(path, headers);
             prepareAsync();
             start();
