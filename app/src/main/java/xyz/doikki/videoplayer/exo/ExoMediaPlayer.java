@@ -353,8 +353,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
 
     @Override
     public void onPlaybackStateChanged(int playbackState) {
-        // Record before checking the listener: a detached listener must not hide
-        // an early ENDED/IDLE transition that can close the standalone host.
+        // Record before checking the listener so detached listeners cannot hide early transitions.
         String stateName;
         switch (playbackState) {
             case Player.STATE_IDLE: stateName = "IDLE"; break;
@@ -401,7 +400,6 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
                 break;
         }
     }
-
     @Override
     public void onPlayerError(@NonNull PlaybackException error) {
         errorCode = error.errorCode;
