@@ -60,6 +60,7 @@ import com.github.tvbox.osc.cache.CacheManager;
 import com.github.tvbox.osc.cache.RoomDataManger;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.player.EXOmPlayer;
+import com.github.tvbox.osc.playback.adapter.UnifiedVodPlayer;
 import com.github.tvbox.osc.player.IjkmPlayer;
 import com.github.tvbox.osc.player.MyVideoView;
 import xyz.doikki.videoplayer.player.AndroidMediaPlayer;
@@ -1516,6 +1517,19 @@ public class PlayFragment extends BaseLazyFragment {
     private boolean handlePlaybackCompatError() {
         if (mVideoView == null || mVodPlayerCfg == null || extPlay || currentPlayUrl == null) return false;
         AbstractPlayer mp = mVideoView.getMediaPlayer();
+        if (mp instanceof UnifiedVodPlayer) {
+            UnifiedVodPlayer unified = (UnifiedVodPlayer) mp;
+            if (unified.isLegacySystemActive()) {
+                return tryCompatDowngrade("系统播放器播放失败");
+            }
+            if (unified.isEngineActive() || unified.isLegacyExoActive()) {
+                if (PlaybackCompatProfile.isCompatibilityError(
+                        unified.getLastErrorCode(), unified.getLastErrorMessage())) {
+                    return tryCompatDowngrade("解码不兼容");
+                }
+                return false;
+            }
+        }
         if (mp instanceof EXOmPlayer) {
             EXOmPlayer exo = (EXOmPlayer) mp;
             if (PlaybackCompatProfile.isCompatibilityError(exo.getLastErrorCode(), exo.getLastErrorMessage())) {
@@ -1549,6 +1563,17 @@ public class PlayFragment extends BaseLazyFragment {
         if (mVodPlayerCfg == null || currentPlayUrl == null || extPlay || !isAdded()) return false;
         int curPl = mVodPlayerCfg.optInt("pl", PlaybackCompatProfile.PLAYER_EXO_HW);
         int curPr = mVodPlayerCfg.optInt("pr", PlaybackCompatProfile.RENDER_SURFACE);
+        AbstractPlayer activePlayer = mVideoView == null ? null : mVideoView.getMediaPlayer();
+        if (activePlayer instanceof UnifiedVodPlayer
+                && ((UnifiedVodPlayer) activePlayer).isEngineActive()
+                && curPl == PlaybackCompatProfile.PLAYER_SYSTEM) {
+            // The user may prefer the system player, but supported progressive sources
+            // are currently owned by Engine's Exo backend. Start the fallback ladder
+            // from that effective mode and keep the system mode available as its last step.
+            triedCompatModes.remove(PlaybackCompatProfile.modeKey(
+                    PlaybackCompatProfile.PLAYER_SYSTEM, curPr));
+            curPl = PlaybackCompatProfile.PLAYER_EXO_HW;
+        }
         triedCompatModes.add(PlaybackCompatProfile.modeKey(curPl, curPr));
         // System MediaPlayer cannot consume the shared random-access bridge for adaptive
         // manifests. Keep HLS/DASH on the legacy Exo compatibility path.
