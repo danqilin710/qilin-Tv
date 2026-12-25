@@ -17,7 +17,6 @@ import androidx.media3.common.util.Util;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.MediaSource;
 
-import com.github.tvbox.osc.base.App;
 import com.github.tvbox.osc.util.PlaybackPerfLog;
 import com.qilin.playback.engine.vod.VodRequest;
 
@@ -308,9 +307,14 @@ public final class UnifiedVodPlayer extends AbstractPlayer implements Player.Lis
                 || error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED) {
             return true;
         }
-        // VodMedia3Loadable reports an unrecognized progressive payload as this IOException.
-        String message = error.getMessage();
-        return message != null && message.contains("No Media3 Extractor recognized");
+        // VodMedia3Loadable reports an unrecognized progressive payload as an IOException.
+        // ExoPlayer may wrap it in one or more PlaybackException layers.
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            String message = cause.getMessage();
+            if (message != null && message.contains("No Media3 Extractor recognized")) return true;
+            if (cause.getCause() == cause) break;
+        }
+        return false;
     }
 
     private String safeErrorMessage(PlaybackException error) {
