@@ -44,6 +44,16 @@ jobs:
         with:
           gradle-version: '7.5'
 
+      - name: Install Android SDK 34 for the engine compatibility build
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit)"
+          test -x "$SDKMANAGER"
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          set -o pipefail
+          "$SDKMANAGER" --install "platforms;android-34" "build-tools;34.0.0"
+
       - name: Build pinned API 21 playback engine AAR
         env:
           ENGINE_SOURCE_SHA: ee04918102e723cfba2952e891768ebc76c4aa9e3fcb0db0d64648978b95f84d
