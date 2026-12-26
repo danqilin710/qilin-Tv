@@ -46,6 +46,7 @@ import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.io.EOFException;
+import java.util.concurrent.CancellationException;
 import javax.net.ssl.SSLException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -716,7 +717,12 @@ public final class UnifiedVodPlayer extends EXOmPlayer
             if (current instanceof InterruptedIOException) return "interrupted_or_timeout";
             if (current instanceof SocketException) return "socket_failure";
             if (current instanceof EOFException) return "premature_eof";
+            if (current instanceof CancellationException) return "load_cancelled";
             String message = current.getMessage();
+            if ("DataSource closed while opening".equals(message)
+                    || (message != null && message.contains("buffer producer cancelled before response metadata"))) {
+                return "load_cancelled";
+            }
             if ("Blocked adult media host".equals(message)) return "blocked_host";
             if (message != null && message.startsWith("unexpected upstream HTTP status ")) {
                 return "upstream_http_status";
