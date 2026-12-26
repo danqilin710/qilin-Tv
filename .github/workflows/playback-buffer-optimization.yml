@@ -11,6 +11,7 @@ on:
       - integration/unified-playback-retry-checkpoint-2026-12-25
       - integration/unified-media3-adaptive-vod-2026-12-26
       - fix/adaptive-vod-buffer-retry-2026-12-26
+      - fix/trace-hls-load-and-progress-2026-12-26
     paths:
       - '.github/workflows/playback-buffer-optimization.yml'
       - 'app/**'
