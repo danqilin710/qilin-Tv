@@ -15,6 +15,11 @@ import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
+import androidx.media3.datasource.DataSpec;
+import androidx.media3.datasource.HttpDataSource;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
+import androidx.media3.exoplayer.source.LoadEventInfo;
+import androidx.media3.exoplayer.source.MediaLoadData;
 import androidx.media3.common.util.Util;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
@@ -34,6 +39,10 @@ import com.qilin.playback.engine.vod.VodRequest;
 import java.util.Locale;
 import java.lang.reflect.Constructor;
 import java.util.Map;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 
 import xyz.doikki.videoplayer.exo.ExoMediaSourceHelper;
 import xyz.doikki.videoplayer.player.AbstractPlayer;
@@ -71,6 +80,35 @@ public final class UnifiedVodPlayer extends EXOmPlayer
     private boolean prepared;
     private boolean renderingStarted;
     private Object androidMediaDataSource;
+
+    // The unified player is created lazily and does not pass through EXOmPlayer.initPlayer().
+    // Attach its own load listener so the real DataSpec and deepest I/O cause are visible.
+    private final AnalyticsListener engineLoadDiagnosticsListener = new AnalyticsListener() {
+        @Override
+        public void onLoadError(
+                EventTime eventTime,
+                LoadEventInfo loadEventInfo,
+                MediaLoadData mediaLoadData,
+                IOException error,
+                boolean wasCanceled) {
+            DataSpec spec = loadEventInfo == null ? null : loadEventInfo.dataSpec;
+            StringBuilder detail = new StringBuilder()
+                    .append("cancelled=").append(wasCanceled)
+                    .append(" dataType=").append(mediaLoadData == null ? -1 : mediaLoadData.dataType)
+                    .append(" bytesLoaded=").append(loadEventInfo == null ? -1 : loadEventInfo.bytesLoaded)
+                    .append(" loadDurationMs=").append(loadEventInfo == null ? -1 : loadEventInfo.loadDurationMs);
+            if (spec != null) {
+                detail.append(" method=").append(spec.httpMethod)
+                        .append(" position=").append(spec.position)
+                        .append(" length=").append(spec.length)
+                        .append(" uri_fp=").append(uriFingerprint(spec.uri == null ? "" : spec.uri.toString()));
+            }
+            detail.append(" causeTypes=").append(causeTypeChain(error))
+                    .append(" httpFailure=").append(httpFailureSummary(error));
+            PlaybackPerfLog.event("vod_load_error", detail.toString());
+        }
+    };
+
 
     public UnifiedVodPlayer(
             Context context,
@@ -275,6 +313,7 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         mMediaPlayer = builder.build();
         enginePlayer = mMediaPlayer;
         enginePlayer.addListener(this);
+        enginePlayer.addAnalyticsListener(engineLoadDiagnosticsListener);
         enginePlayer.setVolume(volume);
         enginePlayer.setRepeatMode(looping ? Player.REPEAT_MODE_ALL : Player.REPEAT_MODE_OFF);
         enginePlayer.setPlaybackParameters(new PlaybackParameters(speed));
@@ -462,6 +501,7 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         if (player != null) {
             try {
                 player.removeListener(this);
+                player.removeAnalyticsListener(engineLoadDiagnosticsListener);
             } catch (RuntimeException ignored) {
             }
             try {
@@ -625,6 +665,17 @@ public final class UnifiedVodPlayer extends EXOmPlayer
     }
 
     @Override
+    public void onIsPlayingChanged(boolean isPlaying) {
+        if (enginePlayer != null) {
+            PlaybackPerfLog.event("vod_is_playing",
+                    "isPlaying=" + isPlaying
+                            + " positionMs=" + getCurrentPosition()
+                            + " playbackState=" + enginePlayer.getPlaybackState()
+                            + " playWhenReady=" + enginePlayer.getPlayWhenReady());
+        }
+    }
+
+    @Override
     public void onRenderedFirstFrame() {
         if (enginePlayer != null) {
             super.onRenderedFirstFrame();
@@ -640,6 +691,68 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         renderingStarted = true;
         if (mPlayerEventListener != null) {
             mPlayerEventListener.onInfo(MEDIA_INFO_RENDERING_START, 0);
+        }
+    }
+
+
+    private static String causeTypeChain(Throwable error) {
+        StringBuilder chain = new StringBuilder();
+        Throwable current = error;
+        int depth = 0;
+        while (current != null && depth < 8) {
+            if (depth > 0) chain.append('>');
+            chain.append(current.getClass().getSimpleName());
+            Throwable next = current.getCause();
+            if (next == current) break;
+            current = next;
+            depth++;
+        }
+        return chain.length() == 0 ? "none" : chain.toString();
+    }
+
+    private static String httpFailureSummary(Throwable error) {
+        HttpDataSource.HttpDataSourceException first = null;
+        HttpDataSource.InvalidResponseCodeException response = null;
+        Throwable current = error;
+        int depth = 0;
+        while (current != null && depth < 10) {
+            if (current instanceof HttpDataSource.HttpDataSourceException && first == null) {
+                first = (HttpDataSource.HttpDataSourceException) current;
+            }
+            if (current instanceof HttpDataSource.InvalidResponseCodeException) {
+                response = (HttpDataSource.InvalidResponseCodeException) current;
+            }
+            Throwable next = current.getCause();
+            if (next == current) break;
+            current = next;
+            depth++;
+        }
+        if (first == null) return "httpStatus=unavailable";
+        StringBuilder result = new StringBuilder("type=").append(first.type);
+        DataSpec spec = response != null ? response.dataSpec : first.dataSpec;
+        if (spec != null) {
+            result.append(",method=").append(spec.httpMethod)
+                    .append(",position=").append(spec.position)
+                    .append(",length=").append(spec.length)
+                    .append(",uri_fp=").append(uriFingerprint(spec.uri == null ? "" : spec.uri.toString()));
+        }
+        result.append(",responseCode=").append(response == null ? "unavailable" : response.responseCode);
+        return result.toString();
+    }
+
+    private static String uriFingerprint(String value) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8));
+            StringBuilder result = new StringBuilder(16);
+            for (int i = 0; i < 8; i++) {
+                int item = digest[i] & 0xff;
+                result.append(Character.forDigit(item >>> 4, 16));
+                result.append(Character.forDigit(item & 0x0f, 16));
+            }
+            return result.toString();
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new AssertionError("SHA-256 is required", impossible);
         }
     }
 
