@@ -276,9 +276,19 @@ public class PlayFragment extends BaseLazyFragment {
                 } else if (msg.what == MSG_BLACK_SCREEN_CHECK) {
                     onBlackScreenCheck();
                 } else if (msg.what == MSG_STABLE_PLAY) {
-                    triedFlags.clear();
-                    autoRetryCount = 0;
-                    onStablePlayReached();
+                    long stablePositionMs = mVideoView == null ? 0L : mVideoView.getCurrentPosition();
+                    boolean activelyPlaying = mVideoView != null && mVideoView.isPlaying();
+                    if (activelyPlaying && stablePositionMs >= STABLE_PLAY_MS) {
+                        triedFlags.clear();
+                        autoRetryCount = 0;
+                        PlaybackPerfLog.event("host_stable_play_confirmed",
+                                "positionMs=" + stablePositionMs);
+                        onStablePlayReached();
+                    } else if (firstFrameRecorded && mVideoView != null) {
+                        // A first frame is not proof of a stable session. Keep the
+                        // failure budget until the playhead has actually advanced.
+                        mHandler.sendEmptyMessageDelayed(MSG_STABLE_PLAY, 5000L);
+                    }
                 } else if (msg.what == MSG_SITE_TIMEOUT) {
                     onFailoverSiteResult(null, true);
                 } else if (msg.what == 100) {
@@ -1466,7 +1476,7 @@ public class PlayFragment extends BaseLazyFragment {
     /** 要大于 Spider 详情请求自身的 15 秒超时，避免迟到的失败结果被算到下一个候选头上 */
     private static final long SITE_DETAIL_TIMEOUT_MS = 20 * 1000;
     /** 稳定播放这么久才算真正成功，之后才清空换线计数，避免“能起播随即报错”的源无限重试 */
-    private static final long STABLE_PLAY_MS = 10 * 1000;
+    private static final long STABLE_PLAY_MS = 30 * 1000L;
     private static final int MSG_STABLE_PLAY = 700;
     private static final int MSG_START_WATCHDOG = 500;
     private static final int MSG_BLACK_SCREEN_CHECK = 501;
