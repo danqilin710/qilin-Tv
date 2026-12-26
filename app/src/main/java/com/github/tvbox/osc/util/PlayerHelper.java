@@ -77,12 +77,13 @@ public class PlayerHelper {
         }
         RenderViewFactory renderViewFactory;
         if (vodFastStart) {
-            // VOD uses one adapter as the playback owner. The configured player factory
-            // remains the compatibility delegate for formats outside Engine capability.
+            // VOD uses one unified Media3 adapter as the playback owner. Progressive
+            // reads use the independent Engine; adaptive MediaSources use the host's
+            // shared-buffer adapter. The configured factory remains a decoder-compatibility
+            // delegate, not a format-based fallback.
             final PlayerFactory legacyFactory = playerFactory;
             final boolean preferSoftwareDecoder = playerType == PlaybackCompatProfile.PLAYER_EXO_SW;
-            // Engine owns every format it supports. Only an explicit host compatibility
-            // downgrade to the system player bypasses Engine.
+            // Only an explicit decoder-compatibility downgrade may bypass unified Media3.
             final boolean engineAllowed = allowEngine && forcePlayerType != PlaybackCompatProfile.PLAYER_SYSTEM;
             playerFactory = new PlayerFactory<UnifiedVodPlayer>() {
                 @Override

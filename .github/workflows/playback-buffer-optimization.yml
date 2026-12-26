@@ -9,6 +9,7 @@ on:
       - integration/playback-buffer-stability-2026-12-25
       - integration/unified-playback-adapter-2026-12-25
       - integration/unified-playback-retry-checkpoint-2026-12-25
+      - integration/unified-media3-adaptive-vod-2026-12-26
     paths:
       - '.github/workflows/playback-buffer-optimization.yml'
       - 'app/**'

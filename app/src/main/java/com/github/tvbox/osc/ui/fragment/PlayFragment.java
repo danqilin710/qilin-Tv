@@ -1536,7 +1536,7 @@ public class PlayFragment extends BaseLazyFragment {
             if (unified.isLegacySystemActive()) {
                 return tryCompatDowngrade("系统播放器播放失败");
             }
-            if (unified.isEngineActive() || unified.isLegacyExoActive()) {
+            if (unified.isUnifiedMedia3Active() || unified.isLegacyExoActive()) {
                 if (PlaybackCompatProfile.isCompatibilityError(
                         unified.getLastErrorCode(), unified.getLastErrorMessage())) {
                     return tryCompatDowngrade("解码不兼容");
@@ -1579,7 +1579,7 @@ public class PlayFragment extends BaseLazyFragment {
         int curPr = mVodPlayerCfg.optInt("pr", PlaybackCompatProfile.RENDER_SURFACE);
         AbstractPlayer activePlayer = mVideoView == null ? null : mVideoView.getMediaPlayer();
         if (activePlayer instanceof UnifiedVodPlayer
-                && (((UnifiedVodPlayer) activePlayer).isEngineActive()
+                && (((UnifiedVodPlayer) activePlayer).isUnifiedMedia3Active()
                     || ((UnifiedVodPlayer) activePlayer).isLegacyExoActive())
                 && curPl == PlaybackCompatProfile.PLAYER_SYSTEM) {
             // A system-player preference may still be served by Engine or forced legacy
@@ -1612,7 +1612,7 @@ public class PlayFragment extends BaseLazyFragment {
         pendingCompatResumePositionMs = fallbackPositionMs > 0L ? fallbackPositionMs : -1L;
         PlaybackPerfLog.event("compat_resume_checkpoint", "positionMs=" + fallbackPositionMs);
         String activeOwner = activePlayer instanceof UnifiedVodPlayer
-                ? (((UnifiedVodPlayer) activePlayer).isEngineActive() ? "engine"
+                ? (((UnifiedVodPlayer) activePlayer).isUnifiedMedia3Active() ? "media3_unified"
                     : ((UnifiedVodPlayer) activePlayer).isLegacyExoActive() ? "legacy_exo"
                     : ((UnifiedVodPlayer) activePlayer).isLegacySystemActive() ? "legacy_system" : "unified_idle")
                 : activePlayer == null ? "none" : activePlayer.getClass().getSimpleName();

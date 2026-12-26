@@ -4,8 +4,6 @@ import android.content.Context;
 import android.content.res.AssetFileDescriptor;
 import android.net.Uri;
 import android.os.Build;
-import android.os.Handler;
-import android.os.Looper;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 
@@ -31,12 +29,8 @@ import com.github.tvbox.osc.player.TrackInfoBean;
 import com.github.tvbox.osc.util.HawkUtils;
 import com.github.tvbox.osc.util.PlaybackPerfLog;
 import com.github.tvbox.osc.util.PlayerHelper;
-import com.qilin.playback.engine.media3.VodPlaybackHandoff;
-import com.qilin.playback.engine.media3.VodPlaybackLifecycleListener;
-import com.qilin.playback.engine.vod.VodRepresentationIdentity;
 import com.qilin.playback.engine.vod.VodRequest;
 
-import java9.util.concurrent.CompletionStage;
 import java.util.Locale;
 import java.lang.reflect.Constructor;
 import java.util.Map;
@@ -50,12 +44,12 @@ import xyz.doikki.videoplayer.player.PlayerFactory;
 /**
  * VOD playback boundary.
  *
- * The Qilin Engine owns supported progressive sessions. The configured legacy
- * player is created only for formats outside the Engine's current capability,
- * or when the Engine's extractor explicitly rejects an unknown progressive URL.
+ * The Qilin Engine owns progressive HTTP VOD. HLS, DASH and SmoothStreaming use
+ * native Media3 MediaSources over the same host shared-buffer HTTP adapter, but
+ * remain under this one Media3 player owner.
  *
- * Extending EXOmPlayer deliberately preserves the existing host's track-selection,
- * first-frame diagnostics and decoder-compatibility hooks while the Engine owns media IO.
+ * Extending EXOmPlayer preserves the host's track-selection, first-frame diagnostics
+ * and decoder-compatibility hooks without creating a second player for parser failures.
  */
 public final class UnifiedVodPlayer extends EXOmPlayer
         implements Player.Listener, AbstractPlayer.PlayerEventListener {
@@ -76,13 +70,7 @@ public final class UnifiedVodPlayer extends EXOmPlayer
     private boolean playWhenReady = true;
     private boolean prepared;
     private boolean renderingStarted;
-    private long handoffPositionMs;
     private Object androidMediaDataSource;
-    private final Handler mainHandler;
-    private volatile CompletionStage<VodPlaybackHandoff> pendingEngineHandoff;
-    private volatile boolean handoffInProgress;
-    private volatile boolean released;
-    private volatile long playbackGeneration;
 
     public UnifiedVodPlayer(
             Context context,
@@ -93,7 +81,6 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         this.legacyFactory = legacyFactory;
         this.preferSoftwareDecoder = preferSoftwareDecoder;
         this.allowEngine = allowEngine;
-        this.mainHandler = new Handler(Looper.getMainLooper());
         // Engine errors are handed to PlayFragment; do not run the old Exo direct/proxy
         // retry loop around the new Engine session.
         setInternalRetryEnabled(false);
@@ -110,23 +97,44 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         this.headers = headers;
         prepared = false;
         renderingStarted = false;
-        handoffPositionMs = 0L;
-        released = false;
-        playbackGeneration++;
-        pendingEngineHandoff = null;
-        handoffInProgress = false;
-        final long generation = playbackGeneration;
+        final boolean adaptiveCandidate = isAdaptiveMedia3Candidate(path);
         final boolean engineCandidate = isEngineCandidate(path);
-        final String routeReason = getEngineRouteReason(path, allowEngine, engineCandidate);
+        final String routeReason = getEngineRouteReason(
+                path, allowEngine, engineCandidate || adaptiveCandidate);
         String legacyReason = routeReason;
         Uri requestUri = path == null ? Uri.EMPTY : Uri.parse(path);
         PlaybackPerfLog.event("vod_route_decision",
                 "allowEngine=" + allowEngine
-                        + " candidate=" + engineCandidate
+                        + " candidate=" + (engineCandidate || adaptiveCandidate)
                         + " reason=" + routeReason
                         + " scheme=" + String.valueOf(requestUri.getScheme())
                         + " adaptive=" + isAdaptiveUrl(path)
                         + " inferredType=" + Util.inferContentType(requestUri));
+
+        // Adaptive protocols are not yet part of the independent Engine AAR's
+        // progressive MediaSource.Factory. Keep one Media3 player owner in QilinTV
+        // and build their native MediaSources over the same shared-buffer HTTP adapter.
+        if (allowEngine && adaptiveCandidate) {
+            try {
+                MediaSource adaptiveSource = ExoMediaSourceHelper.getInstance(mAppContext)
+                        .getMediaSource(path, headers, false);
+                if (adaptiveSource == null) {
+                    throw new IllegalStateException("Media3 adaptive MediaSource unavailable");
+                }
+                createEnginePlayer(null);
+                enginePlayer.setMediaSource(adaptiveSource);
+                PlaybackPerfLog.event("vod_owner",
+                        "owner=media3_unified capability=adaptive_shared_buffer");
+                return;
+            } catch (RuntimeException | LinkageError unavailable) {
+                PlaybackPerfLog.event("vod_media3_adaptive_unavailable",
+                        "reason=" + unavailable.getClass().getSimpleName());
+                releaseEngineBackend();
+                super.release();
+                reportAdapterError("Media3 could not initialize this adaptive source");
+                return;
+            }
+        }
 
         if (allowEngine && engineCandidate) {
             try {
@@ -135,14 +143,8 @@ public final class UnifiedVodPlayer extends EXOmPlayer
                     legacyReason = "engine_request_null";
                     PlaybackPerfLog.event("vod_engine_unavailable", "reason=engine_request_null");
                 } else {
-                    VodPlaybackLifecycleListener lifecycleListener = completion -> {
-                        if (generation == playbackGeneration && !released) {
-                            pendingEngineHandoff = completion;
-                        }
-                    };
                     MediaSource.Factory mediaSourceFactory =
-                            VodEngineRuntime.createMediaSourceFactory(
-                                    mAppContext, request, lifecycleListener);
+                            VodEngineRuntime.createMediaSourceFactory(mAppContext, request);
                     if (mediaSourceFactory == null) {
                         legacyReason = "engine_media_source_factory_null";
                         PlaybackPerfLog.event("vod_engine_unavailable",
@@ -183,7 +185,8 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
             return "unsupported_scheme";
         }
-        if (isAdaptiveUrl(value)) return "adaptive_format_legacy";
+        if (isAdaptiveMedia3Candidate(value)) return "adaptive_media3_shared_buffer_candidate";
+        if (isAdaptiveUrl(value)) return "adaptive_format_not_supported_by_unified_media3";
         if (Util.inferContentType(uri) != C.CONTENT_TYPE_OTHER) {
             return "non_progressive_content_type";
         }
@@ -198,8 +201,20 @@ public final class UnifiedVodPlayer extends EXOmPlayer
             return false;
         }
         // Engine's current MediaSource.Factory advertises progressive (OTHER) only.
-        // Adaptive manifests are routed to the legacy Exo path and its shared buffer.
+        // Adaptive manifests use the unified Media3 player and host shared-buffer adapter.
         return !isAdaptiveUrl(value) && Util.inferContentType(uri) == C.CONTENT_TYPE_OTHER;
+    }
+
+    static boolean isAdaptiveMedia3Candidate(String value) {
+        if (value == null || value.trim().isEmpty()) return false;
+        Uri uri = Uri.parse(value);
+        String scheme = uri.getScheme();
+        if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+            return false;
+        }
+        // HLS, DASH and SmoothStreaming are provided by the app's pinned Media3
+        // modules and all HTTP reads are routed through the shared-buffer factory.
+        return isAdaptiveUrl(value);
     }
 
     private boolean isHttpUrl(String value) {
@@ -210,16 +225,19 @@ public final class UnifiedVodPlayer extends EXOmPlayer
 
     static boolean isAdaptiveUrl(String value) {
         if (value == null || value.trim().isEmpty()) return false;
-        // Match the legacy source helper's manifest heuristic, including the local
-        // /m3u8?id=... playlist proxy used by the host's purification path.
+        // Match the host's manifest heuristic, including the local /m3u8?id=...
+        // playlist proxy used by the host's purification path.
         String lowerValue = value.toLowerCase(Locale.ROOT);
-        if (lowerValue.contains("m3u8") || lowerValue.contains(".mpd")) return true;
+        if (lowerValue.contains("m3u8") || lowerValue.contains(".mpd")
+                || lowerValue.contains(".ism/manifest")
+                || lowerValue.contains(".isml/manifest")) return true;
         Uri uri = Uri.parse(value);
         String type = uri.getQueryParameter("type");
         if (type != null) {
             String normalized = type.trim().toLowerCase(Locale.ROOT);
             if ("mpd".equals(normalized) || "dash".equals(normalized)
-                    || "m3u8".equals(normalized) || "hls".equals(normalized)) return true;
+                    || "m3u8".equals(normalized) || "hls".equals(normalized)
+                    || "ss".equals(normalized) || "smoothstreaming".equals(normalized)) return true;
         }
         int contentType = Util.inferContentType(uri);
         return contentType == C.CONTENT_TYPE_HLS
@@ -247,12 +265,14 @@ public final class UnifiedVodPlayer extends EXOmPlayer
                 1000,
                 DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS).build();
 
-        mMediaPlayer = new ExoPlayer.Builder(mAppContext)
+        ExoPlayer.Builder builder = new ExoPlayer.Builder(mAppContext)
                 .setLoadControl(engineLoadControl)
                 .setRenderersFactory(engineRenderersFactory)
-                .setTrackSelector(engineTrackSelector)
-                .setMediaSourceFactory(sourceFactory)
-                .build();
+                .setTrackSelector(engineTrackSelector);
+        if (sourceFactory != null) {
+            builder.setMediaSourceFactory(sourceFactory);
+        }
+        mMediaPlayer = builder.build();
         enginePlayer = mMediaPlayer;
         enginePlayer.addListener(this);
         enginePlayer.setVolume(volume);
@@ -379,20 +399,24 @@ public final class UnifiedVodPlayer extends EXOmPlayer
             try {
                 enginePlayer.prepare();
             } catch (RuntimeException | LinkageError failure) {
-                PlaybackPerfLog.event("vod_engine_prepare_fallback",
+                PlaybackPerfLog.event("vod_media3_prepare_failure",
                         "reason=" + failure.getClass().getSimpleName());
-                handoffToLegacy();
+                reportAdapterError("Media3 could not prepare this source");
             }
         } else if (legacyPlayer != null) {
             legacyPlayer.prepareAsync();
         }
     }
 
+    private void reportAdapterError(String message) {
+        if (mPlayerEventListener != null) {
+            mPlayerEventListener.onError(
+                    PlaybackException.ERROR_CODE_UNSPECIFIED, message);
+        }
+    }
+
     @Override public void reset() {
         prepared = false;
-        playbackGeneration++;
-        pendingEngineHandoff = null;
-        handoffInProgress = false;
         if (enginePlayer != null) {
             enginePlayer.stop();
             enginePlayer.clearMediaItems();
@@ -402,9 +426,14 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         }
     }
 
-    /** True while the Engine owns the active progressive playback session. */
-    public boolean isEngineActive() {
+    /** True while the unified Media3 player owns the active VOD session. */
+    public boolean isUnifiedMedia3Active() {
         return enginePlayer != null;
+    }
+
+    /** Compatibility alias for existing host callers. */
+    public boolean isEngineActive() {
+        return isUnifiedMedia3Active();
     }
 
     /** True when a legacy Android MediaPlayer owns the active compatibility session. */
@@ -446,10 +475,6 @@ public final class UnifiedVodPlayer extends EXOmPlayer
     }
 
     @Override public void release() {
-        released = true;
-        playbackGeneration++;
-        pendingEngineHandoff = null;
-        handoffInProgress = false;
         releaseEngineBackend();
         super.release();
         if (legacyPlayer != null) {
@@ -460,7 +485,6 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         closeAndroidMediaDataSource();
         mMediaPlayer = null;
         prepared = false;
-        handoffPositionMs = 0L;
         surface = null;
         surfaceHolder = null;
     }
@@ -667,138 +691,21 @@ public final class UnifiedVodPlayer extends EXOmPlayer
     @Override
     public void onPlayerError(@NonNull PlaybackException error) {
         PlaybackPerfLog.event("vod_adapter_error",
-                "owner=" + (enginePlayer != null ? "engine" : legacyPlayer != null ? "legacy" : "none")
+                "owner=" + (enginePlayer != null ? "media3_unified" : legacyPlayer != null ? "legacy" : "none")
                         + " code=" + error.errorCode
                         + " positionMs=" + getCurrentPosition()
                         + " durationMs=" + getDuration()
                         + " cause=" + error.getClass().getSimpleName());
-        if (enginePlayer != null && isUnsupportedProgressive(error)) {
-            handoffToLegacy();
-            return;
-        }
-        // Reuse the existing Exo error mapping so host compatibility downgrade logic
-        // continues to see the same error codes and root-cause classification.
+        // A format/parser failure is reported to the host; it must not silently
+        // create a second player and transfer ownership to the legacy stack.
         super.onPlayerError(error);
-    }
-
-    private boolean isUnsupportedProgressive(PlaybackException error) {
-        if (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
-                || error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED
-                || error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED) {
-            return true;
-        }
-        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
-            String message = cause.getMessage();
-            if (message != null && message.contains("No Media3 Extractor recognized")) return true;
-            if (cause.getCause() == cause) break;
-        }
-        return false;
-    }
-
-    private void handoffToLegacy() {
-        if (enginePlayer == null || legacyPlayer != null || handoffInProgress || released) return;
-        handoffInProgress = true;
-        final long generation = playbackGeneration;
-        try {
-            handoffPositionMs = Math.max(0L, enginePlayer.getCurrentPosition());
-        } catch (RuntimeException ignored) {
-            handoffPositionMs = 0L;
-        }
-
-        final CompletionStage<VodPlaybackHandoff> cleanupBarrier;
-        try {
-            cleanupBarrier = releaseEngineForHandoff();
-        } catch (RuntimeException | LinkageError releaseFailure) {
-            abortHandoff("engine_release_failed");
-            return;
-        }
-
-        // No MediaPeriod means Engine never opened a read session; otherwise the
-        // host waits for the Engine's actual Loader/DataSource cleanup barrier.
-        if (cleanupBarrier == null) {
-            startLegacyHandoff(generation, null);
-            return;
-        }
-        cleanupBarrier.whenComplete((handoff, cleanupFailure) ->
-                mainHandler.post(() -> {
-                    if (released || generation != playbackGeneration) return;
-                    if (cleanupFailure != null || handoff == null) {
-                        abortHandoff("engine_cleanup_failed");
-                        return;
-                    }
-                    startLegacyHandoff(generation, handoff.representationIdentity());
-                }));
-    }
-
-    private CompletionStage<VodPlaybackHandoff> releaseEngineForHandoff() {
-        ExoPlayer player = enginePlayer != null ? enginePlayer : mMediaPlayer;
-        enginePlayer = null;
-        if (player != null) {
-            try {
-                player.removeListener(this);
-            } catch (RuntimeException ignored) {
-            }
-            // Unlike the ordinary teardown path, a release exception must fail closed:
-            // the adapter cannot prove that a second reader may safely start.
-            player.release();
-        }
-        mMediaPlayer = null;
-        engineTrackSelector = null;
-        prepared = false;
-        super.release();
-        return pendingEngineHandoff;
-    }
-
-    private void startLegacyHandoff(
-            long generation, VodRepresentationIdentity representationIdentity) {
-        if (released || generation != playbackGeneration || legacyPlayer != null) return;
-        try {
-            createLegacyPlayer(true);
-            if (representationIdentity != null && legacyPlayer instanceof EXOmPlayer) {
-                MediaSource source = ExoMediaSourceHelper.getInstance(mAppContext)
-                        .createLegacyVodMediaSource(path, headers, representationIdentity);
-                if (source == null) {
-                    throw new IllegalStateException("Legacy shared-buffer MediaSource unavailable");
-                }
-                // Keep the legacy player's URL/header state for its existing error
-                // mapping and retry diagnostics, then replace only the MediaSource.
-                legacyPlayer.setDataSource(path, headers);
-                ((EXOmPlayer) legacyPlayer).setMediaSource(source);
-            } else {
-                setLegacyDataSource(path, headers);
-            }
-            PlaybackPerfLog.event("vod_handoff",
-                    "from=qilin_engine to=legacy positionMs=" + handoffPositionMs
-                            + " identityTransferred=" + (representationIdentity != null));
-            handoffInProgress = false;
-            legacyPlayer.prepareAsync();
-        } catch (RuntimeException | LinkageError failure) {
-            abortHandoff("legacy_start_failed_" + failure.getClass().getSimpleName());
-        }
-    }
-
-    private void abortHandoff(String reason) {
-        handoffInProgress = false;
-        PlaybackPerfLog.event("vod_handoff_abort", "reason=" + reason);
-        if (mPlayerEventListener != null) {
-            mPlayerEventListener.onError(
-                    PlaybackException.ERROR_CODE_UNSPECIFIED,
-                    "Playback handoff stopped because cleanup could not be confirmed");
-        }
     }
 
     @Override public void onPrepared() {
         if (mPlayerEventListener != null) {
             mPlayerEventListener.onPrepared();
-            // BaseVideoView applies its saved position in onPrepared(); for a runtime
-            // handoff, the exact Engine position must win after that callback returns.
-            if (handoffPositionMs > 0L && legacyPlayer != null) {
-                long resume = handoffPositionMs;
-                handoffPositionMs = 0L;
-                legacyPlayer.seekTo(resume);
-            }
             // Android MediaPlayer is only safe to pause after onPrepared; this also
-            // covers Exo handoffs where playWhenReady changed during Engine buffering.
+            // This also covers Exo playback when playWhenReady changed during buffering.
             if (!playWhenReady && legacyPlayer instanceof EXOmPlayer) {
                 legacyPlayer.pause();
             }

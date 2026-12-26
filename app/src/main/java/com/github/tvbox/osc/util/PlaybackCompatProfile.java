@@ -81,19 +81,20 @@ public final class PlaybackCompatProfile {
     }
 
     /**
-     * 判断 Media3 PlaybackException 错误码或异常消息是否属于解码/渲染/音轨兼容问题。
+     * 判断 Media3 PlaybackException 是否属于解码/渲染/音轨兼容问题。
      *
-     * <p>网络 IO / HTTP 错误码在 2000-2999 段，属于片源问题，不应触发内核降级。
+     * <p>Parsing(3000-3999) 是容器或媒体格式问题，必须留在当前 Media3 播放链路报告，
+     * 不得因此切换到旧播放器。网络 IO / HTTP(2000-2999) 同样不触发内核降级。
      */
     public static boolean isCompatibilityError(int errorCode, String errorMessage) {
-        // Media3 Parsing(3001-3004), Decoder(4001-4005), AudioTrack(5001-5002)
-        if ((errorCode >= 3001 && errorCode <= 3004)
-                || (errorCode >= 4001 && errorCode <= 4999)
+        // Media3 Parsing and network failures are not decoder compatibility failures.
+        if ((errorCode >= 2000 && errorCode <= 3999)) {
+            return false;
+        }
+        // Decoder(4001-4999), AudioTrack(5001-5999)
+        if ((errorCode >= 4001 && errorCode <= 4999)
                 || (errorCode >= 5001 && errorCode <= 5999)) {
             return true;
-        }
-        if (errorCode >= 2000 && errorCode <= 2999) {
-            return false;
         }
         if (errorMessage == null || errorMessage.isEmpty()) {
             return false;

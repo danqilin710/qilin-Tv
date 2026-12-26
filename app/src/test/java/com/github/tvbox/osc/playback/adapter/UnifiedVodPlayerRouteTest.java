@@ -21,7 +21,7 @@ public class UnifiedVodPlayerRouteTest {
     }
 
     @Test
-    public void leavesAdaptiveManifestsOnLegacySharedBufferPath() {
+    public void routesAdaptiveManifestsToUnifiedMedia3SharedBufferPath() {
         assertFalse(UnifiedVodPlayer.isEngineCandidate(
                 "https://cdn.example.test/master.m3u8"));
         assertFalse(UnifiedVodPlayer.isEngineCandidate(
@@ -33,6 +33,23 @@ public class UnifiedVodPlayerRouteTest {
         assertFalse(UnifiedVodPlayer.isEngineCandidate(
                 "https://cdn.example.test/play?type=m3u8"));
         assertFalse(UnifiedVodPlayer.isEngineCandidate(
+                "http://127.0.0.1:9978/m3u8?id=local-playlist"));
+
+        assertTrue(UnifiedVodPlayer.isAdaptiveMedia3Candidate(
+                "https://cdn.example.test/master.m3u8"));
+        assertTrue(UnifiedVodPlayer.isAdaptiveMedia3Candidate(
+                "https://cdn.example.test/manifest.mpd"));
+        assertTrue(UnifiedVodPlayer.isAdaptiveMedia3Candidate(
+                "https://cdn.example.test/play?type=mpd"));
+        assertTrue(UnifiedVodPlayer.isAdaptiveMedia3Candidate(
+                "https://cdn.example.test/play?type=dash"));
+        assertTrue(UnifiedVodPlayer.isAdaptiveMedia3Candidate(
+                "https://cdn.example.test/play?type=hls"));
+        assertTrue(UnifiedVodPlayer.isAdaptiveMedia3Candidate(
+                "https://cdn.example.test/stream.ism/Manifest"));
+        assertTrue(UnifiedVodPlayer.isAdaptiveMedia3Candidate(
+                "https://cdn.example.test/play?type=smoothstreaming"));
+        assertTrue(UnifiedVodPlayer.isAdaptiveMedia3Candidate(
                 "http://127.0.0.1:9978/m3u8?id=local-playlist"));
     }
 

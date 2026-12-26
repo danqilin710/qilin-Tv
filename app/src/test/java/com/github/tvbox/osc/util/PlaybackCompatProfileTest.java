@@ -28,13 +28,19 @@ public class PlaybackCompatProfileTest {
 
     @Test
     public void isCompatibilityError_distinguishesDecoderVsNetworkErrors() {
-        // Decoder / audio track / container errors -> compatibility error
+        // Decoder / audio track / rendering errors -> compatibility error
         assertTrue(PlaybackCompatProfile.isCompatibilityError(4001, "Decoder init failed"));
         assertTrue(PlaybackCompatProfile.isCompatibilityError(4003, "Decoding failed"));
         assertTrue(PlaybackCompatProfile.isCompatibilityError(5001, "AudioTrack init failed"));
-        assertTrue(PlaybackCompatProfile.isCompatibilityError(3001, "Parsing container malformed"));
         assertTrue(PlaybackCompatProfile.isCompatibilityError(-1, "MediaCodecVideoRenderer error"));
         assertTrue(PlaybackCompatProfile.isCompatibilityError(0, "Surface abandoned"));
+
+        // Container / manifest parsing errors stay with Media3; they must not
+        // trigger a switch to the legacy player merely because of the format.
+        assertFalse(PlaybackCompatProfile.isCompatibilityError(3001, "Parsing container malformed"));
+        assertFalse(PlaybackCompatProfile.isCompatibilityError(3002, "Parsing manifest unsupported"));
+        assertFalse(PlaybackCompatProfile.isCompatibilityError(3003, "Parsing container malformed"));
+        assertFalse(PlaybackCompatProfile.isCompatibilityError(3004, "Parsing manifest malformed"));
 
         // Network IO / HTTP errors -> NOT compatibility error (should switch source instead)
         assertFalse(PlaybackCompatProfile.isCompatibilityError(2001, "IO network connection failed"));
