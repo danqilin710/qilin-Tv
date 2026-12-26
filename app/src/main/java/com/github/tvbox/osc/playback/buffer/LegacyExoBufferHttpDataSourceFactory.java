@@ -118,6 +118,21 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
                 URI rootUri = safeHttpUri(rootUrl, dataSpec.uri.toString());
                 String requestVariantId = digest(
                         rootUrl + "|" + sourceId + "|" + headerFingerprint(headers));
+                if (BuildConfig.DEBUG) {
+                    PlaybackPerfLog.event("vod_request_fingerprint",
+                            "root_uri_fp=" + digest(rootUrl)
+                                    + " data_uri_fp=" + digest(dataSpec.uri.toString())
+                                    + " source_fp=" + digest(sourceId)
+                                    + " session_fp=" + digest(sessionId)
+                                    + " identity_fp=" + requestVariantId
+                                    + " headers_fp=" + headerFingerprint(headers)
+                                    + " header_count=" + headers.size()
+                                    + " has_user_agent=" + hasHeader(headers, "User-Agent")
+                                    + " has_referer=" + hasHeader(headers, "Referer")
+                                    + " has_origin=" + hasHeader(headers, "Origin")
+                                    + " has_cookie=" + hasHeader(headers, "Cookie")
+                                    + " has_authorization=" + hasHeader(headers, "Authorization"));
+                }
                 VodRequest request = VodRequest.builder(
                                 "qilintv-legacy-exo-v1",
                                 contentId,
@@ -416,6 +431,13 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
             depth++;
         }
         return result.length() == 0 ? "none" : result.toString();
+    }
+
+    private static boolean hasHeader(Map<String, String> headers, String name) {
+        for (String key : headers.keySet()) {
+            if (key != null && key.equalsIgnoreCase(name)) return true;
+        }
+        return false;
     }
 
     private static String digest(String value) {
