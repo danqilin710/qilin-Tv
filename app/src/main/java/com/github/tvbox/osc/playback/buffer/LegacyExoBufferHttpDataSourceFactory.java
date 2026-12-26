@@ -25,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 
 /**
  * Adapts the shared BufferRepository upstream to the existing Doikki/Media3
@@ -361,7 +362,13 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
             // SocketTimeoutException extends InterruptedIOException; it is a real
             // transport failure and may be eligible for fallback. Only suppress
             // fallback for an actual thread/task interruption.
-            if (current instanceof InterruptedException) return true;
+            if (current instanceof InterruptedException
+                    || current instanceof CancellationException) return true;
+            String message = current.getMessage();
+            if ("DataSource closed while opening".equals(message)
+                    || (message != null && message.contains("buffer producer cancelled before response metadata"))) {
+                return true;
+            }
             Throwable next = current.getCause();
             if (next == current) break;
             current = next;
