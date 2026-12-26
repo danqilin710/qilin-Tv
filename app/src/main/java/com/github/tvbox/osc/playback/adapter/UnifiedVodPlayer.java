@@ -40,6 +40,13 @@ import java.util.Locale;
 import java.lang.reflect.Constructor;
 import java.util.Map;
 import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.net.ConnectException;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
+import java.io.EOFException;
+import javax.net.ssl.SSLException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -104,6 +111,8 @@ public final class UnifiedVodPlayer extends EXOmPlayer
                         .append(" uri_fp=").append(uriFingerprint(spec.uri == null ? "" : spec.uri.toString()));
             }
             detail.append(" causeTypes=").append(causeTypeChain(error))
+                    .append(" failureReason=").append(failureReason(error))
+                    .append(" messageFp=").append(messageFingerprint(error))
                     .append(" httpFailure=").append(httpFailureSummary(error));
             PlaybackPerfLog.event("vod_load_error", detail.toString());
         }
@@ -694,6 +703,51 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         }
     }
 
+
+    /** Classifies transport failures without writing exception messages or signed URLs to logs. */
+    private static String failureReason(Throwable error) {
+        Throwable current = error;
+        int depth = 0;
+        while (current != null && depth < 10) {
+            if (current instanceof SocketTimeoutException) return "socket_timeout";
+            if (current instanceof UnknownHostException) return "dns_failure";
+            if (current instanceof ConnectException) return "connect_failure";
+            if (current instanceof SSLException) return "tls_failure";
+            if (current instanceof InterruptedIOException) return "interrupted_or_timeout";
+            if (current instanceof SocketException) return "socket_failure";
+            if (current instanceof EOFException) return "premature_eof";
+            String message = current.getMessage();
+            if ("Blocked adult media host".equals(message)) return "blocked_host";
+            if (message != null && message.startsWith("unexpected upstream HTTP status ")) {
+                return "upstream_http_status";
+            }
+            if (message != null && message.contains("producer registry is full")) {
+                return "producer_registry_full";
+            }
+            if (message != null && message.contains("repository entry limit")) {
+                return "buffer_repository_capacity";
+            }
+            if (message != null && message.toLowerCase(Locale.ROOT).contains("buffer")) {
+                return "buffer_io_failure";
+            }
+            Throwable next = current.getCause();
+            if (next == current) break;
+            current = next;
+            depth++;
+        }
+        return error == null ? "none" : error.getClass().getSimpleName();
+    }
+
+    /** A one-way digest permits grouping identical failures without persisting their messages. */
+    private static String messageFingerprint(Throwable error) {
+        Throwable root = error;
+        int depth = 0;
+        while (root != null && root.getCause() != null && root.getCause() != root && depth++ < 10) {
+            root = root.getCause();
+        }
+        String message = root == null ? null : root.getMessage();
+        return message == null ? "none" : uriFingerprint(message);
+    }
 
     private static String causeTypeChain(Throwable error) {
         StringBuilder chain = new StringBuilder();
