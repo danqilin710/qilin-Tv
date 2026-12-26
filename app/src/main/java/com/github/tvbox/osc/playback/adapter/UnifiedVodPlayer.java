@@ -116,25 +116,46 @@ public final class UnifiedVodPlayer extends EXOmPlayer
         pendingEngineHandoff = null;
         handoffInProgress = false;
         final long generation = playbackGeneration;
+        final boolean engineCandidate = isEngineCandidate(path);
+        final String routeReason = getEngineRouteReason(path, allowEngine, engineCandidate);
+        String legacyReason = routeReason;
+        Uri requestUri = path == null ? Uri.EMPTY : Uri.parse(path);
+        PlaybackPerfLog.event("vod_route_decision",
+                "allowEngine=" + allowEngine
+                        + " candidate=" + engineCandidate
+                        + " reason=" + routeReason
+                        + " scheme=" + String.valueOf(requestUri.getScheme())
+                        + " adaptive=" + isAdaptiveUrl(path)
+                        + " inferredType=" + Util.inferContentType(requestUri));
 
-        if (allowEngine && isEngineCandidate(path)) {
+        if (allowEngine && engineCandidate) {
             try {
                 VodRequest request = VodEngineRuntime.createRequest(mAppContext, path, headers);
-                VodPlaybackLifecycleListener lifecycleListener = completion -> {
-                    if (generation == playbackGeneration && !released) {
-                        pendingEngineHandoff = completion;
+                if (request == null) {
+                    legacyReason = "engine_request_null";
+                    PlaybackPerfLog.event("vod_engine_unavailable", "reason=engine_request_null");
+                } else {
+                    VodPlaybackLifecycleListener lifecycleListener = completion -> {
+                        if (generation == playbackGeneration && !released) {
+                            pendingEngineHandoff = completion;
+                        }
+                    };
+                    MediaSource.Factory mediaSourceFactory =
+                            VodEngineRuntime.createMediaSourceFactory(
+                                    mAppContext, request, lifecycleListener);
+                    if (mediaSourceFactory == null) {
+                        legacyReason = "engine_media_source_factory_null";
+                        PlaybackPerfLog.event("vod_engine_unavailable",
+                                "reason=media_source_factory_null");
+                    } else {
+                        createEnginePlayer(mediaSourceFactory);
+                        enginePlayer.setMediaItem(MediaItem.fromUri(requestUri));
+                        PlaybackPerfLog.event("vod_owner", "owner=qilin_engine capability=progressive");
+                        return;
                     }
-                };
-                MediaSource.Factory mediaSourceFactory =
-                        VodEngineRuntime.createMediaSourceFactory(
-                                mAppContext, request, lifecycleListener);
-                if (request != null && mediaSourceFactory != null) {
-                    createEnginePlayer(mediaSourceFactory);
-                    enginePlayer.setMediaItem(MediaItem.fromUri(Uri.parse(path)));
-                    PlaybackPerfLog.event("vod_owner", "owner=qilin_engine capability=progressive");
-                    return;
                 }
             } catch (RuntimeException | LinkageError unavailable) {
+                legacyReason = "engine_init_" + unavailable.getClass().getSimpleName();
                 PlaybackPerfLog.event("vod_engine_unavailable",
                         "reason=" + unavailable.getClass().getSimpleName());
                 releaseEngineBackend();
@@ -144,13 +165,29 @@ public final class UnifiedVodPlayer extends EXOmPlayer
 
         createLegacyPlayer(false);
         setLegacyDataSource(path, headers);
-        PlaybackPerfLog.event("vod_owner", "owner=legacy reason=capability_or_engine_unavailable");
+        PlaybackPerfLog.event("vod_owner", "owner=legacy reason=" + legacyReason);
     }
 
     @Override
     public void setDataSource(AssetFileDescriptor fd) {
         createLegacyPlayer(false);
         legacyPlayer.setDataSource(fd);
+    }
+
+    private static String getEngineRouteReason(String value, boolean engineAllowed,
+                                               boolean candidate) {
+        if (!engineAllowed) return "host_disabled_engine";
+        if (value == null || value.trim().isEmpty()) return "empty_url";
+        Uri uri = Uri.parse(value);
+        String scheme = uri.getScheme();
+        if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+            return "unsupported_scheme";
+        }
+        if (isAdaptiveUrl(value)) return "adaptive_format_legacy";
+        if (Util.inferContentType(uri) != C.CONTENT_TYPE_OTHER) {
+            return "non_progressive_content_type";
+        }
+        return candidate ? "progressive_candidate" : "candidate_rejected";
     }
 
     static boolean isEngineCandidate(String value) {
