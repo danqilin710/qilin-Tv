@@ -222,10 +222,7 @@ public final class ExoMediaSourceHelper {
     private HttpDataSource.Factory createHttpDataSourceFactory(
             String rootUrl, Map<String, String> headers,
             VodRepresentationIdentity handoffIdentity) {
-        OkHttpClient client = mCurrentOkClient != null ? mCurrentOkClient : mOkClient;
-        if (client == null) {
-            client = new OkHttpClient();
-        }
+        OkHttpClient client = getPlaybackHttpClient();
         String ua = mUserAgent;
         Map<String, String> cleaned = null;
         if (headers != null && !headers.isEmpty()) {
@@ -370,6 +367,30 @@ public final class ExoMediaSourceHelper {
         }
     }
 
+    /**
+     * Keep one playback OkHttpClient for both the shared-buffer producer and the
+     * direct fallback. Creating a client inside the producer supplier discards
+     * connection-pool reuse for every HLS segment request.
+     *
+     * <p>This preserves the existing TLS, DNS, timeout and interceptor policy:
+     * only the client lifetime/ownership is unified.
+     */
+    private OkHttpClient getPlaybackHttpClient() {
+        OkHttpClient active = mCurrentOkClient;
+        if (active != null) return active;
+        OkHttpClient base = mOkClient;
+        if (base != null) return base;
+        synchronized (this) {
+            if (mOkClient == null) {
+                mOkClient = new OkHttpClient();
+            }
+            if (mCurrentOkClient == null) {
+                mCurrentOkClient = mOkClient;
+            }
+            return mCurrentOkClient;
+        }
+    }
+
     private BufferUpstreamDataSourceFactory getSharedBufferFactory() {
         BufferUpstreamDataSourceFactory current = mSharedBufferFactory;
         if (current != null) return current;
@@ -379,10 +400,7 @@ public final class ExoMediaSourceHelper {
                         BufferRepository.Policy.defaults(), System::currentTimeMillis);
                 mSharedBufferFactory = new BufferUpstreamDataSourceFactory(
                         repository,
-                        () -> {
-                            OkHttpClient active = mCurrentOkClient != null ? mCurrentOkClient : mOkClient;
-                            return active != null ? active : new OkHttpClient();
-                        },
+                        this::getPlaybackHttpClient,
                         BufferStream.Limits.defaults());
             }
             return mSharedBufferFactory;
