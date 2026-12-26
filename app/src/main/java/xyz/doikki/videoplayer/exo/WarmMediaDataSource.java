@@ -241,7 +241,7 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
                 return n;
             } catch (IOException e) {
                 // 尚未向播放器吐出任何字节时，静默回退到内部 delegate 重拉，零感知兜底
-                if (sharedBytesDelivered == 0) {
+                if (sharedBytesDelivered == 0 && !isCancellationFailure(e)) {
                     sharedFallback = true;
                     PlaybackPerfLog.event("shared_fallback", "request=" + requestId + ",reason=" + e.getClass().getSimpleName() + ",sharedBytes=0");
                     closeSharedReaderQuietly();
@@ -396,6 +396,20 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
             total += n;
         }
         return bos.toByteArray();
+    }
+
+    private static boolean isCancellationFailure(Throwable failure) {
+        if (Thread.currentThread().isInterrupted()) return true;
+        Throwable current = failure;
+        int depth = 0;
+        while (current != null && depth < 8) {
+            if (current instanceof InterruptedException) return true;
+            Throwable next = current.getCause();
+            if (next == current) break;
+            current = next;
+            depth++;
+        }
+        return false;
     }
 
     private void closeSharedReaderQuietly() {
