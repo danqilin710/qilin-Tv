@@ -15,6 +15,7 @@ import com.qilin.playback.engine.vod.VodRepresentationIdentity;
 import com.qilin.playback.engine.vod.VodUpstreamFactory;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -184,10 +185,16 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
                 // Media3's HttpDataSourceException is a subclass of IOException.
                 // BufferDataSource may wrap producer rejection in this more
                 // specific type, so handle it before the generic IO branch.
+                if (bufferable && isCancellationFailure(failure)) {
+                    if (BuildConfig.DEBUG) {
+                        PlaybackPerfLog.event("legacy_http_fallback_skipped",
+                                "reason=interrupted_or_cancelled uri_fp=" + digest(dataSpec.uri.toString()));
+                    }
+                    throw failure;
+                }
                 if (bufferable) {
-                    // No bytes have been delivered yet: an upstream/buffer open failure
-                    // can be retried safely through the same HTTP stack without changing
-                    // the request URL, headers, or byte range.
+                    // Cancellation is not an upstream failure: retrying on this interrupted
+                    // loader thread can create a second request after Media3 has abandoned it.
                     return openDirectFallback(dataSpec, directFallbackHeaders,
                             isProducerRejected(failure) ? "producer_rejected" : "shared_open_failed");
                 }
@@ -195,9 +202,15 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
             } catch (IOException failure) {
                 try { selected.close(); } catch (Throwable ignored) { }
                 active = null;
+                if (bufferable && isCancellationFailure(failure)) {
+                    if (BuildConfig.DEBUG) {
+                        PlaybackPerfLog.event("legacy_http_fallback_skipped",
+                                "reason=interrupted_or_cancelled uri_fp=" + digest(dataSpec.uri.toString()));
+                    }
+                    throw HttpDataSourceException.createForIOException(
+                            failure, dataSpec, HttpDataSourceException.TYPE_OPEN);
+                }
                 if (bufferable) {
-                    // The failed shared open has not exposed any bytes, so a direct
-                    // retry at the original DataSpec position is safe.
                     return openDirectFallback(dataSpec, directFallbackHeaders,
                             isProducerRejected(failure) ? "producer_rejected" : "shared_open_failed");
                 }
@@ -230,10 +243,24 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
             try {
                 return direct.open(dataSpec);
             } catch (HttpDataSourceException directFailure) {
+                if (BuildConfig.DEBUG) {
+                    PlaybackPerfLog.event("legacy_http_direct_fallback_failure",
+                            "exception=" + directFailure.getClass().getSimpleName()
+                                    + " causeTypes=" + causeTypeChain(directFailure)
+                                    + " responseCode=" + direct.getResponseCode()
+                                    + " uri_fp=" + digest(dataSpec.uri.toString()));
+                }
                 try { direct.close(); } catch (Throwable ignored) { }
                 active = null;
                 throw directFailure;
             } catch (IOException directFailure) {
+                if (BuildConfig.DEBUG) {
+                    PlaybackPerfLog.event("legacy_http_direct_fallback_failure",
+                            "exception=" + directFailure.getClass().getSimpleName()
+                                    + " causeTypes=" + causeTypeChain(directFailure)
+                                    + " responseCode=" + direct.getResponseCode()
+                                    + " uri_fp=" + digest(dataSpec.uri.toString()));
+                }
                 try { direct.close(); } catch (Throwable ignored) { }
                 active = null;
                 throw HttpDataSourceException.createForIOException(
@@ -312,6 +339,21 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
         return BufferUpstreamDataSourceFactory.headerFingerprint(headers);
     }
 
+    private static boolean isCancellationFailure(Throwable failure) {
+        if (Thread.currentThread().isInterrupted()) return true;
+        Throwable current = failure;
+        int depth = 0;
+        while (current != null && depth < 8) {
+            if (current instanceof InterruptedIOException
+                    || current instanceof InterruptedException) return true;
+            Throwable next = current.getCause();
+            if (next == current) break;
+            current = next;
+            depth++;
+        }
+        return false;
+    }
+
     private static boolean isProducerRejected(Throwable failure) {
         for (Throwable current = failure; current != null; current = current.getCause()) {
             if (current instanceof BufferUpstreamDataSourceFactory.ProducerRejectedException) {
@@ -359,6 +401,21 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
             }
         } catch (RuntimeException ignored) { }
         return URI.create(fallback);
+    }
+
+    private static String causeTypeChain(Throwable failure) {
+        StringBuilder result = new StringBuilder();
+        Throwable current = failure;
+        int depth = 0;
+        while (current != null && depth < 8) {
+            if (depth > 0) result.append('>');
+            result.append(current.getClass().getSimpleName());
+            Throwable next = current.getCause();
+            if (next == current) break;
+            current = next;
+            depth++;
+        }
+        return result.length() == 0 ? "none" : result.toString();
     }
 
     private static String digest(String value) {
