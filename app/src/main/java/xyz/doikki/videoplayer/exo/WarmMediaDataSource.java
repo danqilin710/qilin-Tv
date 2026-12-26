@@ -242,6 +242,10 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
                 return n;
             } catch (IOException e) {
                 // 尚未向播放器吐出任何字节时，静默回退到内部 delegate 重拉，零感知兜底
+                if (sharedBytesDelivered == 0 && isCancellationFailure(e)) {
+                    PlaybackPerfLog.event("shared_fallback_skipped",
+                            "request=" + requestId + ",reason=interrupted_or_cancelled");
+                }
                 if (sharedBytesDelivered == 0 && !isCancellationFailure(e)) {
                     sharedFallback = true;
                     PlaybackPerfLog.event("shared_fallback", "request=" + requestId + ",reason=" + e.getClass().getSimpleName() + ",sharedBytes=0");
