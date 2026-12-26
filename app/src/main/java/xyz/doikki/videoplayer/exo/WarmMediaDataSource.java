@@ -31,6 +31,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicLong;
 
 import okhttp3.Call;
@@ -403,7 +404,8 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
         Throwable current = failure;
         int depth = 0;
         while (current != null && depth < 8) {
-            if (current instanceof InterruptedException) return true;
+            if (current instanceof InterruptedException
+                    || current instanceof CancellationException) return true;
             Throwable next = current.getCause();
             if (next == current) break;
             current = next;
