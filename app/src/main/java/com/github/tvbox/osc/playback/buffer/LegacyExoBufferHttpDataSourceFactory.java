@@ -184,17 +184,22 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
                 // Media3's HttpDataSourceException is a subclass of IOException.
                 // BufferDataSource may wrap producer rejection in this more
                 // specific type, so handle it before the generic IO branch.
-                if (bufferable && isProducerRejected(failure)) {
-                    return openDirectFallback(dataSpec, directFallbackHeaders);
+                if (bufferable) {
+                    // No bytes have been delivered yet: an upstream/buffer open failure
+                    // can be retried safely through the same HTTP stack without changing
+                    // the request URL, headers, or byte range.
+                    return openDirectFallback(dataSpec, directFallbackHeaders,
+                            isProducerRejected(failure) ? "producer_rejected" : "shared_open_failed");
                 }
                 throw failure;
             } catch (IOException failure) {
                 try { selected.close(); } catch (Throwable ignored) { }
                 active = null;
-                if (bufferable && isProducerRejected(failure)) {
-                    // Capacity pressure must not become a playback failure: bypass the
-                    // shared buffer and let the existing HTTP stack serve this request.
-                    return openDirectFallback(dataSpec, directFallbackHeaders);
+                if (bufferable) {
+                    // The failed shared open has not exposed any bytes, so a direct
+                    // retry at the original DataSpec position is safe.
+                    return openDirectFallback(dataSpec, directFallbackHeaders,
+                            isProducerRejected(failure) ? "producer_rejected" : "shared_open_failed");
                 }
                 throw HttpDataSourceException.createForIOException(
                         failure, dataSpec, HttpDataSourceException.TYPE_OPEN);
@@ -202,11 +207,11 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
         }
 
         private long openDirectFallback(
-                DataSpec dataSpec, Map<String, String> resolvedHeaders)
+                DataSpec dataSpec, Map<String, String> resolvedHeaders, String reason)
                 throws HttpDataSourceException {
             if (BuildConfig.DEBUG) {
                 PlaybackPerfLog.event("legacy_http_direct_fallback",
-                        "reason=buffer_producer_rejected"
+                        "reason=" + reason
                                 + " position=" + dataSpec.position
                                 + " length=" + dataSpec.length
                                 + " uri_fp=" + digest(dataSpec.uri.toString()));
@@ -220,7 +225,7 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
             for (TransferListener listener : listeners) direct.addTransferListener(listener);
             active = direct;
             if (BuildConfig.DEBUG) {
-                PlaybackPerfLog.event("buffer_fallback", "reason=producer_rejected");
+                PlaybackPerfLog.event("buffer_fallback", "reason=" + reason);
             }
             try {
                 return direct.open(dataSpec);
