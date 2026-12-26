@@ -20,16 +20,19 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 import java.io.ByteArrayOutputStream;
+import java.io.InterruptedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
@@ -172,6 +175,56 @@ public class LegacyExoBufferHttpDataSourceFactoryTest {
         } finally {
             first.close();
             second.close();
+            upstream.close();
+            server.shutdown();
+        }
+    }
+
+    @Test
+    public void doesNotStartDirectFallbackWhenSharedOpenWasInterrupted() throws Exception {
+        MockWebServer server = new MockWebServer();
+        server.start();
+
+        OkHttpClient client = new OkHttpClient();
+        BufferUpstreamDataSourceFactory upstream = new BufferUpstreamDataSourceFactory(
+                new BufferRepository(BufferRepository.Policy.defaults(), System::currentTimeMillis),
+                client, BufferStream.Limits.defaults());
+        AtomicInteger fallbackCreations = new AtomicInteger();
+        HttpDataSource.Factory fallbackFactory = new HttpDataSource.Factory() {
+            @Override
+            public HttpDataSource createDataSource() {
+                fallbackCreations.incrementAndGet();
+                return new OkHttpDataSource.Factory(client).createDataSource();
+            }
+
+            @Override
+            public HttpDataSource.Factory setDefaultRequestProperties(Map<String, String> properties) {
+                return this;
+            }
+        };
+        LegacyExoBufferHttpDataSourceFactory factory =
+                new LegacyExoBufferHttpDataSourceFactory(
+                        upstream, fallbackFactory,
+                        server.url("/master.m3u8").toString(), "source-a", "session-interrupted");
+        HttpDataSource source = factory.createDataSource();
+        DataSpec spec = new DataSpec.Builder()
+                .setUri(Uri.parse(server.url("/segments/interrupted.ts").toString()))
+                .build();
+
+        try {
+            Thread.currentThread().interrupt();
+            boolean failedAsCancelled = false;
+            try {
+                source.open(spec);
+            } catch (HttpDataSource.HttpDataSourceException expected) {
+                failedAsCancelled = true;
+            }
+            assertTrue("interrupted shared open must propagate cancellation", failedAsCancelled);
+            assertEquals("direct fallback must not be created on an interrupted loader", 0,
+                    fallbackCreations.get());
+        } finally {
+            Thread.interrupted();
+            source.close();
             upstream.close();
             server.shutdown();
         }
