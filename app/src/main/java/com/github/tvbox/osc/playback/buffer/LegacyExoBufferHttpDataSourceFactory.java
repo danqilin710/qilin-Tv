@@ -15,7 +15,6 @@ import com.qilin.playback.engine.vod.VodRepresentationIdentity;
 import com.qilin.playback.engine.vod.VodUpstreamFactory;
 
 import java.io.IOException;
-import java.io.InterruptedIOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -359,8 +358,10 @@ public final class LegacyExoBufferHttpDataSourceFactory implements HttpDataSourc
         Throwable current = failure;
         int depth = 0;
         while (current != null && depth < 8) {
-            if (current instanceof InterruptedIOException
-                    || current instanceof InterruptedException) return true;
+            // SocketTimeoutException extends InterruptedIOException; it is a real
+            // transport failure and may be eligible for fallback. Only suppress
+            // fallback for an actual thread/task interruption.
+            if (current instanceof InterruptedException) return true;
             Throwable next = current.getCause();
             if (next == current) break;
             current = next;
