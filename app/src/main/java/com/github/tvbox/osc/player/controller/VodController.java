@@ -50,6 +50,7 @@ import com.github.tvbox.osc.ui.dialog.SelectDialog;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.PlaybackCompatProfile;
+import com.github.tvbox.osc.util.PlaybackPerfLog;
 import com.github.tvbox.osc.util.PlayerHelper;
 import com.github.tvbox.osc.util.ScreenUtils;
 import com.github.tvbox.osc.util.SubtitleHelper;
@@ -1307,7 +1308,18 @@ public class VodController extends BaseController {
                     mPlayerResolution.setText(mControlWrapper.getVideoSize()[0] + " x " + mControlWrapper.getVideoSize()[1]);
                     initLandscapePortraitBtnInfo();
                 }
+                break;
             case VideoView.STATE_BUFFERED:
+                // The inherited progress runnable stops when isPlaying() becomes false
+                // during rebuffering. First-frame notification is one-shot, so restart it
+                // after the Media3 player returns to READY.
+                post(() -> {
+                    if (!isPaused && mControlWrapper != null && mControlWrapper.isPlaying()) {
+                        startProgress();
+                        PlaybackPerfLog.event("vod_progress_refresh_restarted",
+                                "reason=buffering_end");
+                    }
+                });
                 break;
             case VideoView.STATE_PREPARING:
                 MonetizationManager.get().trackPlayStart("vod");
